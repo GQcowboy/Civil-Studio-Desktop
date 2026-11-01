@@ -110,7 +110,7 @@ struct CreateSurfaceProfileSheet: View {
                 }
                 Picker("Surface", selection: $surfaceID) {
                     Text("Choose…").tag(UUID?.none)
-                    ForEach(document.project.surfaces) { Text($0.name).tag(UUID?.some($0.id)) }
+                    ForEach(document.allSurfaces) { Text($0.name).tag(UUID?.some($0.id)) }
                 }
                 NumberField(label: "Sample interval", value: $interval, format: "%.2f")
             }
@@ -118,7 +118,7 @@ struct CreateSurfaceProfileSheet: View {
             Text("Samples the surface along the alignment at the interval plus every TIN edge crossing, so the profile is exact.").font(.caption).foregroundStyle(.secondary)
         }
         .onAppear {
-            alignmentID = viewState.selection?.alignmentID ?? document.project.alignments.first?.id
+            alignmentID = document.contextAlignmentID ?? document.project.alignments.first?.id
             surfaceID = viewState.selection?.surfaceID ?? document.project.surfaces.first?.id
         }
     }
@@ -212,11 +212,11 @@ struct VolumesSheet: View {
             Form {
                 Picker("Base surface", selection: $baseID) {
                     Text("Choose…").tag(UUID?.none)
-                    ForEach(document.project.surfaces) { Text($0.name).tag(UUID?.some($0.id)) }
+                    ForEach(document.allSurfaces) { Text($0.name).tag(UUID?.some($0.id)) }
                 }
                 Picker("Comparison surface", selection: $compID) {
                     Text("Choose…").tag(UUID?.none)
-                    ForEach(document.project.surfaces) { Text($0.name).tag(UUID?.some($0.id)) }
+                    ForEach(document.allSurfaces) { Text($0.name).tag(UUID?.some($0.id)) }
                 }
             }
             .formStyle(.columns)
@@ -235,13 +235,13 @@ struct VolumesSheet: View {
                     GridRow { Text("Grid cell").foregroundStyle(.secondary); Text(String(format: "%.3f %@", r.cellSize, unit)) }
                 }.font(.system(.body, design: .monospaced))
             }
-            Text("Grid-based volume between the two surfaces over their common extent (comparison above base = fill).").font(.caption).foregroundStyle(.secondary)
+            Text("Grid-based volume between the two surfaces over their common extent (comparison above base = fill). Corridor Top/Datum and grading surfaces are listed with the drawing surfaces.").font(.caption).foregroundStyle(.secondary)
             HStack { Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }
         }
         .padding(20).frame(minWidth: 440)
         .onAppear {
             baseID = document.project.surfaces.first?.id
-            compID = document.project.surfaces.dropFirst().first?.id
+            compID = document.allSurfaces.dropFirst().first?.id
         }
     }
 }

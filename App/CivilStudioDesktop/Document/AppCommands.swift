@@ -6,6 +6,7 @@ import CivilCore
 /// Sheets the ribbon and menus can present.
 enum SheetKind: Identifiable {
     case createSurface, createAlignment, createSurfaceProfile, createLayoutProfile, createSampleLines, volumes, importPoints(URL), eventViewer, surfaceProperties(UUID), alignmentProperties(UUID)
+    case createAssembly, createCorridor, createParcel, createFeatureLine, createGrading, createPipeNetwork, corridorVolumes(UUID), parcelReport(UUID)
 
     var id: String {
         switch self {
@@ -19,13 +20,22 @@ enum SheetKind: Identifiable {
         case .eventViewer: return "eventViewer"
         case .surfaceProperties(let id): return "surfaceProps:\(id)"
         case .alignmentProperties(let id): return "alignProps:\(id)"
+        case .createAssembly: return "createAssembly"
+        case .createCorridor: return "createCorridor"
+        case .createParcel: return "createParcel"
+        case .createFeatureLine: return "createFeatureLine"
+        case .createGrading: return "createGrading"
+        case .createPipeNetwork: return "createPipeNetwork"
+        case .corridorVolumes(let id): return "corridorVolumes:\(id)"
+        case .parcelReport(let id): return "parcelReport:\(id)"
         }
     }
 }
 
 /// The command layer: everything the ribbon, menus and Toolspace invoke.
 /// Each command corresponds to a Civil 3D command found in the CUIx
-/// (`AeccCreateSurface`, `AeccImportPoints`, `AeccLandXMLIn`, ...).
+/// (`AeccCreateSurface`, `AeccImportPoints`, `AeccLandXMLIn`,
+/// `AeccCreateCorridor`, `AeccCreateParcelByLayout`, `AeccCreateNetwork`...).
 final class AppCommands: ObservableObject {
     unowned let document: ProjectDocument
     @Published var sheet: SheetKind?
@@ -98,8 +108,18 @@ final class AppCommands: ObservableObject {
                     a.defaultCurveRadius = p.linearUnit.isMetric ? 200 : 500
                     p.alignments.append(a)
                 }
+                if !r.parcels.isEmpty {
+                    let si = p.defaultSiteIndex()
+                    for var pc in r.parcels { pc.number = p.sites[si].nextParcelNumber; p.sites[si].parcels.append(pc) }
+                }
+                for var n in r.pipeNetworks {
+                    n.name = p.uniqueName(n.name, existing: p.pipeNetworks.map(\.name))
+                    n.defaults = .stock(metric: p.linearUnit.isMetric)
+                    n.referenceSurfaceID = p.surfaces.first?.id
+                    p.pipeNetworks.append(n)
+                }
             }
-            var msg = "LandXML \(url.lastPathComponent): \(r.points.count) points, \(r.surfaces.count) surfaces, \(r.alignments.count) alignments."
+            var msg = "LandXML \(url.lastPathComponent): \(r.points.count) points, \(r.surfaces.count) surfaces, \(r.alignments.count) alignments, \(r.parcels.count) parcels, \(r.pipeNetworks.count) pipe networks."
             if !r.warnings.isEmpty { msg += " " + r.warnings.joined(separator: " ") }
             vs.log(msg)
             vs.zoomExtentsRequested += 1
@@ -115,8 +135,8 @@ final class AppCommands: ObservableObject {
         panel.nameFieldStringValue = "\(project.name).xml"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try LandXMLWriter.write(project: project).write(to: url)
-            vs.log("Exported LandXML to \(url.lastPathComponent).")
+            try LandXMLWriter.write(project: project, extraSurfaces: document.derivedSurfaces).write(to: url)
+            vs.log("Exported LandXML to \(url.lastPathComponent) (including corridor and grading surfaces).")
         } catch { vs.log("Export failed: \(error.localizedDescription)") }
     }
 
@@ -154,6 +174,16 @@ final class AppCommands: ObservableObject {
             p.surfaces[i].vertices = r.vertices; p.surfaces[i].triangles = r.triangles
         }
         vs.log("Rebuilt \(s.name).")
+    }
+
+    /// Saves a derived (corridor/grading) surface as a regular surface object.
+    func extractSurface(_ s: TinSurface) {
+        var copy = s
+        copy.id = UUID()
+        copy.name = project.uniqueName(s.name, existing: project.surfaces.map(\.name))
+        document.mutate("Extract Surface") { $0.surfaces.append(copy) }
+        vs.selection = .surface(copy.id)
+        vs.log("Extracted \(copy.name) as a static surface.")
     }
 
     func startAlignment(name: String, startingStation: Double, defaultRadius: Double, kind: Alignment.Kind) {
@@ -196,7 +226,7 @@ final class AppCommands: ObservableObject {
     }
 
     func createSurfaceProfile(alignmentID: UUID, surfaceID: UUID, interval: Double) {
-        guard let a = project.alignment(id: alignmentID), let s = project.surface(id: surfaceID) else { return }
+        guard let a = project.alignment(id: alignmentID), let s = document.surface(surfaceID) else { return }
         let prof = ProfileGeometry.surfaceProfile(alignment: a, surface: s, interval: interval)
         document.mutate("Create Surface Profile") { p in
             if let i = p.alignments.firstIndex(where: { $0.id == alignmentID }) { p.alignments[i].profiles.append(prof) }
@@ -232,17 +262,283 @@ final class AppCommands: ObservableObject {
         vs.log("Created sample line group \(name).")
     }
 
+    // MARK: Assemblies and corridors (Home ▸ Create Design ▸ Assembly / Corridor)
+
+    func createAssembly(name: String, template: Assembly.Template) {
+        let a = Assembly.fromTemplate(template, name: project.uniqueName(name, existing: project.assemblies.map(\.name)), metric: project.linearUnit.isMetric)
+        document.mutate("Create Assembly") { $0.assemblies.append(a) }
+        vs.selection = .assembly(a.id)
+        vs.log("Created assembly \(a.name) (\(a.subassemblies.count) subassemblies). Edit subassembly parameters in the properties panel.")
+    }
+
+    func createCorridor(name: String, alignmentID: UUID, profileID: UUID, assemblyID: UUID, targetSurfaceID: UUID?, frequency: Double) {
+        guard let a = project.alignment(id: alignmentID) else { return }
+        let g = document.cache.geometry(for: a)
+        let region = CorridorRegion(assemblyID: assemblyID, startStation: g.startingStation, endStation: g.endStation, frequency: frequency)
+        let c = Corridor(name: project.uniqueName(name, existing: project.corridors.map(\.name)), baselines: [CorridorBaseline(alignmentID: alignmentID, profileID: profileID, regions: [region])], targetSurfaceID: targetSurfaceID)
+        document.mutate("Create Corridor") { $0.corridors.append(c) }
+        vs.selection = .corridor(c.id)
+        vs.showCorridors = true
+        let m = document.cache.corridorModel(for: c, project: project)
+        vs.log(String(format: "Created corridor %@: %d sections, cut %.1f, fill %.1f. %@", c.name, m.sections.count, m.totalCut, m.totalFill, m.warnings.first ?? ""))
+    }
+
+    // MARK: Sites: parcels, feature lines, grading
+
+    private func ensureSite(_ id: UUID?) -> UUID {
+        if let id, project.site(id: id) != nil { return id }
+        var newID: UUID? = nil
+        document.mutate("Create Site") { p in
+            let i = p.defaultSiteIndex()
+            newID = p.sites[i].id
+        }
+        return newID ?? project.sites[0].id
+    }
+
+    func createSite(name: String) {
+        let s = Site(name: project.uniqueName(name, existing: project.sites.map(\.name)))
+        document.mutate("Create Site") { $0.sites.append(s) }
+        vs.selection = .site(s.id)
+    }
+
+    func startParcel(siteID: UUID?, name: String?, style: String) {
+        let sid = ensureSite(siteID)
+        guard let site = project.site(id: sid) else { return }
+        let pc = Parcel(number: site.nextParcelNumber, name: name, style: style)
+        document.mutate("Create Parcel") { p in
+            if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].parcels.append(pc) }
+        }
+        vs.selection = .parcel(site: sid, parcel: pc.id)
+        vs.tool = .parcelLayout(siteID: sid, parcelID: pc.id)
+        vs.showParcels = true
+        vs.log("Parcel Layout Tools: click the boundary vertices of \(pc.name); Return or double-click closes the parcel, Esc cancels.")
+    }
+
+    func addParcelVertex(siteID: UUID, parcelID: UUID, at p: Point2D) {
+        document.mutate("Add Parcel Vertex") { proj in
+            guard let si = proj.sites.firstIndex(where: { $0.id == siteID }), let pi = proj.sites[si].parcels.firstIndex(where: { $0.id == parcelID }) else { return }
+            if let last = proj.sites[si].parcels[pi].vertices.last, last.distance(to: p) < 1e-6 { return }
+            proj.sites[si].parcels[pi].vertices.append(p)
+        }
+    }
+
+    func startFeatureLine(siteID: UUID?, name: String, surfaceID: UUID?) {
+        let sid = ensureSite(siteID)
+        guard let site = project.site(id: sid) else { return }
+        let fl = FeatureLine(name: project.uniqueName(name, existing: site.featureLines.map(\.name)))
+        document.mutate("Create Feature Line") { p in
+            if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].featureLines.append(fl) }
+        }
+        vs.selection = .featureLine(site: sid, line: fl.id)
+        vs.tool = .featureLineLayout(siteID: sid, lineID: fl.id, surfaceID: surfaceID)
+        vs.showFeatureLines = true
+        vs.log("Create Feature Line: click vertices (elevations from \(document.surface(surfaceID)?.name ?? "the last vertex")); Return finishes, ⇧Return closes, Esc cancels.")
+    }
+
+    func addFeatureLineVertex(siteID: UUID, lineID: UUID, surfaceID: UUID?, at p: Point2D) {
+        let z = surfaceID.flatMap { document.surface($0) }.flatMap { document.cache.query(for: $0).elevation(at: p) }
+        document.mutate("Add Feature Line Vertex") { proj in
+            guard let si = proj.sites.firstIndex(where: { $0.id == siteID }), let li = proj.sites[si].featureLines.firstIndex(where: { $0.id == lineID }) else { return }
+            let last = proj.sites[si].featureLines[li].points.last
+            if let last, last.plan.distance(to: p) < 1e-6 { return }
+            proj.sites[si].featureLines[li].points.append(Point3D(x: p.x, y: p.y, z: z ?? last?.z ?? 0))
+        }
+    }
+
+    func createGrading(siteID: UUID, featureLineID: UUID, groupName: String, side: GradingSide, criteria: GradingCriteria, targetSurfaceID: UUID?, interval: Double) {
+        guard let site = project.site(id: siteID), let fl = site.featureLine(id: featureLineID) else { return }
+        let grading = Grading(name: "\(fl.name) grading", featureLineID: featureLineID, side: side, criteria: criteria, targetSurfaceID: targetSurfaceID, projectionInterval: interval)
+        var groupID: UUID? = site.gradingGroups.first { $0.name == groupName }?.id
+        document.mutate("Create Grading") { p in
+            guard let si = p.sites.firstIndex(where: { $0.id == siteID }) else { return }
+            if let gid = groupID, let gi = p.sites[si].gradingGroups.firstIndex(where: { $0.id == gid }) {
+                p.sites[si].gradingGroups[gi].gradings.append(grading)
+            } else {
+                let g = GradingGroup(name: groupName, gradings: [grading])
+                groupID = g.id
+                p.sites[si].gradingGroups.append(g)
+            }
+        }
+        if let gid = groupID { vs.selection = .gradingGroup(site: siteID, group: gid) }
+        if let gid = groupID, let m = document.gradingModel(site: siteID, group: gid) {
+            let g = m.gradings.last
+            vs.log("Created grading from \(fl.name): \(g?.projections.count ?? 0) projections. " + (g?.warnings.first ?? ""))
+        }
+    }
+
+    // MARK: Pipe networks
+
+    func startPipeNetwork(name: String, surfaceID: UUID?, alignmentID: UUID?, defaults: PipeNetworkDefaults) {
+        let n = PipeNetwork(name: project.uniqueName(name, existing: project.pipeNetworks.map(\.name)), referenceSurfaceID: surfaceID, referenceAlignmentID: alignmentID, defaults: defaults)
+        document.mutate("Create Pipe Network") { $0.pipeNetworks.append(n) }
+        vs.selection = .pipeNetwork(n.id)
+        vs.tool = .pipeLayout(networkID: n.id)
+        vs.showPipeNetworks = true
+        vs.log("Pipe Network Layout Tools (Pipes and Structures): click to place structures; each click connects a pipe at ≥ \(defaults.minimumSlope)% with \(defaults.minimumCover) cover. Return finishes, Esc cancels.")
+    }
+
+    func addStructure(networkID: UUID, at p: Point2D) {
+        guard let n = project.pipeNetwork(id: networkID) else { return }
+        let rim = n.referenceSurfaceID.flatMap { document.surface($0) }.flatMap { document.cache.query(for: $0).elevation(at: p) } ?? n.structures.last?.rimElevation ?? 100
+        var added: PipeStructure? = nil
+        document.mutate("Add Structure") { proj in
+            guard let i = proj.pipeNetworks.firstIndex(where: { $0.id == networkID }) else { return }
+            if let last = proj.pipeNetworks[i].structures.last, last.location.distance(to: p) < 1e-6 { return }
+            added = proj.pipeNetworks[i].appendStructure(at: p, rim: rim)
+        }
+        if let s = added { vs.selection = .structure(network: networkID, structure: s.id) }
+    }
+
+    /// Lowers downstream pipes so every pipe falls at least the minimum slope
+    /// (the "Apply Rules" command).
+    func applyPipeRules(networkID: UUID) {
+        document.mutate("Apply Rules") { proj in
+            guard let i = proj.pipeNetworks.firstIndex(where: { $0.id == networkID }) else { return }
+            var n = proj.pipeNetworks[i]
+            for k in n.pipes.indices {
+                let p = n.pipes[k]
+                let len = PipeGeometry.length(p, in: n) ?? 0
+                let minEnd = p.startInvert - len * n.defaults.minimumSlope / 100
+                if n.pipes[k].endInvert > minEnd { n.pipes[k].endInvert = minEnd }
+                // Propagate to pipes starting at the end structure.
+                for j in n.pipes.indices where n.pipes[j].startStructureID == p.endStructureID && n.pipes[j].startInvert > n.pipes[k].endInvert {
+                    n.pipes[j].startInvert = n.pipes[k].endInvert
+                }
+                if let si = n.structures.firstIndex(where: { $0.id == p.endStructureID }), n.structures[si].sumpElevation > n.pipes[k].endInvert - n.defaults.sumpDepth {
+                    n.structures[si].sumpElevation = n.pipes[k].endInvert - n.defaults.sumpDepth
+                }
+            }
+            proj.pipeNetworks[i] = n
+        }
+        vs.log("Applied slope and cover rules.")
+    }
+
+    // MARK: Generic layout control (Return / Esc)
+
+    func finishLayout(close: Bool = false) {
+        switch vs.tool {
+        case .alignmentLayout: finishAlignmentLayout()
+        case .parcelLayout(let sid, let pid):
+            vs.tool = .select
+            let count = project.site(id: sid)?.parcels.first { $0.id == pid }?.vertices.count ?? 0
+            if count < 3 {
+                document.mutate("Cancel Parcel") { p in if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].parcels.removeAll { $0.id == pid } } }
+                vs.selection = nil
+                vs.log("Parcel cancelled (needs at least three vertices).")
+            } else if let pc = project.site(id: sid)?.parcels.first(where: { $0.id == pid }) {
+                vs.log(String(format: "Parcel %@ created: area %.2f, perimeter %.2f.", pc.name, pc.area, pc.perimeter))
+            }
+        case .featureLineLayout(let sid, let lid, _):
+            vs.tool = .select
+            let count = project.site(id: sid)?.featureLine(id: lid)?.points.count ?? 0
+            if count < 2 {
+                document.mutate("Cancel Feature Line") { p in if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].featureLines.removeAll { $0.id == lid } } }
+                vs.selection = nil
+                vs.log("Feature line cancelled (needs at least two vertices).")
+            } else {
+                if close, count >= 3 {
+                    document.mutate("Close Feature Line") { p in
+                        if let i = p.sites.firstIndex(where: { $0.id == sid }), let li = p.sites[i].featureLines.firstIndex(where: { $0.id == lid }) { p.sites[i].featureLines[li].closed = true }
+                    }
+                }
+                vs.log("Feature line created with \(count) vertices. Use Home ▸ Grading to project from it.")
+            }
+        case .pipeLayout(let nid):
+            vs.tool = .select
+            if let n = project.pipeNetwork(id: nid) {
+                if n.structures.isEmpty {
+                    document.mutate("Cancel Pipe Network") { $0.pipeNetworks.removeAll { $0.id == nid } }
+                    vs.selection = nil
+                    vs.log("Pipe network cancelled (no structures).")
+                } else {
+                    vs.selection = .pipeNetwork(nid)
+                    vs.log("Pipe network \(n.name): \(n.structures.count) structures, \(n.pipes.count) pipes.")
+                }
+            }
+        default:
+            vs.tool = .select
+        }
+    }
+
+    func cancelLayout() {
+        switch vs.tool {
+        case .alignmentLayout(let id):
+            document.mutate("Cancel Alignment") { $0.alignments.removeAll { $0.id == id } }
+            vs.selection = nil
+            vs.log("Alignment layout cancelled.")
+        case .parcelLayout(let sid, let pid):
+            document.mutate("Cancel Parcel") { p in if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].parcels.removeAll { $0.id == pid } } }
+            vs.selection = nil
+            vs.log("Parcel layout cancelled.")
+        case .featureLineLayout(let sid, let lid, _):
+            document.mutate("Cancel Feature Line") { p in if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].featureLines.removeAll { $0.id == lid } } }
+            vs.selection = nil
+            vs.log("Feature line cancelled.")
+        case .pipeLayout(let nid):
+            document.mutate("Cancel Pipe Network") { $0.pipeNetworks.removeAll { $0.id == nid } }
+            vs.selection = nil
+            vs.log("Pipe network layout cancelled.")
+        default:
+            vs.selection = nil
+        }
+        vs.tool = .select
+    }
+
+    /// Removes the last placed vertex/PI/structure of the active layout tool.
+    func undoLastLayoutStep() {
+        switch vs.tool {
+        case .alignmentLayout(let id):
+            document.mutate("Remove PI") { p in
+                if let i = p.alignments.firstIndex(where: { $0.id == id }), !p.alignments[i].pis.isEmpty { p.alignments[i].editPIs { $0.removeLast() } }
+            }
+        case .parcelLayout(let sid, let pid):
+            document.mutate("Remove Vertex") { p in
+                if let i = p.sites.firstIndex(where: { $0.id == sid }), let pi = p.sites[i].parcels.firstIndex(where: { $0.id == pid }), !p.sites[i].parcels[pi].vertices.isEmpty { p.sites[i].parcels[pi].vertices.removeLast() }
+            }
+        case .featureLineLayout(let sid, let lid, _):
+            document.mutate("Remove Vertex") { p in
+                if let i = p.sites.firstIndex(where: { $0.id == sid }), let li = p.sites[i].featureLines.firstIndex(where: { $0.id == lid }), !p.sites[i].featureLines[li].points.isEmpty { p.sites[i].featureLines[li].points.removeLast() }
+            }
+        case .pipeLayout(let nid):
+            document.mutate("Remove Structure") { p in
+                if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }), let last = p.pipeNetworks[i].structures.last { p.pipeNetworks[i].removeStructure(last.id) }
+            }
+        default: break
+        }
+    }
+
     func delete(_ sel: Selection) {
         document.mutate("Delete") { p in
             switch sel {
             case .point(let id): p.points.removeAll { $0.id == id }
             case .pointGroup(let id): p.pointGroups.removeAll { $0.id == id && !$0.includeAll }
             case .surface(let id): p.surfaces.removeAll { $0.id == id }
-            case .alignment(let id): p.alignments.removeAll { $0.id == id }
+            case .alignment(let id):
+                p.alignments.removeAll { $0.id == id }
+                p.corridors.removeAll { $0.baselines.contains { $0.alignmentID == id } }
             case .profile(let aid, let pid):
                 if let i = p.alignments.firstIndex(where: { $0.id == aid }) { p.alignments[i].profiles.removeAll { $0.id == pid } }
             case .sampleLineGroup(let aid, let gid):
                 if let i = p.alignments.firstIndex(where: { $0.id == aid }) { p.alignments[i].sampleLineGroups.removeAll { $0.id == gid } }
+            case .site(let id): p.sites.removeAll { $0.id == id }
+            case .parcel(let sid, let pid):
+                if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].parcels.removeAll { $0.id == pid } }
+            case .featureLine(let sid, let lid):
+                if let i = p.sites.firstIndex(where: { $0.id == sid }) {
+                    p.sites[i].featureLines.removeAll { $0.id == lid }
+                    for gi in p.sites[i].gradingGroups.indices { p.sites[i].gradingGroups[gi].gradings.removeAll { $0.featureLineID == lid } }
+                }
+            case .gradingGroup(let sid, let gid):
+                if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].gradingGroups.removeAll { $0.id == gid } }
+            case .assembly(let id):
+                p.assemblies.removeAll { $0.id == id }
+                for ci in p.corridors.indices { for bi in p.corridors[ci].baselines.indices { p.corridors[ci].baselines[bi].regions.removeAll { $0.assemblyID == id } } }
+            case .corridor(let id): p.corridors.removeAll { $0.id == id }
+            case .pipeNetwork(let id): p.pipeNetworks.removeAll { $0.id == id }
+            case .structure(let nid, let sid):
+                if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeStructure(sid) }
+            case .pipe(let nid, let pid):
+                if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].pipes.removeAll { $0.id == pid } }
             }
         }
         vs.selection = nil

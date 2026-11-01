@@ -41,6 +41,34 @@ struct InspectorView: View {
             if let ai = document.alignmentIndex(aid), let gi = document.project.alignments[ai].sampleLineGroups.firstIndex(where: { $0.id == gid }) {
                 SampleLineGroupEditor(document: document, viewState: viewState, alignmentIndex: ai, groupIndex: gi)
             }
+        case .site(let id):
+            if let i = document.siteIndex(id) { SiteEditor(document: document, viewState: viewState, index: i) }
+        case .parcel(let sid, let pid):
+            if let si = document.siteIndex(sid), let pi = document.project.sites[si].parcels.firstIndex(where: { $0.id == pid }) {
+                ParcelEditor(document: document, viewState: viewState, commands: commands, siteIndex: si, parcelIndex: pi)
+            }
+        case .featureLine(let sid, let lid):
+            if let si = document.siteIndex(sid), let li = document.project.sites[si].featureLines.firstIndex(where: { $0.id == lid }) {
+                FeatureLineEditor(document: document, viewState: viewState, commands: commands, siteIndex: si, lineIndex: li)
+            }
+        case .gradingGroup(let sid, let gid):
+            if let si = document.siteIndex(sid), let gi = document.project.sites[si].gradingGroups.firstIndex(where: { $0.id == gid }) {
+                GradingGroupEditor(document: document, viewState: viewState, commands: commands, siteIndex: si, groupIndex: gi)
+            }
+        case .assembly(let id):
+            if let i = document.assemblyIndex(id) { AssemblyEditor(document: document, commands: commands, index: i) }
+        case .corridor(let id):
+            if let i = document.corridorIndex(id) { CorridorEditor(document: document, viewState: viewState, commands: commands, index: i) }
+        case .pipeNetwork(let id):
+            if let i = document.networkIndex(id) { PipeNetworkEditor(document: document, viewState: viewState, commands: commands, index: i) }
+        case .structure(let nid, let sid):
+            if let ni = document.networkIndex(nid), let si = document.project.pipeNetworks[ni].structures.firstIndex(where: { $0.id == sid }) {
+                StructureEditor(document: document, viewState: viewState, networkIndex: ni, structureIndex: si)
+            }
+        case .pipe(let nid, let pid):
+            if let ni = document.networkIndex(nid), let pi = document.project.pipeNetworks[ni].pipes.firstIndex(where: { $0.id == pid }) {
+                PipeEditor(document: document, viewState: viewState, networkIndex: ni, pipeIndex: pi)
+            }
         }
     }
 }

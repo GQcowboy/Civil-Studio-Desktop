@@ -121,6 +121,25 @@ design core that every other Civil 3D feature builds on:
 | LandXML import/export | Reader for LandXML 1.0–1.2 points, surfaces, alignments, profiles; writer for LandXML 1.2 |
 | Toolspace Prospector, ribbon, coordinate tracker | SwiftUI sidebar tree, ribbon-style tabs, status bar tracker |
 
-Deferred (present in the object model but not yet implemented here): corridors,
-assemblies/subassemblies, pipe and pressure networks, parcels, grading,
-survey database, labels/styles system, plan production, DWG I/O.
+### Second slice: corridor design, sites and pipe networks
+
+| Civil 3D | Civil Studio Desktop (second slice) |
+| --- | --- |
+| Assemblies and stock subassemblies (`C3DStockSubassemblies.dll`: LaneSuperelevationAOR, UrbanCurbGutterGeneral, UrbanSidewalk, ShoulderExtendAll, Ditch, DaylightGeneral) | `Assembly` with left/right `Subassembly` lists of six parametric kinds; templates for the stock "Basic Road" / "Rural Road" assemblies; point codes (Crown, ETW, EPS, Flange, Back_Curb, Sidewalk_In/Out, Ditch_In/Out, Daylight), link codes (Top, Datum, Pave, Curb…) and shapes |
+| Corridors (`AeccRoadway.dbx`): baselines, regions, frequency, targets, corridor surfaces, feature lines, Compute Materials | `Corridor` → `CorridorBuilder`: assembly applied at frequency + geometry stations, daylight to the target TIN, feature lines per code and side, Top/Datum surfaces by strip triangulation, average-end-area earthwork (Datum vs EG) with a per-station report. Rebuild is automatic (derived cache keyed by the inputs). |
+| Sites and parcels (`AeccLand.dbx` parcel topology), parcel segment labels | `Site`/`Parcel` with area, perimeter, centroid, segment bearings (quadrant DMS) and distances; Parcel Layout Tools (pick vertices) and a parcel report |
+| Feature lines, Elevation Editor, Elevations from Surface | `FeatureLine` (3D polyline, open/closed) with grade table, raise/lower, drape on surface |
+| Grading criteria and grading groups, grading volumes | `GradingCriteria` (Surface with cut/fill slopes, Distance, Elevation, Relative Elevation) projected along outward normals to the target; `GradingGroup` surface (slope strips + ear-clipped pad) and grid volumes vs the target surface |
+| Pipe networks (`AeccNetwork.dbx`): structures, pipes, parts list rules (cover, minimum slope), Draw Parts in Profile View, Apply Rules | `PipeNetwork` with structures (rim/sump/diameter) and circular pipes (inverts, wall, material); Pipe Network Layout Tools (Pipes and Structures mode), Manning capacity, cover check, profile projection by station, Apply Rules |
+| Object Viewer / 3D orbit of model space | SceneKit model view: elevation-ramped TIN shading, corridor/grading surfaces, draped alignments, corridor feature lines, parcels, pipe solids, vertical exaggeration, orbit/pan/zoom |
+| LandXML `Parcels`, `PlanFeatures`, `PipeNetworks` | Reader and writer for parcels and pipe networks (Struct/Pipe/Invert), writer for feature lines; corridor and grading surfaces exported as `Surface` |
+
+Simplifications relative to Civil 3D: one baseline/region set per corridor
+(no intersections or superelevation), subassembly parameters are a subset of
+the stock .NET ones, parcels are stored as closed figures rather than a
+segment topology, pipe parts are circular only, and gradings grade the whole
+feature line on one side.
+
+Still deferred: pressure networks, survey database, labels/styles system,
+plan production (sheets, view frames), intersections and superelevation,
+DWG I/O.

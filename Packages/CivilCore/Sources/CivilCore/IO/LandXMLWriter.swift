@@ -3,7 +3,7 @@ import Foundation
 /// Writes LandXML 1.2 in the layout Civil 3D's exporter produces so the result
 /// round-trips into Civil 3D (Insert > LandXML).
 public enum LandXMLWriter {
-    public static func write(project: Project) -> Data {
+    public static func write(project: Project, extraSurfaces: [TinSurface] = []) -> Data {
         var x = ""
         func esc(_ s: String) -> String {
             s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: "\"", with: "&quot;")
@@ -30,9 +30,10 @@ public enum LandXMLWriter {
             }
             x += "  </CgPoints>\n"
         }
-        if !project.surfaces.isEmpty {
+        let surfaces = project.surfaces + extraSurfaces
+        if !surfaces.isEmpty {
             x += "  <Surfaces>\n"
-            for s in project.surfaces {
+            for s in surfaces {
                 x += "    <Surface name=\"\(esc(s.name))\" desc=\"\(esc(s.description))\">\n"
                 x += "      <Definition surfType=\"TIN\">\n        <Pnts>\n"
                 for (i, v) in s.vertices.enumerated() {
@@ -82,6 +83,57 @@ public enum LandXMLWriter {
                 x += "    </Alignment>\n"
             }
             x += "  </Alignments>\n"
+        }
+        let parcels = project.sites.flatMap(\.parcels)
+        if !parcels.isEmpty {
+            x += "  <Parcels>\n"
+            for p in parcels {
+                x += "    <Parcel name=\"\(esc(p.name))\" area=\"\(f(p.area))\" class=\"\(esc(p.style))\" parcelNumber=\"\(p.number)\"\(p.description.isEmpty ? "" : " desc=\"\(esc(p.description))\"")>\n      <CoordGeom>\n"
+                for seg in p.segments {
+                    x += "        <Line length=\"\(f(seg.length))\">\n          <Start>\(f(seg.start.northing)) \(f(seg.start.easting))</Start>\n          <End>\(f(seg.end.northing)) \(f(seg.end.easting))</End>\n        </Line>\n"
+                }
+                x += "      </CoordGeom>\n    </Parcel>\n"
+            }
+            x += "  </Parcels>\n"
+        }
+        let featureLines = project.sites.flatMap(\.featureLines)
+        if !featureLines.isEmpty {
+            x += "  <PlanFeatures>\n"
+            for fl in featureLines {
+                x += "    <PlanFeature name=\"\(esc(fl.name))\">\n      <CoordGeom>\n"
+                let n = fl.closed ? fl.points.count : fl.points.count - 1
+                for i in 0..<max(n, 0) {
+                    let a = fl.points[i], b = fl.points[(i + 1) % fl.points.count]
+                    x += "        <Line>\n          <Start>\(f(a.northing)) \(f(a.easting)) \(f(a.elevation))</Start>\n          <End>\(f(b.northing)) \(f(b.easting)) \(f(b.elevation))</End>\n        </Line>\n"
+                }
+                x += "      </CoordGeom>\n    </PlanFeature>\n"
+            }
+            x += "  </PlanFeatures>\n"
+        }
+        if !project.pipeNetworks.isEmpty {
+            x += "  <PipeNetworks>\n"
+            for n in project.pipeNetworks {
+                x += "    <PipeNetwork name=\"\(esc(n.name))\" pipeNetType=\"storm\"\(n.description.isEmpty ? "" : " desc=\"\(esc(n.description))\"")>\n      <Structs>\n"
+                for s in n.structures {
+                    x += "        <Struct name=\"\(esc(s.name))\" elevRim=\"\(f(s.rimElevation))\" elevSump=\"\(f(s.sumpElevation))\">\n          <Center>\(f(s.location.northing)) \(f(s.location.easting))</Center>\n"
+                    if s.kind != .null {
+                        if s.kind == .catchBasin { x += "          <RectStruct length=\"\(f(s.diameter))\" width=\"\(f(s.diameter))\"></RectStruct>\n" }
+                        else { x += "          <CircStruct diameter=\"\(f(s.diameter))\"></CircStruct>\n" }
+                    }
+                    for p in n.pipes where p.startStructureID == s.id { x += "          <Invert elev=\"\(f(p.startInvert))\" flowDir=\"out\" refPipe=\"\(esc(p.name))\"></Invert>\n" }
+                    for p in n.pipes where p.endStructureID == s.id { x += "          <Invert elev=\"\(f(p.endInvert))\" flowDir=\"in\" refPipe=\"\(esc(p.name))\"></Invert>\n" }
+                    x += "        </Struct>\n"
+                }
+                x += "      </Structs>\n      <Pipes>\n"
+                for p in n.pipes {
+                    guard let a = n.structure(id: p.startStructureID), let b = n.structure(id: p.endStructureID) else { continue }
+                    let len = PipeGeometry.length(p, in: n) ?? 0
+                    let slope = PipeGeometry.slopePercent(p, in: n) ?? 0
+                    x += "        <Pipe name=\"\(esc(p.name))\" refStart=\"\(esc(a.name))\" refEnd=\"\(esc(b.name))\" length=\"\(f(len))\" slope=\"\(f(slope))\">\n          <CircPipe diameter=\"\(f(p.innerDiameter))\" thickness=\"\(f(p.wallThickness))\" material=\"\(esc(p.material))\"></CircPipe>\n        </Pipe>\n"
+                }
+                x += "      </Pipes>\n    </PipeNetwork>\n"
+            }
+            x += "  </PipeNetworks>\n"
         }
         x += "</LandXML>\n"
         return Data(x.utf8)

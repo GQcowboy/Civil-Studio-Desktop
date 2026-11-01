@@ -2,8 +2,8 @@ import SwiftUI
 import CivilCore
 
 /// Civil 3D layout: ribbon on top, Toolspace palette left, model space in the
-/// centre (plan view over profile view), properties palette right, and a
-/// status bar with the coordinate/station tracker.
+/// centre (plan view and/or 3D model over profile view), properties palette
+/// right, and a status bar with the coordinate/station tracker.
 struct MainWindow: View {
     @EnvironmentObject var document: ProjectDocument
     @Environment(\.undoManager) private var undoManager
@@ -31,7 +31,7 @@ private struct MainWindowBody: View {
                         .frame(minWidth: 220, idealWidth: 260, maxWidth: 420)
                 }
                 VSplitView {
-                    PlanCanvas(document: document, viewState: viewState, commands: commands)
+                    modelSpace
                         .frame(minHeight: 240)
                         .layoutPriority(1)
                     if viewState.showProfileView {
@@ -52,6 +52,40 @@ private struct MainWindowBody: View {
             SheetRouter(kind: kind, document: document, viewState: viewState, commands: commands)
         }
     }
+
+    @ViewBuilder private var modelSpace: some View {
+        switch viewState.modelLayout {
+        case .plan:
+            PlanCanvas(document: document, viewState: viewState, commands: commands)
+        case .planAndModel:
+            HSplitView {
+                PlanCanvas(document: document, viewState: viewState, commands: commands).frame(minWidth: 300).layoutPriority(1)
+                ModelPane(document: document, viewState: viewState).frame(minWidth: 300)
+            }
+        case .model:
+            ModelPane(document: document, viewState: viewState)
+        }
+    }
+}
+
+struct ModelPane: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("3D Model").font(.caption).fontWeight(.semibold)
+                Spacer()
+                Text("drag: orbit · ⌥drag / two fingers: pan · scroll: zoom").font(.caption).foregroundStyle(.secondary)
+                Toggle("Shaded", isOn: $viewState.shadeSurfaces3D).toggleStyle(.checkbox).font(.caption)
+                Toggle("Wire", isOn: $viewState.wireframe3D).toggleStyle(.checkbox).font(.caption)
+                Button { viewState.zoomExtentsRequested += 1 } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }.buttonStyle(.borderless).help("Frame all")
+            }
+            .padding(.horizontal, 8).frame(height: 20).background(.bar)
+            ModelView3D(document: document, viewState: viewState)
+        }
+    }
 }
 
 struct StatusBar: View {
@@ -68,6 +102,7 @@ struct StatusBar: View {
             Button { commands.zoomExtents() } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }
                 .buttonStyle(.borderless).help("Zoom Extents (⇧⌘E)")
             Toggle(isOn: $viewState.showToolspace) { Image(systemName: "sidebar.left") }.toggleStyle(.button).buttonStyle(.borderless).help("Toolspace")
+            Toggle(isOn: Binding(get: { viewState.modelLayout != .plan }, set: { viewState.modelLayout = $0 ? .planAndModel : .plan })) { Image(systemName: "cube") }.toggleStyle(.button).buttonStyle(.borderless).help("3D Model")
             Toggle(isOn: $viewState.showProfileView) { Image(systemName: "chart.xyaxis.line") }.toggleStyle(.button).buttonStyle(.borderless).help("Profile View")
             Toggle(isOn: $viewState.showInspector) { Image(systemName: "sidebar.right") }.toggleStyle(.button).buttonStyle(.borderless).help("Properties")
         }
@@ -86,7 +121,7 @@ struct StatusBar: View {
             } else {
                 Text("Z —")
             }
-            if let aid = viewState.selection?.alignmentID, let g = document.geometry(for: aid), let so = g.stationOffset(of: c) {
+            if let aid = document.contextAlignmentID, let g = document.geometry(for: aid), let so = g.stationOffset(of: c) {
                 let f = StationFormatter(unit: document.project.linearUnit)
                 Text("Sta \(f.string(for: so.station))  Off \(so.offset, specifier: "%+.3f")")
             }
@@ -114,6 +149,14 @@ struct SheetRouter: View {
         case .eventViewer: EventViewerSheet(viewState: viewState, commands: commands)
         case .surfaceProperties(let id): SurfacePropertiesSheet(surfaceID: id, document: document, commands: commands)
         case .alignmentProperties(let id): AlignmentPropertiesSheet(alignmentID: id, document: document, commands: commands)
+        case .createAssembly: CreateAssemblySheet(document: document, commands: commands)
+        case .createCorridor: CreateCorridorSheet(document: document, viewState: viewState, commands: commands)
+        case .createParcel: CreateParcelSheet(document: document, viewState: viewState, commands: commands)
+        case .createFeatureLine: CreateFeatureLineSheet(document: document, viewState: viewState, commands: commands)
+        case .createGrading: CreateGradingSheet(document: document, viewState: viewState, commands: commands)
+        case .createPipeNetwork: CreatePipeNetworkSheet(document: document, viewState: viewState, commands: commands)
+        case .corridorVolumes(let id): CorridorVolumesSheet(corridorID: id, document: document)
+        case .parcelReport(let id): ParcelReportSheet(parcelID: id, document: document)
         }
     }
 }

@@ -14,7 +14,7 @@ struct ProfileViewPane: View {
             HStack {
                 Text(title).font(.caption).fontWeight(.semibold)
                 Spacer()
-                if let aid = viewState.selection?.alignmentID, let a = document.alignment(aid), !a.profiles.isEmpty {
+                if let aid = document.contextAlignmentID, let a = document.alignment(aid), !a.profiles.isEmpty {
                     Text("\(a.profiles.count) profile\(a.profiles.count == 1 ? "" : "s")").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -24,7 +24,7 @@ struct ProfileViewPane: View {
     }
 
     private var title: String {
-        if let aid = viewState.selection?.alignmentID, let a = document.alignment(aid) { return "Profile View — \(a.name)" }
+        if let aid = document.contextAlignmentID, let a = document.alignment(aid) { return "Profile View — \(a.name)" }
         return "Profile View — select an alignment"
     }
 }
@@ -74,10 +74,21 @@ final class ProfileNSView: NSView {
         func station(atX x: CGFloat) -> Double { staRange.lowerBound + Double((x - plot.minX) / max(plot.width, 1)) * (staRange.upperBound - staRange.lowerBound) }
     }
 
+    /// Pipe networks shown on this alignment's profile: those referencing it,
+    /// plus the selected network.
+    private func networks(for aid: UUID, doc: ProjectDocument) -> [PipeNetwork] {
+        doc.project.pipeNetworks.filter { $0.referenceAlignmentID == aid || doc.viewState.selection?.networkID == $0.id }
+    }
+
     private func frame(for a: Alignment, geometry g: AlignmentGeometry, exaggeration: Double) -> Frame? {
         var zmin = Double.infinity, zmax = -Double.infinity
         for p in a.profiles {
             for s in ProfileGeometry.samples(of: p, interval: 5) { zmin = min(zmin, s.elevation); zmax = max(zmax, s.elevation) }
+        }
+        if let doc = document {
+            for n in networks(for: a.id, doc: doc) {
+                for s in n.structures { zmin = min(zmin, s.sumpElevation); zmax = max(zmax, s.rimElevation) }
+            }
         }
         if !zmin.isFinite { zmin = 0; zmax = 10 }
         if zmax - zmin < 1 { zmax = zmin + 1 }
@@ -97,8 +108,8 @@ final class ProfileNSView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext, let doc = document else { return }
         ctx.setFillColor(NSColor(calibratedWhite: 0.11, alpha: 1).cgColor); ctx.fill(bounds)
-        guard let aid = doc.viewState.selection?.alignmentID, let a = doc.alignment(aid) else {
-            hint(ctx, "Select an alignment in the Toolspace or plan view to see its profiles.")
+        guard let aid = doc.contextAlignmentID, let a = doc.alignment(aid) else {
+            hint(ctx, "Select an alignment, corridor or pipe network to see profiles.")
             return
         }
         let g = doc.cache.geometry(for: a)
@@ -109,6 +120,25 @@ final class ProfileNSView: NSView {
         for p in a.profiles {
             let selected: Bool = { if case .profile(_, let pid) = doc.viewState.selection { return pid == p.id } else { return false } }()
             drawProfile(ctx, p, fr, selected: selected)
+        }
+        if doc.viewState.showPipeNetworks {
+            for n in networks(for: aid, doc: doc) { drawNetwork(ctx, n, geometry: g, fr, selection: doc.viewState.selection) }
+        }
+        if let cid = doc.viewState.selection?.corridorID, let m = doc.corridorModel(cid) {
+            // Corridor datum/top at the baseline across stations as dotted lines (ETW elevations).
+            ctx.setStrokeColor(NSColor.systemYellow.withAlphaComponent(0.6).cgColor); ctx.setLineWidth(1)
+            ctx.setLineDash(phase: 0, lengths: [2, 3])
+            for side in [AssemblySide.left, .right] {
+                guard let fl = m.featureLines.first(where: { $0.code == "ETW" && $0.side == side }) else { continue }
+                var first = true
+                for p in fl.points {
+                    guard let so = g.stationOffset(of: p.plan) else { continue }
+                    let pt = CGPoint(x: fr.x(so.station), y: fr.y(p.z))
+                    if first { ctx.move(to: pt); first = false } else { ctx.addLine(to: pt) }
+                }
+                ctx.strokePath()
+            }
+            ctx.setLineDash(phase: 0, lengths: [])
         }
         if let h = doc.viewState.hoveredStation, fr.staRange.contains(h) {
             let x = fr.x(h)
@@ -201,8 +231,45 @@ final class ProfileNSView: NSView {
         NSAttributedString(string: p.name, attributes: nameAttrs).draw(at: CGPoint(x: min(fr.x(last.station) + 4, fr.plot.maxX - 80), y: fr.y(last.elevation) + 4))
     }
 
+    /// Structures as rim-to-sump boxes and pipes as invert/crown bands,
+    /// projected onto the alignment by station (Civil 3D "Draw Parts in Profile View").
+    private func drawNetwork(_ ctx: CGContext, _ n: PipeNetwork, geometry g: AlignmentGeometry, _ fr: Frame, selection: Selection?) {
+        let so = PipeGeometry.stationOffsets(n, alignment: g)
+        let base = NSColor(calibratedRed: 0.4, green: 0.75, blue: 1, alpha: 1)
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: base]
+        for p in n.pipes {
+            guard let a = so[p.startStructureID], let b = so[p.endStructureID] else { continue }
+            let sel: Bool = { if case .pipe(_, let pid) = selection { return pid == p.id } else { return false } }()
+            let x0 = fr.x(a.station), x1 = fr.x(b.station)
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: x0, y: fr.y(p.startInvert)))
+            path.addLine(to: CGPoint(x: x1, y: fr.y(p.endInvert)))
+            path.addLine(to: CGPoint(x: x1, y: fr.y(p.endCrown)))
+            path.addLine(to: CGPoint(x: x0, y: fr.y(p.startCrown)))
+            path.closeSubpath()
+            ctx.addPath(path)
+            ctx.setFillColor((sel ? NSColor.systemBlue : base).withAlphaComponent(0.25).cgColor)
+            ctx.setStrokeColor((sel ? NSColor.systemBlue : base).cgColor); ctx.setLineWidth(sel ? 2 : 1)
+            ctx.drawPath(using: .fillStroke)
+            if abs(x1 - x0) > 50 {
+                NSAttributedString(string: String(format: "%@ %.2f%%", p.name, PipeGeometry.slopePercent(p, in: n) ?? 0), attributes: attrs).draw(at: CGPoint(x: (x0 + x1) / 2 - 20, y: fr.y((p.startCrown + p.endCrown) / 2) + 3))
+            }
+        }
+        for s in n.structures {
+            guard let st = so[s.id] else { continue }
+            let sel: Bool = { if case .structure(_, let sid) = selection { return sid == s.id } else { return false } }()
+            let half = max(CGFloat(s.diameter / 2) * fr.plot.width / CGFloat(max(fr.staRange.upperBound - fr.staRange.lowerBound, 1)), 2)
+            let rect = CGRect(x: fr.x(st.station) - half, y: fr.y(s.sumpElevation), width: 2 * half, height: fr.y(s.rimElevation) - fr.y(s.sumpElevation))
+            ctx.setFillColor(NSColor(calibratedWhite: 0.11, alpha: 1).cgColor)
+            ctx.fill(rect)
+            ctx.setStrokeColor((sel ? NSColor.systemBlue : base).cgColor); ctx.setLineWidth(sel ? 2 : 1.2)
+            ctx.stroke(rect)
+            NSAttributedString(string: s.name, attributes: attrs).draw(at: CGPoint(x: rect.minX - 4, y: rect.maxY + 3))
+        }
+    }
+
     override func mouseMoved(with event: NSEvent) {
-        guard let doc = document, let aid = doc.viewState.selection?.alignmentID, let a = doc.alignment(aid) else { return }
+        guard let doc = document, let aid = doc.contextAlignmentID, let a = doc.alignment(aid) else { return }
         let g = doc.cache.geometry(for: a)
         guard let fr = frame(for: a, geometry: g, exaggeration: doc.viewState.profileExaggeration) else { return }
         let v = convert(event.locationInWindow, from: nil)

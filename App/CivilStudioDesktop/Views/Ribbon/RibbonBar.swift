@@ -3,8 +3,8 @@ import CivilCore
 
 /// A ribbon with the Civil 3D tab/panel structure recovered from `c3d.cuix`:
 /// Home (Palettes, Create Ground Data, Create Design, Profile & Section Views),
-/// Insert (Import), Analyze (Ground Data, Volumes and Materials, Inquiry),
-/// View, Output (Export).
+/// Insert (Import), Modify (object editing), Analyze (Ground Data, Volumes and
+/// Materials, Inquiry), View, Output (Export).
 struct RibbonBar: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
@@ -22,11 +22,15 @@ struct RibbonBar: View {
                         .fontWeight(viewState.ribbonTab == tab ? .semibold : .regular)
                         .foregroundStyle(viewState.ribbonTab == tab ? .primary : .secondary)
                 }
-                if case .alignmentLayout = viewState.tool {
+                if viewState.tool.isLayout {
                     Spacer()
-                    Text("Alignment Layout Tools").font(.caption).foregroundStyle(.secondary)
-                    Button("Finish (↩)") { commands.finishAlignmentLayout() }.controlSize(.small)
-                    Button("Undo PI") { undoPI() }.controlSize(.small)
+                    Text(viewState.tool.title).font(.caption).foregroundStyle(.secondary)
+                    if case .featureLineLayout = viewState.tool {
+                        Button("Close (⇧↩)") { commands.finishLayout(close: true) }.controlSize(.small)
+                    }
+                    Button("Finish (↩)") { commands.finishLayout() }.controlSize(.small)
+                    Button("Undo last") { commands.undoLastLayoutStep() }.controlSize(.small)
+                    Button("Cancel (Esc)") { commands.cancelLayout() }.controlSize(.small)
                 }
                 Spacer()
             }
@@ -37,6 +41,7 @@ struct RibbonBar: View {
                     switch viewState.ribbonTab {
                     case .home: homePanels
                     case .insert: insertPanels
+                    case .modify: modifyPanels
                     case .analyze: analyzePanels
                     case .view: viewPanels
                     case .output: outputPanels
@@ -51,13 +56,8 @@ struct RibbonBar: View {
     private var hasSurface: Bool { !document.project.surfaces.isEmpty }
     private var hasAlignment: Bool { !document.project.alignments.isEmpty }
     private var hasPoints: Bool { !document.project.points.isEmpty }
-
-    private func undoPI() {
-        guard case .alignmentLayout(let id) = viewState.tool else { return }
-        document.mutate("Remove PI") { p in
-            if let i = p.alignments.firstIndex(where: { $0.id == id }), !p.alignments[i].pis.isEmpty { p.alignments[i].editPIs { $0.removeLast() } }
-        }
-    }
+    private var hasAssembly: Bool { !document.project.assemblies.isEmpty }
+    private var hasFeatureLine: Bool { document.project.sites.contains { !$0.featureLines.isEmpty } }
 
     @ViewBuilder private var homePanels: some View {
         RibbonPanel("Palettes") {
@@ -81,9 +81,18 @@ struct RibbonBar: View {
                 RibbonButton("Profile Creation Tools", system: "pencil.and.ruler") { commands.present(.createLayoutProfile) }.disabled(!hasAlignment)
                 RibbonButton("Sample Lines", system: "rectangle.split.3x1") { commands.present(.createSampleLines) }.disabled(!hasAlignment)
             }
+            RibbonButton("Assembly", system: "square.split.diagonal", large: true) { commands.present(.createAssembly) }
+            RibbonButton("Corridor", system: "road.lanes", large: true) { commands.present(.createCorridor) }.disabled(!hasAlignment || !hasAssembly)
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Parcel", system: "square.dashed") { commands.present(.createParcel) }
+                RibbonButton("Feature Line", system: "scribble") { commands.present(.createFeatureLine) }
+                RibbonButton("Grading", system: "triangle.lefthalf.filled") { commands.present(.createGrading) }.disabled(!hasFeatureLine)
+            }
+            RibbonButton("Pipe Network", system: "pipe.and.drop", large: true) { commands.present(.createPipeNetwork) }
         }
         RibbonPanel("Profile & Section Views") {
             RibbonButton("Profile View", system: "chart.xyaxis.line", large: true) { viewState.showProfileView.toggle() }
+            RibbonButton("3D Model", system: "cube", large: true) { viewState.modelLayout = viewState.modelLayout == .plan ? .planAndModel : .plan }
             RibbonButton("Zoom Extents", system: "arrow.up.left.and.down.right.magnifyingglass", large: true) { commands.zoomExtents() }
         }
     }
@@ -95,6 +104,25 @@ struct RibbonBar: View {
         }
     }
 
+    @ViewBuilder private var modifyPanels: some View {
+        RibbonPanel("Ground Data") {
+            RibbonButton("Rebuild Surface", system: "arrow.triangle.2.circlepath", large: true) {
+                if let id = viewState.selection?.surfaceID { commands.rebuildSurface(id) }
+            }.disabled(viewState.selection?.surfaceID == nil)
+        }
+        RibbonPanel("Design") {
+            RibbonButton("Continue Alignment", system: "point.topleft.down.to.point.bottomright.curvepath", large: true) {
+                if let id = viewState.selection?.alignmentID { viewState.tool = .alignmentLayout(alignmentID: id) }
+            }.disabled(viewState.selection?.alignmentID == nil)
+            RibbonButton("Apply Pipe Rules", system: "checkmark.seal", large: true) {
+                if let id = viewState.selection?.networkID { commands.applyPipeRules(networkID: id) }
+            }.disabled(viewState.selection?.networkID == nil)
+            RibbonButton("Delete", system: "trash", large: true) {
+                if let sel = viewState.selection { commands.delete(sel) }
+            }.disabled(viewState.selection == nil)
+        }
+    }
+
     @ViewBuilder private var analyzePanels: some View {
         RibbonPanel("Ground Data") {
             RibbonButton("Inquiry Tool", system: "scope", large: true) { viewState.tool = viewState.tool == .inquiry ? .select : .inquiry }
@@ -103,12 +131,19 @@ struct RibbonBar: View {
             }.disabled(!hasSurface)
         }
         RibbonPanel("Volumes and Materials") {
-            RibbonButton("Volumes Dashboard", system: "cube.transparent", large: true) { commands.present(.volumes) }.disabled(document.project.surfaces.count < 2)
+            RibbonButton("Volumes Dashboard", system: "cube.transparent", large: true) { commands.present(.volumes) }.disabled(document.allSurfaces.count < 2)
+            RibbonButton("Compute Materials", system: "tablecells", large: true) {
+                if let id = viewState.selection?.corridorID ?? document.project.corridors.first?.id { commands.present(.corridorVolumes(id)) }
+            }.disabled(document.project.corridors.isEmpty)
         }
         RibbonPanel("Design") {
             RibbonButton("Alignment Report", system: "doc.text.magnifyingglass", large: true) {
-                if let id = viewState.selection?.alignmentID ?? document.project.alignments.first?.id { commands.present(.alignmentProperties(id)) }
+                if let id = document.contextAlignmentID ?? document.project.alignments.first?.id { commands.present(.alignmentProperties(id)) }
             }.disabled(!hasAlignment)
+            RibbonButton("Parcel Report", system: "doc.plaintext", large: true) {
+                if case .parcel(_, let pid)? = viewState.selection { commands.present(.parcelReport(pid)) }
+                else if let pid = document.project.sites.flatMap(\.parcels).first?.id { commands.present(.parcelReport(pid)) }
+            }.disabled(!document.project.sites.contains { !$0.parcels.isEmpty })
         }
     }
 
@@ -122,7 +157,26 @@ struct RibbonBar: View {
             VStack(alignment: .leading, spacing: 2) {
                 Toggle("TIN edges", isOn: $viewState.showTinEdges)
                 Toggle("Station labels", isOn: $viewState.showAlignmentStations)
+                Toggle("Corridors", isOn: $viewState.showCorridors)
             }.toggleStyle(.checkbox).font(.caption)
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle("Parcels", isOn: $viewState.showParcels)
+                Toggle("Feature lines / grading", isOn: $viewState.showFeatureLines)
+                Toggle("Pipe networks", isOn: $viewState.showPipeNetworks)
+            }.toggleStyle(.checkbox).font(.caption)
+        }
+        RibbonPanel("Model Viewports") {
+            Picker("", selection: $viewState.modelLayout) {
+                ForEach(ModelLayout.allCases) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).frame(width: 220)
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle("Shaded surfaces", isOn: $viewState.shadeSurfaces3D)
+                Toggle("Wireframe", isOn: $viewState.wireframe3D)
+            }.toggleStyle(.checkbox).font(.caption)
+            VStack(alignment: .leading) {
+                Text("3D vertical exaggeration \(viewState.exaggeration3D, specifier: "%.1f")×").font(.caption)
+                Slider(value: $viewState.exaggeration3D, in: 1...10, step: 0.5).frame(width: 150)
+            }
         }
         RibbonPanel("Profile View") {
             VStack(alignment: .leading) {

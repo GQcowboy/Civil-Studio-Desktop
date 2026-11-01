@@ -1,0 +1,530 @@
+import SwiftUI
+import CivilCore
+
+// MARK: - Assembly
+
+struct AssemblyEditor: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var commands: AppCommands
+    let index: Int
+
+    var body: some View {
+        let a = document.project.assemblies[index]
+        SectionHeader("Assembly")
+        Form {
+            TextField("Name", text: Binding(get: { a.name }, set: { v in document.mutate("Rename Assembly") { $0.assemblies[index].name = v } }))
+            TextField("Description", text: Binding(get: { a.description }, set: { v in document.mutate("Edit Assembly") { $0.assemblies[index].description = v } }))
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        AssemblyPreview(assembly: a).frame(height: 150)
+        sideList(.left, a.left)
+        sideList(.right, a.right)
+        let used = document.project.corridors.filter { $0.assemblyIDs.contains(a.id) }
+        if !used.isEmpty { Text("Used by: " + used.map(\.name).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
+    }
+
+    @ViewBuilder private func sideList(_ side: AssemblySide, _ subs: [Subassembly]) -> some View {
+        SectionHeader("\(side.rawValue) side (\(subs.count))")
+        ForEach(Array(subs.enumerated()), id: \.element.id) { i, sub in
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text("\(i + 1). \(sub.kind.rawValue)").font(.system(size: 11, weight: .semibold))
+                    Spacer()
+                    Button { document.mutate("Remove Subassembly") { $0.assemblies[index].remove(sub.id) } } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
+                }
+                ForEach(Array(sub.parameterLabels.enumerated()), id: \.offset) { _, p in
+                    NumberField(label: p.label, value: Binding(get: { sub[keyPath: p.keyPath] }, set: { v in
+                        document.mutate("Edit Subassembly") { proj in
+                            var s = sub; s[keyPath: p.keyPath] = v
+                            proj.assemblies[index].update(s)
+                        }
+                    }), format: "%.3f")
+                }
+            }
+            .font(.system(size: 11))
+            .padding(6)
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.3))
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+        }
+        Menu("Add subassembly (\(side.rawValue.lowercased()))") {
+            ForEach(Subassembly.Kind.allCases, id: \.self) { kind in
+                Button(kind.rawValue) {
+                    let s = Subassembly.stock(kind, side: side, metric: document.project.linearUnit.isMetric)
+                    document.mutate("Add Subassembly") { p in
+                        // Daylight stays outermost.
+                        if side == .left {
+                            if let d = p.assemblies[index].left.lastIndex(where: { $0.kind == .daylight }), kind != .daylight { p.assemblies[index].left.insert(s, at: d) } else { p.assemblies[index].left.append(s) }
+                        } else {
+                            if let d = p.assemblies[index].right.lastIndex(where: { $0.kind == .daylight }), kind != .daylight { p.assemblies[index].right.insert(s, at: d) } else { p.assemblies[index].right.append(s) }
+                        }
+                    }
+                }
+            }
+        }.font(.system(size: 11))
+    }
+}
+
+/// Draws an assembly section on a flat target 1 unit below the baseline, with
+/// the Civil 3D code colours (Top links white, Datum links yellow, shapes filled).
+struct AssemblyPreview: View {
+    let assembly: Assembly
+    var section: AssemblySection? = nil
+    var targetSamples: [SectionSample] = []
+    var title: String? = nil
+
+    var body: some View {
+        Canvas { ctx, size in
+            let sec = section ?? AssemblyEvaluator.evaluate(assembly, baselineElevation: 0, target: { _ in -1 })
+            guard let orange = sec.offsetRange, let zr = sec.elevationRange else { return }
+            var lo = orange.lowerBound, hi = orange.upperBound, zlo = zr.lowerBound, zhi = zr.upperBound
+            for t in targetSamples { lo = min(lo, t.offset); hi = max(hi, t.offset); zlo = min(zlo, t.elevation); zhi = max(zhi, t.elevation) }
+            let pad: CGFloat = 10
+            let w = size.width - 2 * pad, h = size.height - 2 * pad
+            let span = max(hi - lo, 1)
+            let zspan = max(zhi - zlo, 1)
+            // Common scale, vertical exaggeration ≤ 2.
+            let sx = w / CGFloat(span)
+            let sy = min(h / CGFloat(zspan), sx * 2)
+            let cx = pad + w / 2 - CGFloat((lo + hi) / 2) * sx
+            let cy = pad + h / 2 + CGFloat((zlo + zhi) / 2) * sy
+            func pt(_ o: Double, _ z: Double) -> CGPoint { CGPoint(x: cx + CGFloat(o) * sx, y: cy - CGFloat(z) * sy) }
+            let shapeColors: [String: Color] = ["Pave": .gray, "Shoulder": .brown, "Curb": Color(white: 0.75), "Sidewalk": Color(red: 0.8, green: 0.75, blue: 0.6), "Ditch": .green]
+            for sh in sec.shapes {
+                var path = Path()
+                for (k, i) in sh.pointIndices.enumerated() {
+                    let p = pt(sec.points[i].offset, sec.points[i].elevation)
+                    if k == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                }
+                path.closeSubpath()
+                ctx.fill(path, with: .color((shapeColors[sh.code] ?? .gray).opacity(0.6)))
+            }
+            if targetSamples.count > 1 {
+                var p = Path(); p.move(to: pt(targetSamples[0].offset, targetSamples[0].elevation))
+                for t in targetSamples.dropFirst() { p.addLine(to: pt(t.offset, t.elevation)) }
+                ctx.stroke(p, with: .color(.green), lineWidth: 1.2)
+            }
+            for l in sec.links {
+                let a = sec.points[l.from], b = sec.points[l.to]
+                var p = Path(); p.move(to: pt(a.offset, a.elevation)); p.addLine(to: pt(b.offset, b.elevation))
+                let color: Color = l.codes.contains("Top") ? .white : (l.codes.contains("Datum") ? .yellow : .secondary)
+                ctx.stroke(p, with: .color(color), lineWidth: l.codes.contains("Top") ? 1.6 : 1)
+            }
+            for p in sec.points {
+                let c = pt(p.offset, p.elevation)
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - 2, y: c.y - 2, width: 4, height: 4)), with: .color(.red))
+            }
+            // Baseline marker.
+            let b = pt(0, section?.points.first?.elevation ?? 0)
+            ctx.stroke(Path { $0.move(to: CGPoint(x: b.x, y: b.y - 8)); $0.addLine(to: CGPoint(x: b.x, y: b.y + 8)) }, with: .color(.cyan), lineWidth: 1)
+            if let title { ctx.draw(Text(title).font(.system(size: 9)).foregroundColor(.secondary), at: CGPoint(x: size.width / 2, y: 8)) }
+        }
+        .background(Color(nsColor: .textBackgroundColor).opacity(0.3))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+}
+
+// MARK: - Corridor
+
+struct CorridorEditor: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+    @ObservedObject var commands: AppCommands
+    let index: Int
+
+    var body: some View {
+        let c = document.project.corridors[index]
+        let m = document.cache.corridorModel(for: c, project: document.project)
+        let f = StationFormatter(unit: document.project.linearUnit)
+        let unit = document.project.linearUnit.abbreviation
+        SectionHeader("Corridor")
+        Form {
+            TextField("Name", text: Binding(get: { c.name }, set: { v in document.mutate("Rename Corridor") { $0.corridors[index].name = v } }))
+            Picker("Target surface", selection: Binding(get: { c.targetSurfaceID }, set: { v in document.mutate("Corridor Target") { $0.corridors[index].targetSurfaceID = v } })) {
+                Text("None").tag(UUID?.none)
+                ForEach(document.project.surfaces) { Text($0.name).tag(UUID?.some($0.id)) }
+            }
+            Toggle("Build Top surface", isOn: Binding(get: { c.buildTopSurface }, set: { v in document.mutate("Corridor Surfaces") { $0.corridors[index].buildTopSurface = v } }))
+            Toggle("Build Datum surface", isOn: Binding(get: { c.buildDatumSurface }, set: { v in document.mutate("Corridor Surfaces") { $0.corridors[index].buildDatumSurface = v } }))
+            LabeledContent("Sections", value: "\(m.sections.count)")
+            LabeledContent("Feature lines", value: "\(m.featureLines.count)")
+            LabeledContent("Cut / Fill", value: String(format: "%.1f / %.1f %@³", m.totalCut, m.totalFill, unit))
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        if !m.warnings.isEmpty { Text(m.warnings.prefix(2).joined(separator: "\n")).font(.caption).foregroundStyle(.orange) }
+
+        ForEach(Array(c.baselines.enumerated()), id: \.element.id) { bi, b in
+            let alignment = document.alignment(b.alignmentID)
+            SectionHeader("Baseline \(bi + 1): \(alignment?.name ?? "?")")
+            Form {
+                Picker("Profile", selection: Binding(get: { b.profileID }, set: { v in document.mutate("Baseline Profile") { $0.corridors[index].baselines[bi].profileID = v } })) {
+                    ForEach(alignment?.profiles ?? []) { Text($0.name).tag($0.id) }
+                }
+            }.formStyle(.grouped).scrollDisabled(true)
+            ForEach(Array(b.regions.enumerated()), id: \.element.id) { ri, r in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Region \(ri + 1)").font(.system(size: 11, weight: .semibold))
+                    Picker("Assembly", selection: Binding(get: { r.assemblyID }, set: { v in document.mutate("Region Assembly") { $0.corridors[index].baselines[bi].regions[ri].assemblyID = v } })) {
+                        ForEach(document.project.assemblies) { Text($0.name).tag($0.id) }
+                    }
+                    NumberField(label: "Start station", value: Binding(get: { r.startStation }, set: { v in document.mutate("Region Station") { $0.corridors[index].baselines[bi].regions[ri].startStation = v } }), format: "%.2f")
+                    NumberField(label: "End station", value: Binding(get: { r.endStation }, set: { v in document.mutate("Region Station") { $0.corridors[index].baselines[bi].regions[ri].endStation = v } }), format: "%.2f")
+                    NumberField(label: "Frequency", value: Binding(get: { r.frequency }, set: { v in document.mutate("Region Frequency") { $0.corridors[index].baselines[bi].regions[ri].frequency = max(v, 0.5) } }), format: "%.1f")
+                    HStack {
+                        Button("Split at midpoint") {
+                            document.mutate("Split Region") { p in
+                                var r0 = p.corridors[index].baselines[bi].regions[ri]
+                                let mid = (r0.startStation + r0.endStation) / 2
+                                let r1 = CorridorRegion(assemblyID: r0.assemblyID, startStation: mid, endStation: r0.endStation, frequency: r0.frequency)
+                                r0.endStation = mid
+                                p.corridors[index].baselines[bi].regions[ri] = r0
+                                p.corridors[index].baselines[bi].regions.insert(r1, at: ri + 1)
+                            }
+                        }
+                        if b.regions.count > 1 {
+                            Button("Remove") { document.mutate("Remove Region") { $0.corridors[index].baselines[bi].regions.remove(at: ri) } }
+                        }
+                    }.controlSize(.small)
+                }
+                .font(.system(size: 11)).padding(6)
+                .background(Color(nsColor: .textBackgroundColor).opacity(0.3)).clipShape(RoundedRectangle(cornerRadius: 4))
+            }
+        }
+
+        SectionHeader("Section view")
+        let station = viewState.sectionStation ?? viewState.hoveredStation ?? m.sections.first?.station ?? 0
+        if let sec = m.section(nearest: station), let asm = document.assembly(c.baselines.first?.regions.first?.assemblyID) {
+            var preview = AssemblySection()
+            let _ = { preview.points = sec.points.map { AssemblyPoint(offset: $0.offset, elevation: $0.elevation, codes: $0.codes) }; preview.links = sec.links; preview.shapes = sec.shapes }()
+            AssemblyPreview(assembly: asm, section: preview, targetSamples: sec.targetSamples, title: "\(f.string(for: sec.station))  cut \(String(format: "%.2f", sec.cutArea))  fill \(String(format: "%.2f", sec.fillArea))")
+                .frame(height: 170)
+            Picker("Station", selection: Binding(get: { sec.station }, set: { viewState.sectionStation = $0 })) {
+                ForEach(m.sections, id: \.station) { Text(f.string(for: $0.station)).tag($0.station) }
+            }.font(.system(size: 11))
+            Text("Hover the profile view to scrub stations.").font(.caption).foregroundStyle(.secondary)
+        }
+        HStack {
+            Button("Compute Materials…") { commands.present(.corridorVolumes(c.id)) }
+            Menu("Extract surface") {
+                if let t = m.topSurface { Button(t.name) { commands.extractSurface(t) } }
+                if let d = m.datumSurface { Button(d.name) { commands.extractSurface(d) } }
+            }.frame(width: 130)
+        }
+        Toggle("Show section lines in plan", isOn: $viewState.showCorridorSections).toggleStyle(.checkbox).font(.caption)
+    }
+}
+
+// MARK: - Site
+
+struct SiteEditor: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+    let index: Int
+
+    var body: some View {
+        let s = document.project.sites[index]
+        SectionHeader("Site")
+        Form {
+            TextField("Name", text: Binding(get: { s.name }, set: { v in document.mutate("Rename Site") { $0.sites[index].name = v } }))
+            LabeledContent("Parcels", value: "\(s.parcels.count)")
+            LabeledContent("Feature lines", value: "\(s.featureLines.count)")
+            LabeledContent("Grading groups", value: "\(s.gradingGroups.count)")
+            LabeledContent("Total parcel area", value: String(format: "%.2f", s.parcels.reduce(0) { $0 + $1.area }))
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+    }
+}
+
+// MARK: - Parcel
+
+struct ParcelEditor: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+    @ObservedObject var commands: AppCommands
+    let siteIndex: Int
+    let parcelIndex: Int
+
+    var body: some View {
+        let p = document.project.sites[siteIndex].parcels[parcelIndex]
+        let unit = document.project.linearUnit
+        SectionHeader("Parcel")
+        Form {
+            TextField("Name", text: Binding(get: { p.name }, set: { v in document.mutate("Rename Parcel") { $0.sites[siteIndex].parcels[parcelIndex].name = v } }))
+            NumberField(label: "Number", value: Binding(get: { Double(p.number) }, set: { v in document.mutate("Renumber Parcel") { $0.sites[siteIndex].parcels[parcelIndex].number = Int(v) } }), format: "%.0f")
+            Picker("Style", selection: Binding(get: { p.style }, set: { v in document.mutate("Parcel Style") { $0.sites[siteIndex].parcels[parcelIndex].style = v } })) {
+                ForEach(Parcel.styles, id: \.self) { Text($0).tag($0) }
+            }
+            TextField("Description", text: Binding(get: { p.description }, set: { v in document.mutate("Edit Parcel") { $0.sites[siteIndex].parcels[parcelIndex].description = v } }))
+            LabeledContent("Area", value: String(format: "%.3f %@²  (%.4f %@)", p.area, unit.abbreviation, unit.isMetric ? p.area / 10000 : p.area / 43560, unit.isMetric ? "ha" : "ac"))
+            LabeledContent("Perimeter", value: String(format: "%.3f %@", p.perimeter, unit.abbreviation))
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        SectionHeader("Segments (\(p.segments.count))")
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(p.segments, id: \.index) { s in
+                Text(String(format: "L%d  %@  %.3f", s.index, s.bearing, s.length))
+            }
+        }.font(.system(size: 11, design: .monospaced))
+        SectionHeader("Vertices (\(p.vertices.count))")
+        VStack(spacing: 2) {
+            ForEach(Array(p.vertices.enumerated()), id: \.offset) { i, v in
+                HStack(spacing: 6) {
+                    Text("\(i + 1)").frame(width: 20, alignment: .trailing).foregroundStyle(.secondary)
+                    NumberField(label: "E", value: Binding(get: { v.x }, set: { nv in document.mutate("Move Vertex") { $0.sites[siteIndex].parcels[parcelIndex].vertices[i].x = nv } }))
+                    NumberField(label: "N", value: Binding(get: { v.y }, set: { nv in document.mutate("Move Vertex") { $0.sites[siteIndex].parcels[parcelIndex].vertices[i].y = nv } }))
+                    Button { document.mutate("Delete Vertex") { $0.sites[siteIndex].parcels[parcelIndex].vertices.remove(at: i) } } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
+                }
+            }
+        }.font(.system(size: 11))
+        HStack {
+            Button("Continue layout") { viewState.tool = .parcelLayout(siteID: document.project.sites[siteIndex].id, parcelID: p.id); viewState.log("Click to add vertices; Return to finish.") }
+            Button("Report…") { commands.present(.parcelReport(p.id)) }
+        }
+    }
+}
+
+// MARK: - Feature line
+
+struct FeatureLineEditor: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+    @ObservedObject var commands: AppCommands
+    let siteIndex: Int
+    let lineIndex: Int
+    @State private var delta = 0.0
+
+    var body: some View {
+        let fl = document.project.sites[siteIndex].featureLines[lineIndex]
+        let grades = fl.grades()
+        SectionHeader("Feature Line")
+        Form {
+            TextField("Name", text: Binding(get: { fl.name }, set: { v in document.mutate("Rename Feature Line") { $0.sites[siteIndex].featureLines[lineIndex].name = v } }))
+            Toggle("Closed", isOn: Binding(get: { fl.closed }, set: { v in document.mutate("Close Feature Line") { $0.sites[siteIndex].featureLines[lineIndex].closed = v } }))
+            LabeledContent("Length", value: String(format: "%.3f", fl.length))
+            if let r = fl.elevationRange { LabeledContent("Elevations", value: String(format: "%.3f – %.3f", r.lowerBound, r.upperBound)) }
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        SectionHeader("Elevation Editor (\(fl.points.count) points)")
+        Text("E · N · Z · grade ahead").font(.caption).foregroundStyle(.secondary)
+        VStack(spacing: 2) {
+            ForEach(Array(fl.points.enumerated()), id: \.offset) { i, v in
+                HStack(spacing: 4) {
+                    Text("\(i + 1)").frame(width: 18, alignment: .trailing).foregroundStyle(.secondary)
+                    NumberField(label: "", value: Binding(get: { v.x }, set: { nv in document.mutate("Move Vertex") { $0.sites[siteIndex].featureLines[lineIndex].points[i].x = nv } }), format: "%.2f")
+                    NumberField(label: "", value: Binding(get: { v.y }, set: { nv in document.mutate("Move Vertex") { $0.sites[siteIndex].featureLines[lineIndex].points[i].y = nv } }), format: "%.2f")
+                    NumberField(label: "", value: Binding(get: { v.z }, set: { nv in document.mutate("Edit Elevation") { $0.sites[siteIndex].featureLines[lineIndex].points[i].z = nv } }), format: "%.3f")
+                    Text(i < grades.count ? String(format: "%+.2f%%", grades[i]) : "").frame(width: 56, alignment: .trailing).foregroundStyle(.secondary)
+                    Button { document.mutate("Delete Vertex") { $0.sites[siteIndex].featureLines[lineIndex].points.remove(at: i) } } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
+                }
+            }
+        }.font(.system(size: 11))
+        HStack {
+            NumberField(label: "Raise/lower by", value: $delta, format: "%.3f").frame(width: 170)
+            Button("Apply") { document.mutate("Raise/Lower") { p in for i in p.sites[siteIndex].featureLines[lineIndex].points.indices { p.sites[siteIndex].featureLines[lineIndex].points[i].z += delta } } }
+        }.font(.system(size: 11))
+        HStack {
+            Menu("Elevations from surface") {
+                ForEach(document.project.surfaces) { s in
+                    Button(s.name) { document.mutate("Elevations from Surface") { p in _ = p.sites[siteIndex].featureLines[lineIndex].drape(on: document.cache.query(for: s)) } }
+                }
+            }.frame(width: 170)
+            Button("Flatten to first") { document.mutate("Flatten") { p in let z = p.sites[siteIndex].featureLines[lineIndex].points.first?.z ?? 0; for i in p.sites[siteIndex].featureLines[lineIndex].points.indices { p.sites[siteIndex].featureLines[lineIndex].points[i].z = z } } }
+        }.font(.system(size: 11))
+        HStack {
+            Button("Continue drawing") { viewState.tool = .featureLineLayout(siteID: document.project.sites[siteIndex].id, lineID: fl.id, surfaceID: document.project.surfaces.first?.id) }
+            Button("Grade from this…") { commands.present(.createGrading) }
+        }
+    }
+}
+
+// MARK: - Grading group
+
+struct GradingGroupEditor: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+    @ObservedObject var commands: AppCommands
+    let siteIndex: Int
+    let groupIndex: Int
+
+    var body: some View {
+        let site = document.project.sites[siteIndex]
+        let g = site.gradingGroups[groupIndex]
+        let m = document.cache.gradingModel(for: g, site: site, project: document.project)
+        let unit = document.project.linearUnit.abbreviation
+        SectionHeader("Grading Group")
+        Form {
+            TextField("Name", text: Binding(get: { g.name }, set: { v in document.mutate("Rename Grading Group") { $0.sites[siteIndex].gradingGroups[groupIndex].name = v } }))
+            Toggle("Automatic surface creation", isOn: Binding(get: { g.buildSurface }, set: { v in document.mutate("Grading Surface") { $0.sites[siteIndex].gradingGroups[groupIndex].buildSurface = v } }))
+            LabeledContent("Gradings", value: "\(g.gradings.count)")
+            if let v = m.volume {
+                LabeledContent("Cut / Fill", value: String(format: "%.1f / %.1f %@³", v.cut, v.fill, unit))
+                LabeledContent("Net", value: String(format: "%.1f %@³ (%@)", abs(v.net), unit, v.net >= 0 ? "fill" : "cut"))
+            }
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        ForEach(Array(g.gradings.enumerated()), id: \.element.id) { gi, gr in
+            let gm = gi < m.gradings.count ? m.gradings[gi] : nil
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(gr.name).font(.system(size: 11, weight: .semibold))
+                    Spacer()
+                    Button { document.mutate("Remove Grading") { $0.sites[siteIndex].gradingGroups[groupIndex].gradings.remove(at: gi) } } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
+                }
+                Text("From \(site.featureLine(id: gr.featureLineID)?.name ?? "?") · \(gm?.projections.count ?? 0) projections").font(.caption).foregroundStyle(.secondary)
+                Picker("Side", selection: Binding(get: { gr.side }, set: { v in document.mutate("Grading Side") { $0.sites[siteIndex].gradingGroups[groupIndex].gradings[gi].side = v } })) {
+                    ForEach(GradingSide.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Picker("Target", selection: Binding(get: { gr.criteria.target }, set: { v in document.mutate("Grading Target") { $0.sites[siteIndex].gradingGroups[groupIndex].gradings[gi].criteria.target = v } })) {
+                    ForEach(GradingCriteria.Target.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                if gr.criteria.target == .surface {
+                    Picker("Surface", selection: Binding(get: { gr.targetSurfaceID }, set: { v in document.mutate("Grading Surface") { $0.sites[siteIndex].gradingGroups[groupIndex].gradings[gi].targetSurfaceID = v } })) {
+                        Text("None").tag(UUID?.none)
+                        ForEach(document.project.surfaces) { Text($0.name).tag(UUID?.some($0.id)) }
+                    }
+                } else {
+                    NumberField(label: gr.criteria.target == .distance ? "Distance" : "Elevation", value: Binding(get: { gr.criteria.targetValue }, set: { v in document.mutate("Grading Value") { $0.sites[siteIndex].gradingGroups[groupIndex].gradings[gi].criteria.targetValue = v } }), format: "%.3f")
+                }
+                NumberField(label: "Cut slope (H:V)", value: Binding(get: { gr.criteria.cutSlope }, set: { v in document.mutate("Grading Slope") { $0.sites[siteIndex].gradingGroups[groupIndex].gradings[gi].criteria.cutSlope = max(v, 0.05) } }), format: "%.2f")
+                NumberField(label: "Fill slope (H:V)", value: Binding(get: { gr.criteria.fillSlope }, set: { v in document.mutate("Grading Slope") { $0.sites[siteIndex].gradingGroups[groupIndex].gradings[gi].criteria.fillSlope = max(v, 0.05) } }), format: "%.2f")
+                NumberField(label: "Projection interval", value: Binding(get: { gr.projectionInterval }, set: { v in document.mutate("Grading Interval") { $0.sites[siteIndex].gradingGroups[groupIndex].gradings[gi].projectionInterval = max(v, 0.1) } }), format: "%.1f")
+                if let w = gm?.warnings.first { Text(w).font(.caption).foregroundStyle(.orange) }
+            }
+            .font(.system(size: 11)).padding(6)
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.3)).clipShape(RoundedRectangle(cornerRadius: 4))
+        }
+        HStack {
+            Button("Add grading…") { commands.present(.createGrading) }
+            if let s = m.surface { Button("Extract surface") { commands.extractSurface(s) } }
+        }
+    }
+}
+
+// MARK: - Pipe network
+
+struct PipeNetworkEditor: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+    @ObservedObject var commands: AppCommands
+    let index: Int
+
+    var body: some View {
+        let n = document.project.pipeNetworks[index]
+        SectionHeader("Pipe Network")
+        Form {
+            TextField("Name", text: Binding(get: { n.name }, set: { v in document.mutate("Rename Network") { $0.pipeNetworks[index].name = v } }))
+            Picker("Reference surface", selection: Binding(get: { n.referenceSurfaceID }, set: { v in document.mutate("Network Surface") { $0.pipeNetworks[index].referenceSurfaceID = v } })) {
+                Text("None").tag(UUID?.none)
+                ForEach(document.project.surfaces) { Text($0.name).tag(UUID?.some($0.id)) }
+            }
+            Picker("Reference alignment", selection: Binding(get: { n.referenceAlignmentID }, set: { v in document.mutate("Network Alignment") { $0.pipeNetworks[index].referenceAlignmentID = v } })) {
+                Text("None").tag(UUID?.none)
+                ForEach(document.project.alignments) { Text($0.name).tag(UUID?.some($0.id)) }
+            }
+            LabeledContent("Structures / pipes", value: "\(n.structures.count) / \(n.pipes.count)")
+            LabeledContent("Total pipe length", value: String(format: "%.2f", n.pipes.reduce(0) { $0 + (PipeGeometry.length($1, in: n) ?? 0) }))
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        SectionHeader("Parts list defaults")
+        Form {
+            NumberField(label: "Pipe diameter", value: Binding(get: { n.defaults.pipeDiameter }, set: { v in document.mutate("Parts List") { $0.pipeNetworks[index].defaults.pipeDiameter = v } }), format: "%.3f")
+            NumberField(label: "Structure diameter", value: Binding(get: { n.defaults.structureDiameter }, set: { v in document.mutate("Parts List") { $0.pipeNetworks[index].defaults.structureDiameter = v } }), format: "%.3f")
+            NumberField(label: "Minimum cover", value: Binding(get: { n.defaults.minimumCover }, set: { v in document.mutate("Parts List") { $0.pipeNetworks[index].defaults.minimumCover = v } }), format: "%.2f")
+            NumberField(label: "Minimum slope (%)", value: Binding(get: { n.defaults.minimumSlope }, set: { v in document.mutate("Parts List") { $0.pipeNetworks[index].defaults.minimumSlope = v } }), format: "%.2f")
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        SectionHeader("Structures")
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(n.structures) { s in
+                Button { viewState.selection = .structure(network: n.id, structure: s.id) } label: {
+                    Text(String(format: "%@  rim %.3f  sump %.3f", s.name, s.rimElevation, s.sumpElevation))
+                }.buttonStyle(.plain)
+            }
+        }.font(.system(size: 11, design: .monospaced))
+        SectionHeader("Pipes")
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(n.pipes) { p in
+                Button { viewState.selection = .pipe(network: n.id, pipe: p.id) } label: {
+                    Text(String(format: "%@  Ø%.3f  L %.2f  %.2f%%", p.name, p.innerDiameter, PipeGeometry.length(p, in: n) ?? 0, PipeGeometry.slopePercent(p, in: n) ?? 0))
+                }.buttonStyle(.plain)
+            }
+        }.font(.system(size: 11, design: .monospaced))
+        HStack {
+            Button("Continue layout") { viewState.tool = .pipeLayout(networkID: n.id); viewState.log("Click to add structures from \(n.structures.last?.name ?? "the start"); Return to finish.") }
+            Button("Apply rules") { commands.applyPipeRules(networkID: n.id) }
+        }
+    }
+}
+
+struct StructureEditor: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+    let networkIndex: Int
+    let structureIndex: Int
+
+    var body: some View {
+        let n = document.project.pipeNetworks[networkIndex]
+        let s = n.structures[structureIndex]
+        SectionHeader("Structure")
+        Form {
+            TextField("Name", text: Binding(get: { s.name }, set: { v in document.mutate("Rename Structure") { $0.pipeNetworks[networkIndex].structures[structureIndex].name = v } }))
+            Picker("Type", selection: Binding(get: { s.kind }, set: { v in document.mutate("Structure Type") { $0.pipeNetworks[networkIndex].structures[structureIndex].kind = v } })) {
+                ForEach(PipeStructure.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            NumberField(label: "Easting", value: Binding(get: { s.location.x }, set: { v in document.mutate("Move Structure") { $0.pipeNetworks[networkIndex].structures[structureIndex].location.x = v } }))
+            NumberField(label: "Northing", value: Binding(get: { s.location.y }, set: { v in document.mutate("Move Structure") { $0.pipeNetworks[networkIndex].structures[structureIndex].location.y = v } }))
+            NumberField(label: "Rim elevation", value: Binding(get: { s.rimElevation }, set: { v in document.mutate("Rim Elevation") { $0.pipeNetworks[networkIndex].structures[structureIndex].rimElevation = v } }))
+            NumberField(label: "Sump elevation", value: Binding(get: { s.sumpElevation }, set: { v in document.mutate("Sump Elevation") { $0.pipeNetworks[networkIndex].structures[structureIndex].sumpElevation = v } }))
+            NumberField(label: "Diameter", value: Binding(get: { s.diameter }, set: { v in document.mutate("Structure Size") { $0.pipeNetworks[networkIndex].structures[structureIndex].diameter = v } }))
+            LabeledContent("Depth", value: String(format: "%.3f", s.depth))
+            if let sid = n.referenceSurfaceID, let surf = document.surface(sid), let z = document.cache.query(for: surf).elevation(at: s.location) {
+                LabeledContent("Surface elevation", value: String(format: "%.3f (rim %+.3f)", z, s.rimElevation - z))
+            }
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        if let sid = n.referenceSurfaceID, let surf = document.surface(sid), let z = document.cache.query(for: surf).elevation(at: s.location) {
+            Button("Set rim to surface") { document.mutate("Rim to Surface") { $0.pipeNetworks[networkIndex].structures[structureIndex].rimElevation = z } }
+        }
+        SectionHeader("Connected pipes")
+        ForEach(n.pipes(connectedTo: s.id)) { p in
+            Button { viewState.selection = .pipe(network: n.id, pipe: p.id) } label: {
+                Text(String(format: "%@  %@ invert %.3f", p.name, p.startStructureID == s.id ? "out" : "in", p.startStructureID == s.id ? p.startInvert : p.endInvert))
+            }.buttonStyle(.plain).font(.system(size: 11, design: .monospaced))
+        }
+    }
+}
+
+struct PipeEditor: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+    let networkIndex: Int
+    let pipeIndex: Int
+
+    var body: some View {
+        let n = document.project.pipeNetworks[networkIndex]
+        let p = n.pipes[pipeIndex]
+        let metric = document.project.linearUnit.isMetric
+        SectionHeader("Pipe")
+        Form {
+            TextField("Name", text: Binding(get: { p.name }, set: { v in document.mutate("Rename Pipe") { $0.pipeNetworks[networkIndex].pipes[pipeIndex].name = v } }))
+            LabeledContent("From → To", value: "\(n.structure(id: p.startStructureID)?.name ?? "?") → \(n.structure(id: p.endStructureID)?.name ?? "?")")
+            NumberField(label: "Inner diameter", value: Binding(get: { p.innerDiameter }, set: { v in document.mutate("Pipe Size") { $0.pipeNetworks[networkIndex].pipes[pipeIndex].innerDiameter = max(v, 0.01) } }))
+            NumberField(label: "Wall thickness", value: Binding(get: { p.wallThickness }, set: { v in document.mutate("Pipe Wall") { $0.pipeNetworks[networkIndex].pipes[pipeIndex].wallThickness = max(v, 0) } }))
+            NumberField(label: "Start invert", value: Binding(get: { p.startInvert }, set: { v in document.mutate("Pipe Invert") { $0.pipeNetworks[networkIndex].pipes[pipeIndex].startInvert = v } }))
+            NumberField(label: "End invert", value: Binding(get: { p.endInvert }, set: { v in document.mutate("Pipe Invert") { $0.pipeNetworks[networkIndex].pipes[pipeIndex].endInvert = v } }))
+            TextField("Material", text: Binding(get: { p.material }, set: { v in document.mutate("Pipe Material") { $0.pipeNetworks[networkIndex].pipes[pipeIndex].material = v } }))
+            LabeledContent("Length (2D)", value: String(format: "%.3f", PipeGeometry.length(p, in: n) ?? 0))
+            LabeledContent("Slope", value: String(format: "%.3f %%", PipeGeometry.slopePercent(p, in: n) ?? 0))
+            if let cap = PipeGeometry.manningCapacity(p, in: n, metric: metric) {
+                LabeledContent("Full-flow capacity", value: String(format: "%.3f %@/s (n = 0.013)", cap, metric ? "m³" : "ft³"))
+            }
+            if let sid = n.referenceSurfaceID, let surf = document.surface(sid) {
+                let cover = PipeGeometry.cover(p, in: n, surface: document.cache.query(for: surf))
+                LabeledContent("Cover start / end", value: String(format: "%@ / %@", cover.start.map { String(format: "%.3f", $0) } ?? "—", cover.end.map { String(format: "%.3f", $0) } ?? "—"))
+            }
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        if let slope = PipeGeometry.slopePercent(p, in: n), slope < n.defaults.minimumSlope {
+            Text(String(format: "Slope %.2f%% is below the minimum %.2f%% (Apply rules on the network fixes it).", slope, n.defaults.minimumSlope)).font(.caption).foregroundStyle(.orange)
+        }
+    }
+}

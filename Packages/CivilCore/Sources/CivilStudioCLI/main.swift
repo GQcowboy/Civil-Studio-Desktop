@@ -8,6 +8,9 @@ import CivilCore
 ///   civilstudio import <file.xml|points.txt> [more inputs…] -o out.civilstudio [--surface NAME] [--metric|--imperial]
 ///   civilstudio info <file.civilstudio|file.xml>
 ///   civilstudio export-landxml <file.civilstudio> -o out.xml
+///   civilstudio build-sample <file.civilstudio> -o out.civilstudio
+///       adds an assembly, corridor, parcels, graded pad and pipe network to a
+///       drawing that already has a surface and an alignment (demo/verification)
 
 func fail(_ msg: String) -> Never {
     FileHandle.standardError.write(Data((msg + "\n").utf8))
@@ -15,7 +18,7 @@ func fail(_ msg: String) -> Never {
 }
 
 var args = Array(CommandLine.arguments.dropFirst())
-guard let command = args.first else { fail("usage: civilstudio import|info|export-landxml …") }
+guard let command = args.first else { fail("usage: civilstudio import|info|export-landxml|build-sample …") }
 args.removeFirst()
 
 func option(_ name: String) -> String? {
@@ -36,7 +39,12 @@ func load(into project: inout Project, url: URL) {
             let added = project.addPoints(r.points)
             for var s in r.surfaces { s.name = project.uniqueName(s.name, existing: project.surfaces.map(\.name)); project.surfaces.append(s) }
             for var a in r.alignments { a.name = project.uniqueName(a.name, existing: project.alignments.map(\.name)); project.alignments.append(a) }
-            print("\(url.lastPathComponent): \(added) points, \(r.surfaces.count) surfaces, \(r.alignments.count) alignments" + (r.warnings.isEmpty ? "" : "\n  " + r.warnings.joined(separator: "\n  ")))
+            if !r.parcels.isEmpty {
+                let si = project.defaultSiteIndex()
+                for var pc in r.parcels { pc.number = project.sites[si].nextParcelNumber; project.sites[si].parcels.append(pc) }
+            }
+            for var n in r.pipeNetworks { n.name = project.uniqueName(n.name, existing: project.pipeNetworks.map(\.name)); project.pipeNetworks.append(n) }
+            print("\(url.lastPathComponent): \(added) points, \(r.surfaces.count) surfaces, \(r.alignments.count) alignments, \(r.parcels.count) parcels, \(r.pipeNetworks.count) pipe networks" + (r.warnings.isEmpty ? "" : "\n  " + r.warnings.joined(separator: "\n  ")))
         } catch { fail("LandXML read failed: \(error.localizedDescription)") }
     } else if ext == "civilstudio" {
         do { project = try ProjectCodec.decode(Data(contentsOf: url)) } catch { fail("Cannot read project: \(error.localizedDescription)") }
@@ -91,6 +99,25 @@ case "info":
         print(String(format: "Alignment %@: %@ → %@, length %.3f, %d entities, %d profiles", a.name, f.string(for: g.startingStation), f.string(for: g.endStation), g.length, g.entities.count, a.profiles.count))
         for w in g.warnings { print("  warning: \(w)") }
     }
+    for asm in project.assemblies { print("Assembly \(asm.name): \(asm.left.count) left + \(asm.right.count) right subassemblies") }
+    for c in project.corridors {
+        let q = project.surface(id: c.targetSurfaceID).map { SurfaceQuery(surface: $0) }
+        let m = CorridorBuilder.build(c, project: project, targetQuery: q)
+        print(String(format: "Corridor %@: %d sections, %d feature lines, cut %.1f, fill %.1f", c.name, m.sections.count, m.featureLines.count, m.totalCut, m.totalFill))
+        for w in m.warnings.prefix(3) { print("  warning: \(w)") }
+    }
+    for site in project.sites {
+        print("Site \(site.name): \(site.parcels.count) parcels, \(site.featureLines.count) feature lines, \(site.gradingGroups.count) grading groups")
+        for pc in site.parcels { print(String(format: "  Parcel %@: area %.2f, perimeter %.2f", pc.name, pc.area, pc.perimeter)) }
+        for gg in site.gradingGroups {
+            let gm = GradingBuilder.build(group: gg, site: site, project: project, targetQueries: { id in project.surface(id: id).map { SurfaceQuery(surface: $0) } })
+            print(String(format: "  Grading group %@: %d gradings, surface %@, cut %.1f, fill %.1f", gg.name, gg.gradings.count, gm.surface == nil ? "no" : "yes", gm.volume?.cut ?? 0, gm.volume?.fill ?? 0))
+        }
+    }
+    for n in project.pipeNetworks {
+        print("Pipe network \(n.name): \(n.structures.count) structures, \(n.pipes.count) pipes")
+        for p in n.pipes { print(String(format: "  %@: Ø%.3f, L %.2f, slope %.2f%%, inverts %.3f → %.3f", p.name, p.innerDiameter, PipeGeometry.length(p, in: n) ?? 0, PipeGeometry.slopePercent(p, in: n) ?? 0, p.startInvert, p.endInvert)) }
+    }
 
 case "export-landxml":
     guard let path = args.first else { fail("export-landxml: missing project") }
@@ -99,6 +126,73 @@ case "export-landxml":
     load(into: &project, url: URL(fileURLWithPath: path))
     do { try LandXMLWriter.write(project: project).write(to: URL(fileURLWithPath: output)) } catch { fail("Write failed: \(error.localizedDescription)") }
     print("Wrote \(output)")
+
+case "build-sample":
+    guard let path = args.first else { fail("build-sample: missing project") }
+    let output = option("-o") ?? "sample.civilstudio"
+    var project = Project()
+    load(into: &project, url: URL(fileURLWithPath: path))
+    guard let surface = project.surfaces.first, let ai = project.alignments.indices.first else { fail("build-sample needs a surface and an alignment") }
+    let metric = project.linearUnit.isMetric
+    let m = metric ? 1.0 : 3.28084
+    let query = SurfaceQuery(surface: surface)
+    let g = AlignmentGeometry(alignment: project.alignments[ai])
+    // Layout profile: existing ground smoothed into a few PVIs, raised slightly.
+    var fg = project.alignments[ai].profiles.first { $0.kind == .layout }
+    if fg == nil {
+        let eg = project.alignments[ai].profiles.first { $0.kind == .surface } ?? ProfileGeometry.surfaceProfile(alignment: project.alignments[ai], surface: surface, interval: 5)
+        if !project.alignments[ai].profiles.contains(where: { $0.kind == .surface }) { project.alignments[ai].profiles.append(eg) }
+        var pvis: [ProfilePVI] = []
+        let n = 5
+        for i in 0...n {
+            let s = g.startingStation + g.length * Double(i) / Double(n)
+            let z = ProfileGeometry.elevation(of: eg, at: s) ?? 0
+            pvis.append(ProfilePVI(station: s, elevation: z + 0.3 * m, curveLength: (i == 0 || i == n) ? 0 : min(g.length / Double(n) * 0.6, 60 * m)))
+        }
+        let prof = Profile(name: "Layout (1)", kind: .layout, pvis: pvis)
+        project.alignments[ai].profiles.append(prof)
+        fg = prof
+    }
+    // Assembly and corridor.
+    let asm = Assembly.fromTemplate(.basicRoad, name: "Basic Road", metric: metric)
+    project.assemblies.append(asm)
+    let region = CorridorRegion(assemblyID: asm.id, startStation: g.startingStation, endStation: g.endStation, frequency: metric ? 10 : 25)
+    let corridor = Corridor(name: "Corridor - (1)", baselines: [CorridorBaseline(alignmentID: project.alignments[ai].id, profileID: fg!.id, regions: [region])], targetSurfaceID: surface.id)
+    project.corridors.append(corridor)
+    // Parcels: four lots on the left of the alignment near the middle.
+    let si = project.defaultSiteIndex()
+    if let (mid, dir) = g.point(at: g.startingStation + g.length * 0.5) {
+        let left = dir.leftNormal, along = dir
+        let roadHalf = 12 * m, depth = 35 * m, width = 25 * m
+        for i in 0..<4 {
+            let s0 = along * (Double(i - 2) * width), s1 = along * (Double(i - 1) * width)
+            let v = [mid + s0 + left * roadHalf, mid + s1 + left * roadHalf, mid + s1 + left * (roadHalf + depth), mid + s0 + left * (roadHalf + depth)]
+            project.sites[si].parcels.append(Parcel(number: project.sites[si].nextParcelNumber, style: "Single-Family", vertices: v))
+        }
+        // Graded building pad on the right, 20 m square, at mean ground + 1.
+        let padC = mid + (dir.leftNormal * (-(roadHalf + 25 * m)))
+        let h = 10 * m
+        let corners = [padC + along * (-h) + left * (-h), padC + along * h + left * (-h), padC + along * h + left * h, padC + along * (-h) + left * h]
+        let zs = corners.compactMap { query.elevation(at: $0) }
+        let padZ = (zs.reduce(0, +) / Double(max(zs.count, 1))) + 1 * m
+        let pad = FeatureLine(name: "Pad 1", points: corners.map { Point3D(x: $0.x, y: $0.y, z: padZ) }, closed: true)
+        project.sites[si].featureLines.append(pad)
+        let grading = Grading(name: "Pad 1 daylight", featureLineID: pad.id, side: pad.outsideSide ?? .right, criteria: GradingCriteria(target: .surface, cutSlope: 2, fillSlope: 3, maximumDistance: 60 * m), targetSurfaceID: surface.id, projectionInterval: 4 * m)
+        project.sites[si].gradingGroups.append(GradingGroup(name: "Grading Group 1", gradings: [grading]))
+    }
+    // Storm network along the right curb line.
+    var net = PipeNetwork(name: "Storm - (1)", referenceSurfaceID: surface.id, referenceAlignmentID: project.alignments[ai].id, defaults: .stock(metric: metric))
+    let count = 6
+    for i in 0...count {
+        let s = g.startingStation + g.length * (0.2 + 0.6 * Double(i) / Double(count))
+        guard let (p, d) = g.point(at: s) else { continue }
+        let loc = p + Vector2D(dx: d.dy, dy: -d.dx) * (4.5 * m)
+        let rim = (ProfileGeometry.elevation(of: fg!, at: s) ?? query.elevation(at: loc) ?? 0) - 0.09 * m
+        net.appendStructure(at: loc, rim: rim)
+    }
+    project.pipeNetworks.append(net)
+    do { try ProjectCodec.encode(project).write(to: URL(fileURLWithPath: output)) } catch { fail("Write failed: \(error.localizedDescription)") }
+    print("Wrote \(output): corridor, \(project.sites[si].parcels.count) parcels, graded pad, \(net.structures.count) structures")
 
 default:
     fail("unknown command \(command)")

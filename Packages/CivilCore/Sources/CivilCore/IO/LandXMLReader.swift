@@ -11,6 +11,8 @@ public final class LandXMLReader: NSObject, XMLParserDelegate {
         public var points: [CogoPoint] = []
         public var surfaces: [TinSurface] = []
         public var alignments: [Alignment] = []
+        public var parcels: [Parcel] = []
+        public var pipeNetworks: [PipeNetwork] = []
         public var warnings: [String] = []
     }
 
@@ -72,6 +74,27 @@ public final class LandXMLReader: NSObject, XMLParserDelegate {
     private var pendingCurveLength: Double? = nil
     private var profSurfaceSamples: [ProfileSample] = []
 
+    // Parcel state
+    private var parcelName = ""
+    private var parcelAttrs: [String: String] = [:]
+    private var parcelPoints: [Point2D] = []
+    private var inParcel = false
+
+    // Pipe network state
+    private var network: PipeNetwork?
+    private var structNames: [String: UUID] = [:]
+    private var structName = ""
+    private var structAttrs: [String: String] = [:]
+    private var structCenter: Point2D?
+    private var structDiameter: Double?
+    private var structInverts: [(pipe: String, elev: Double)] = []
+    private var pendingInverts: [(structure: UUID, pipe: String, elev: Double)] = []
+    private var pipeName = ""
+    private var pipeAttrs: [String: String] = [:]
+    private var pipeDiameter: Double?
+    private var pipeThickness: Double?
+    private var pipeMaterial: String?
+
     private func finish() {}
 
     public func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String]) {
@@ -106,6 +129,35 @@ public final class LandXMLReader: NSObject, XMLParserDelegate {
         case "ProfSurf":
             profAlignName = attributes["name"] ?? "Surface"
             profSurfaceSamples = []
+        case "Parcel":
+            parcelName = attributes["name"] ?? "Parcel"
+            parcelAttrs = attributes
+            parcelPoints = []
+            inParcel = true
+        case "PipeNetwork":
+            network = PipeNetwork(name: attributes["name"] ?? "Network", description: attributes["desc"] ?? "")
+            structNames = [:]; pendingInverts = []
+        case "Struct":
+            structName = attributes["name"] ?? "Structure"
+            structAttrs = attributes
+            structCenter = nil; structDiameter = nil; structInverts = []
+        case "CircStruct": structDiameter = Double(attributes["diameter"] ?? "")
+        case "RectStruct":
+            structDiameter = Double(attributes["length"] ?? attributes["width"] ?? "")
+        case "Invert":
+            if let e = Double(attributes["elev"] ?? ""), let ref = attributes["refPipe"] { structInverts.append((ref, e)) }
+        case "Pipe":
+            pipeName = attributes["name"] ?? "Pipe"
+            pipeAttrs = attributes
+            pipeDiameter = nil; pipeThickness = nil; pipeMaterial = nil
+        case "CircPipe":
+            pipeDiameter = Double(attributes["diameter"] ?? "")
+            pipeThickness = Double(attributes["thickness"] ?? "")
+            pipeMaterial = attributes["material"]
+        case "RectPipe", "EggPipe", "ElliPipe":
+            pipeDiameter = Double(attributes["height"] ?? attributes["width"] ?? "")
+            pipeThickness = Double(attributes["thickness"] ?? "")
+            pipeMaterial = attributes["material"]
         default: break
         }
     }
@@ -169,6 +221,7 @@ public final class LandXMLReader: NSObject, XMLParserDelegate {
             result.surfaces.append(s)
         case "Start":
             let p = point2(text)
+            if inParcel, let p, parcelPoints.last.map({ $0.distance(to: p) > 1e-6 }) ?? true, parent == "Line" || parent == "Curve" { parcelPoints.append(p) }
             switch parent {
             case "Line": lineStart = p
             case "Curve": curveStart = p
@@ -177,19 +230,63 @@ public final class LandXMLReader: NSObject, XMLParserDelegate {
             }
         case "End":
             let p = point2(text)
+            if inParcel, let p, parent == "Line" || parent == "Curve" {
+                if parcelPoints.last.map({ $0.distance(to: p) > 1e-6 }) ?? true { parcelPoints.append(p) }
+            }
             switch parent {
             case "Line": lineEnd = p
             case "Curve": curveEnd = p
             case "Spiral": spiralEnd = p
             default: break
             }
-        case "Center": if parent == "Curve" { curveCenter = point2(text) }
+        case "Center":
+            if parent == "Curve" { curveCenter = point2(text) } else if parent == "Struct" { structCenter = point2(text) }
+        case "PntList2D" where parent == "Parcel" || (inParcel && parent == "CoordGeom"):
+            let v = numbers(text)
+            var i = 0
+            while i + 1 < v.count { parcelPoints.append(Point2D(easting: v[i + 1], northing: v[i])); i += 2 }
+        case "Parcel":
+            inParcel = false
+            if let f = parcelPoints.first, let l = parcelPoints.last, parcelPoints.count > 3, f.distance(to: l) < 1e-6 { parcelPoints.removeLast() }
+            if parcelPoints.count >= 3 {
+                var pc = Parcel(number: result.parcels.count + 1, name: parcelName, description: parcelAttrs["desc"] ?? "", style: parcelAttrs["class"] ?? "Property", vertices: parcelPoints)
+                if let n = Int(parcelAttrs["parcelNumber"] ?? "") { pc.number = n }
+                result.parcels.append(pc)
+            } else {
+                result.warnings.append("Parcel \(parcelName) has fewer than 3 vertices; skipped.")
+            }
+        case "Struct":
+            if var net = network, let c = structCenter {
+                let rim = Double(structAttrs["elevRim"] ?? "") ?? 0
+                let sump = Double(structAttrs["elevSump"] ?? "") ?? rim - 2
+                let st = PipeStructure(name: structName, kind: structDiameter == nil ? .null : .manhole, location: c, rimElevation: rim, sumpElevation: sump, diameter: structDiameter ?? net.defaults.structureDiameter)
+                net.structures.append(st)
+                structNames[structName] = st.id
+                for inv in structInverts { pendingInverts.append((st.id, inv.pipe, inv.elev)) }
+                network = net
+            }
+        case "Pipe":
+            if var net = network, let rs = pipeAttrs["refStart"], let re = pipeAttrs["refEnd"], let sid = structNames[rs], let eid = structNames[re] {
+                let d = pipeDiameter ?? net.defaults.pipeDiameter
+                var pipe = Pipe(name: pipeName, startStructureID: sid, endStructureID: eid, innerDiameter: d, wallThickness: pipeThickness ?? net.defaults.wallThickness, startInvert: 0, endInvert: 0, material: pipeMaterial ?? net.defaults.material)
+                let invs = pendingInverts.filter { $0.pipe == pipeName }
+                let a = net.structure(id: sid)!, b = net.structure(id: eid)!
+                pipe.startInvert = invs.first { $0.structure == sid }?.elev ?? (a.sumpElevation + net.defaults.sumpDepth)
+                pipe.endInvert = invs.first { $0.structure == eid }?.elev ?? (b.sumpElevation + net.defaults.sumpDepth)
+                net.pipes.append(pipe)
+                network = net
+            } else if network != nil {
+                result.warnings.append("Pipe \(pipeName) references unknown structures; skipped.")
+            }
+        case "PipeNetwork":
+            if let net = network { result.pipeNetworks.append(net) }
+            network = nil
         case "PI":
             if parent == "Curve" { curvePI = point2(text) } else if parent == "Spiral" { spiralPI = point2(text) }
         case "Line":
-            if parent == "CoordGeom", let s = lineStart, let e = lineEnd { entities.append(.line(start: s, end: e)) }
+            if parent == "CoordGeom", !inParcel, let s = lineStart, let e = lineEnd { entities.append(.line(start: s, end: e)) }
         case "Curve":
-            if parent == "CoordGeom", let s = curveStart, let e = curveEnd {
+            if parent == "CoordGeom", !inParcel, let s = curveStart, let e = curveEnd {
                 let r = Double(curveAttrs["radius"] ?? "") ?? 0
                 let rot = (curveAttrs["rot"] ?? "cw").lowercased()
                 let cw = rot == "cw"

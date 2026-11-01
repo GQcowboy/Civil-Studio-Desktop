@@ -40,7 +40,7 @@ struct ToolspaceView: View {
                 } label: { Label("Point Groups", systemImage: "folder.badge.gearshape") }
 
                 DisclosureGroup {
-                    if p.surfaces.isEmpty { Text("No surfaces").foregroundStyle(.secondary).font(.caption) }
+                    if p.surfaces.isEmpty && document.derivedSurfaces.isEmpty { Text("No surfaces").foregroundStyle(.secondary).font(.caption) }
                     ForEach(p.surfaces) { s in
                         Label(s.name, systemImage: "mountain.2").tag(Selection.surface(s.id))
                             .contextMenu {
@@ -48,6 +48,10 @@ struct ToolspaceView: View {
                                 Button("Rebuild") { commands.rebuildSurface(s.id) }.disabled(s.sourcePointGroupID == nil)
                                 Button("Delete", role: .destructive) { commands.delete(.surface(s.id)) }
                             }
+                    }
+                    ForEach(document.derivedSurfaces) { s in
+                        Label(s.name, systemImage: "mountain.2").foregroundStyle(.secondary).tag(Selection.surface(s.id))
+                            .contextMenu { Button("Extract as static surface") { commands.extractSurface(s) } }
                     }
                 } label: { Label("Surfaces", systemImage: "square.3.layers.3d") }
 
@@ -62,10 +66,35 @@ struct ToolspaceView: View {
                     }
                 } label: { Label("Alignments", systemImage: "point.topleft.down.to.point.bottomright.curvepath") }
 
-                placeholder("Sites", "Parcels, grading groups and feature lines")
-                placeholder("Corridors", "Corridor modelling")
-                placeholder("Assemblies", "Assemblies and subassemblies")
-                placeholder("Pipe Networks", "Gravity networks")
+                DisclosureGroup {
+                    if p.sites.isEmpty { Text("No sites").foregroundStyle(.secondary).font(.caption) }
+                    ForEach(p.sites) { s in siteNode(s) }
+                } label: { Label("Sites", systemImage: "map") }
+
+                DisclosureGroup {
+                    if p.corridors.isEmpty { Text("No corridors").foregroundStyle(.secondary).font(.caption) }
+                    ForEach(p.corridors) { c in
+                        Label(c.name, systemImage: "road.lanes").tag(Selection.corridor(c.id))
+                            .contextMenu {
+                                Button("Compute Materials…") { commands.present(.corridorVolumes(c.id)) }
+                                Button("Delete", role: .destructive) { commands.delete(.corridor(c.id)) }
+                            }
+                    }
+                } label: { Label("Corridors", systemImage: "road.lanes") }
+
+                DisclosureGroup {
+                    if p.assemblies.isEmpty { Text("No assemblies").foregroundStyle(.secondary).font(.caption) }
+                    ForEach(p.assemblies) { a in
+                        Label(a.name, systemImage: "square.split.diagonal").tag(Selection.assembly(a.id))
+                            .contextMenu { Button("Delete", role: .destructive) { commands.delete(.assembly(a.id)) } }
+                    }
+                } label: { Label("Assemblies", systemImage: "square.split.diagonal") }
+
+                DisclosureGroup {
+                    if p.pipeNetworks.isEmpty { Text("No pipe networks").foregroundStyle(.secondary).font(.caption) }
+                    ForEach(p.pipeNetworks) { n in networkNode(n) }
+                } label: { Label("Pipe Networks", systemImage: "pipe.and.drop") }
+
                 placeholder("Pressure Networks", "Pressure networks")
             }
         }
@@ -99,7 +128,60 @@ struct ToolspaceView: View {
                     Button("Alignment Properties…") { commands.present(.alignmentProperties(a.id)) }
                     Button("Create Surface Profile…") { viewState.selection = .alignment(a.id); commands.present(.createSurfaceProfile) }
                     Button("Profile Creation Tools…") { viewState.selection = .alignment(a.id); commands.present(.createLayoutProfile) }
+                    Button("Create Corridor…") { viewState.selection = .alignment(a.id); commands.present(.createCorridor) }
                     Button("Delete", role: .destructive) { commands.delete(.alignment(a.id)) }
+                }
+        }
+    }
+
+    @ViewBuilder private func siteNode(_ s: Site) -> some View {
+        DisclosureGroup {
+            DisclosureGroup {
+                if s.parcels.isEmpty { Text("No parcels").foregroundStyle(.secondary).font(.caption) }
+                ForEach(s.parcels) { pc in
+                    Label("\(pc.name) (\(String(format: "%.1f", pc.area)))", systemImage: "square.dashed").tag(Selection.parcel(site: s.id, parcel: pc.id))
+                        .contextMenu { Button("Report…") { commands.present(.parcelReport(pc.id)) } }
+                }
+            } label: { Label("Parcels (\(s.parcels.count))", systemImage: "folder") }
+            DisclosureGroup {
+                if s.featureLines.isEmpty { Text("No feature lines").foregroundStyle(.secondary).font(.caption) }
+                ForEach(s.featureLines) { fl in
+                    Label(fl.name, systemImage: "scribble").tag(Selection.featureLine(site: s.id, line: fl.id))
+                }
+            } label: { Label("Feature Lines (\(s.featureLines.count))", systemImage: "folder") }
+            DisclosureGroup {
+                if s.gradingGroups.isEmpty { Text("No grading groups").foregroundStyle(.secondary).font(.caption) }
+                ForEach(s.gradingGroups) { g in
+                    Label("\(g.name) (\(g.gradings.count))", systemImage: "triangle.lefthalf.filled").tag(Selection.gradingGroup(site: s.id, group: g.id))
+                }
+            } label: { Label("Grading Groups (\(s.gradingGroups.count))", systemImage: "folder") }
+        } label: {
+            Label(s.name, systemImage: "map").tag(Selection.site(s.id))
+                .contextMenu {
+                    Button("Create Parcel…") { viewState.selection = .site(s.id); commands.present(.createParcel) }
+                    Button("Create Feature Line…") { viewState.selection = .site(s.id); commands.present(.createFeatureLine) }
+                    Button("Delete", role: .destructive) { commands.delete(.site(s.id)) }
+                }
+        }
+    }
+
+    @ViewBuilder private func networkNode(_ n: PipeNetwork) -> some View {
+        DisclosureGroup {
+            DisclosureGroup {
+                ForEach(n.structures) { s in
+                    Label(s.name, systemImage: "circle.circle").tag(Selection.structure(network: n.id, structure: s.id))
+                }
+            } label: { Label("Structures (\(n.structures.count))", systemImage: "folder") }
+            DisclosureGroup {
+                ForEach(n.pipes) { pp in
+                    Label(pp.name, systemImage: "line.diagonal").tag(Selection.pipe(network: n.id, pipe: pp.id))
+                }
+            } label: { Label("Pipes (\(n.pipes.count))", systemImage: "folder") }
+        } label: {
+            Label(n.name, systemImage: "pipe.and.drop").tag(Selection.pipeNetwork(n.id))
+                .contextMenu {
+                    Button("Apply Rules") { commands.applyPipeRules(networkID: n.id) }
+                    Button("Delete", role: .destructive) { commands.delete(.pipeNetwork(n.id)) }
                 }
         }
     }
@@ -118,8 +200,11 @@ struct ToolspaceView: View {
             }
             Section("Statistics") {
                 LabeledContent("Points", value: "\(p.points.count)")
-                LabeledContent("Surfaces", value: "\(p.surfaces.count)")
+                LabeledContent("Surfaces", value: "\(p.surfaces.count) (+\(document.derivedSurfaces.count) derived)")
                 LabeledContent("Alignments", value: "\(p.alignments.count)")
+                LabeledContent("Corridors", value: "\(p.corridors.count)")
+                LabeledContent("Parcels", value: "\(p.sites.reduce(0) { $0 + $1.parcels.count })")
+                LabeledContent("Pipe networks", value: "\(p.pipeNetworks.count)")
             }
         }
         .formStyle(.grouped)
