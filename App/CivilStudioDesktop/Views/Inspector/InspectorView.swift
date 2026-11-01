@@ -1,0 +1,395 @@
+import SwiftUI
+import CivilCore
+
+/// The Properties palette: edits the selected object. Each editor commits on
+/// submit so every change is a single undo step.
+struct InspectorView: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+    @ObservedObject var commands: AppCommands
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack { Text("Properties").font(.caption).fontWeight(.semibold); Spacer() }
+                .padding(.horizontal, 8).frame(height: 20).background(.bar)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) { content }
+                    .padding(10)
+            }
+        }
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    @ViewBuilder private var content: some View {
+        switch viewState.selection {
+        case nil:
+            Text("Nothing selected").foregroundStyle(.secondary)
+            Text("Select an object in the Toolspace or click it in the plan view. Hold the ⌘ key or use the trackpad to zoom; drag to pan.").font(.caption).foregroundStyle(.secondary)
+        case .point(let id):
+            if let i = document.project.points.firstIndex(where: { $0.id == id }) { PointEditor(document: document, index: i) }
+        case .pointGroup(let id):
+            if let i = document.project.pointGroups.firstIndex(where: { $0.id == id }) { PointGroupEditor(document: document, index: i) }
+        case .surface(let id):
+            if let i = document.surfaceIndex(id) { SurfaceEditor(document: document, commands: commands, index: i) }
+        case .alignment(let id):
+            if let i = document.alignmentIndex(id) { AlignmentEditor(document: document, viewState: viewState, commands: commands, index: i) }
+        case .profile(let aid, let pid):
+            if let ai = document.alignmentIndex(aid), let pi = document.project.alignments[ai].profiles.firstIndex(where: { $0.id == pid }) {
+                ProfileEditor(document: document, alignmentIndex: ai, profileIndex: pi)
+            }
+        case .sampleLineGroup(let aid, let gid):
+            if let ai = document.alignmentIndex(aid), let gi = document.project.alignments[ai].sampleLineGroups.firstIndex(where: { $0.id == gid }) {
+                SampleLineGroupEditor(document: document, viewState: viewState, alignmentIndex: ai, groupIndex: gi)
+            }
+        }
+    }
+}
+
+// MARK: - Helpers
+
+struct NumberField: View {
+    let label: String
+    @Binding var value: Double
+    var format: String = "%.3f"
+    var onCommit: () -> Void = {}
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        LabeledContent(label) {
+            TextField("", text: $text)
+                .multilineTextAlignment(.trailing)
+                .font(.system(.body, design: .monospaced))
+                .focused($focused)
+                .onSubmit(commit)
+                .onChange(of: focused) { _, f in if !f { commit() } }
+                .onAppear { text = String(format: format, value) }
+                .onChange(of: value) { _, v in if !focused { text = String(format: format, v) } }
+        }
+    }
+
+    private func commit() {
+        if let v = Double(text.replacingOccurrences(of: ",", with: "")), v != value { value = v; onCommit() }
+        else { text = String(format: format, value) }
+    }
+}
+
+struct SectionHeader: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+    var body: some View { Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary).padding(.top, 4) }
+}
+
+// MARK: - Point
+
+struct PointEditor: View {
+    @ObservedObject var document: ProjectDocument
+    let index: Int
+
+    var body: some View {
+        let p = document.project.points[index]
+        SectionHeader("COGO Point \(p.number)")
+        Form {
+            NumberField(label: "Point number", value: Binding(get: { Double(p.number) }, set: { v in document.mutate("Renumber Point") { $0.points[index].number = Int(v) } }), format: "%.0f")
+            NumberField(label: "Easting", value: Binding(get: { p.easting }, set: { v in document.mutate("Edit Point") { $0.points[index].location.x = v } }))
+            NumberField(label: "Northing", value: Binding(get: { p.northing }, set: { v in document.mutate("Edit Point") { $0.points[index].location.y = v } }))
+            NumberField(label: "Elevation", value: Binding(get: { p.elevation }, set: { v in document.mutate("Edit Point") { $0.points[index].location.z = v } }))
+            TextField("Raw description", text: Binding(get: { p.rawDescription }, set: { v in document.mutate("Edit Point") { $0.points[index].rawDescription = v } }))
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        Text("Member of: " + document.project.pointGroups.filter { $0.contains(p) }.map(\.name).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+// MARK: - Point group
+
+struct PointGroupEditor: View {
+    @ObservedObject var document: ProjectDocument
+    let index: Int
+    @State private var pattern = ""
+
+    var body: some View {
+        let g = document.project.pointGroups[index]
+        SectionHeader("Point Group")
+        Form {
+            TextField("Name", text: Binding(get: { g.name }, set: { v in document.mutate("Rename Point Group") { $0.pointGroups[index].name = v } })).disabled(g.includeAll)
+            if !g.includeAll {
+                TextField("Raw description matches", text: $pattern, prompt: Text("e.g. GRND*"))
+                    .onAppear { pattern = g.descriptionPattern ?? "" }
+                    .onSubmit { document.mutate("Edit Point Group Query") { $0.pointGroups[index].descriptionPattern = pattern.isEmpty ? nil : pattern } }
+                LabeledContent("Explicit points", value: "\(g.explicitPointNumbers.count)")
+            }
+            LabeledContent("Members", value: "\(g.members(in: document.project.points).count)")
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        if !g.includeAll { Text("Point groups in Civil 3D are query-based; the description wildcard above and the imported-point list together define membership.").font(.caption).foregroundStyle(.secondary) }
+        Button("New point group") {
+            let ng = PointGroup(name: document.project.uniqueName("Point Group", existing: document.project.pointGroups.map(\.name)), descriptionPattern: "*")
+            document.mutate("Create Point Group") { $0.pointGroups.append(ng) }
+            document.viewState.selection = .pointGroup(ng.id)
+        }
+    }
+}
+
+// MARK: - Surface
+
+struct SurfaceEditor: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var commands: AppCommands
+    let index: Int
+
+    var body: some View {
+        let s = document.project.surfaces[index]
+        SectionHeader("TIN Surface")
+        Form {
+            TextField("Name", text: Binding(get: { s.name }, set: { v in document.mutate("Rename Surface") { $0.surfaces[index].name = v } }))
+            TextField("Description", text: Binding(get: { s.description }, set: { v in document.mutate("Edit Surface") { $0.surfaces[index].description = v } }))
+            NumberField(label: "Major contour interval", value: Binding(get: { s.majorContourInterval }, set: { v in document.mutate("Contour Interval") { $0.surfaces[index].majorContourInterval = max(v, 0.01) } }), format: "%.2f")
+            NumberField(label: "Minor contour interval", value: Binding(get: { s.minorContourInterval }, set: { v in document.mutate("Contour Interval") { $0.surfaces[index].minorContourInterval = max(v, 0.01) } }), format: "%.2f")
+            NumberField(label: "Max triangle length", value: Binding(get: { s.maximumTriangleLength ?? 0 }, set: { v in document.mutate("Surface Build Option") { $0.surfaces[index].maximumTriangleLength = v > 0 ? v : nil } }), format: "%.1f")
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        if let st = s.statistics() {
+            SectionHeader("Statistics")
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
+                stat("Points", "\(st.pointCount)"); stat("Triangles", "\(st.triangleCount)")
+                stat("Min elevation", String(format: "%.3f", st.minimumElevation)); stat("Max elevation", String(format: "%.3f", st.maximumElevation))
+                stat("Mean elevation", String(format: "%.3f", st.meanElevation))
+                stat("2D area", String(format: "%.2f", st.area2D)); stat("3D area", String(format: "%.2f", st.area3D))
+                stat("Max triangle length", String(format: "%.2f", st.maximumTriangleLength))
+            }.font(.system(size: 11, design: .monospaced))
+        }
+        HStack {
+            Button("Rebuild") { commands.rebuildSurface(s.id) }.disabled(s.sourcePointGroupID == nil)
+            Button("Properties…") { commands.present(.surfaceProperties(s.id)) }
+        }
+        if let gid = s.sourcePointGroupID, let g = document.project.pointGroup(id: gid) {
+            Text("Definition: point group \(g.name)").font(.caption).foregroundStyle(.secondary)
+        } else {
+            Text("Definition: imported TIN (no rebuild source)").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func stat(_ k: String, _ v: String) -> some View { GridRow { Text(k).foregroundStyle(.secondary); Text(v) } }
+}
+
+// MARK: - Alignment
+
+struct AlignmentEditor: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+    @ObservedObject var commands: AppCommands
+    let index: Int
+    @State private var pisExpanded = false
+
+    var body: some View {
+        let a = document.project.alignments[index]
+        let g = document.cache.geometry(for: a)
+        let _ = { if a.importedEntities == nil && !pisExpanded && a.pis.count < 40 { DispatchQueue.main.async { pisExpanded = true } } }()
+        let f = StationFormatter(unit: document.project.linearUnit)
+        SectionHeader("Alignment")
+        Form {
+            TextField("Name", text: Binding(get: { a.name }, set: { v in document.mutate("Rename Alignment") { $0.alignments[index].name = v } }))
+            Picker("Type", selection: Binding(get: { a.kind }, set: { v in document.mutate("Alignment Type") { $0.alignments[index].kind = v } })) {
+                ForEach(Alignment.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            NumberField(label: "Starting station", value: Binding(get: { a.startingStation }, set: { v in document.mutate("Starting Station") { $0.alignments[index].startingStation = v } }))
+            NumberField(label: "Default curve radius", value: Binding(get: { a.defaultCurveRadius }, set: { v in document.mutate("Default Radius") { $0.alignments[index].defaultCurveRadius = v } }), format: "%.2f")
+            NumberField(label: "Major station interval", value: Binding(get: { a.majorStationInterval }, set: { v in document.mutate("Station Interval") { $0.alignments[index].majorStationInterval = max(v, 1) } }), format: "%.0f")
+            NumberField(label: "Minor station interval", value: Binding(get: { a.minorStationInterval }, set: { v in document.mutate("Station Interval") { $0.alignments[index].minorStationInterval = max(v, 1) } }), format: "%.0f")
+            LabeledContent("Length", value: String(format: "%.3f", g.length))
+            LabeledContent("End station", value: f.string(for: g.endStation))
+            LabeledContent("Entities", value: "\(g.entities.count)")
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        if !g.warnings.isEmpty { Text(g.warnings.joined(separator: "\n")).font(.caption).foregroundStyle(.orange) }
+
+        if a.importedEntities != nil {
+            Text("Imported geometry (\(g.entities.count) entities, incl. compound curves/spiral chords). Editing a PI re-solves the layout from PIs.").font(.caption).foregroundStyle(.secondary)
+        }
+        DisclosureGroup(isExpanded: $pisExpanded) {
+        VStack(spacing: 2) {
+            ForEach(Array(a.pis.enumerated()), id: \.offset) { i, pi in
+                HStack(spacing: 6) {
+                    Text("\(i + 1)").frame(width: 20, alignment: .trailing).foregroundStyle(.secondary)
+                    NumberField(label: "E", value: Binding(get: { pi.location.x }, set: { v in document.mutate("Move PI") { $0.alignments[index].editPIs { $0[i].location.x = v } } }))
+                    NumberField(label: "N", value: Binding(get: { pi.location.y }, set: { v in document.mutate("Move PI") { $0.alignments[index].editPIs { $0[i].location.y = v } } }))
+                    if i > 0 && i < a.pis.count - 1 {
+                        NumberField(label: "R", value: Binding(get: { pi.radius ?? 0 }, set: { v in document.mutate("Curve Radius") { $0.alignments[index].editPIs { $0[i].radius = v > 0 ? v : nil } } }), format: "%.1f")
+                    } else {
+                        Spacer().frame(width: 70)
+                    }
+                    Button { document.mutate("Delete PI") { $0.alignments[index].editPIs { $0.remove(at: i) } } } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
+                }
+            }
+        }
+        .font(.system(size: 11))
+        } label: { SectionHeader("PIs (\(a.pis.count))") }
+        HStack {
+            Button("Continue layout") { viewState.tool = .alignmentLayout(alignmentID: a.id); viewState.log("Click in the plan view to add PIs; Return to finish.") }
+            Button("Report…") { commands.present(.alignmentProperties(a.id)) }
+        }
+        SectionHeader("Profiles")
+        if a.profiles.isEmpty { Text("None. Use Home ▸ Profile.").font(.caption).foregroundStyle(.secondary) }
+        ForEach(a.profiles) { p in
+            Button { viewState.selection = .profile(alignment: a.id, profile: p.id) } label: {
+                Label(p.name, systemImage: p.kind == .surface ? "waveform.path.ecg" : "chart.line.uptrend.xyaxis")
+            }.buttonStyle(.link)
+        }
+    }
+}
+
+// MARK: - Profile
+
+struct ProfileEditor: View {
+    @ObservedObject var document: ProjectDocument
+    let alignmentIndex: Int
+    let profileIndex: Int
+
+    var body: some View {
+        let a = document.project.alignments[alignmentIndex]
+        let p = a.profiles[profileIndex]
+        SectionHeader(p.kind == .surface ? "Surface Profile" : "Layout Profile")
+        Form {
+            TextField("Name", text: Binding(get: { p.name }, set: { v in document.mutate("Rename Profile") { $0.alignments[alignmentIndex].profiles[profileIndex].name = v } }))
+            if p.kind == .surface {
+                LabeledContent("Samples", value: "\(p.samples.count)")
+                if let lo = p.samples.map(\.elevation).min(), let hi = p.samples.map(\.elevation).max() {
+                    LabeledContent("Elevation range", value: String(format: "%.3f – %.3f", lo, hi))
+                }
+                if let s = document.surface(p.sourceSurfaceID) {
+                    LabeledContent("Surface", value: s.name)
+                    Button("Update from surface") {
+                        let fresh = ProfileGeometry.surfaceProfile(alignment: a, surface: s, interval: 1)
+                        document.mutate("Update Profile") { $0.alignments[alignmentIndex].profiles[profileIndex].samples = fresh.samples }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        if p.kind == .layout {
+            SectionHeader("PVIs (\(p.pvis.count))")
+            Text("Station · Elevation · Curve length").font(.caption).foregroundStyle(.secondary)
+            VStack(spacing: 2) {
+                ForEach(Array(p.pvis.enumerated()), id: \.offset) { i, pvi in
+                    HStack(spacing: 6) {
+                        Text("\(i + 1)").frame(width: 20, alignment: .trailing).foregroundStyle(.secondary)
+                        NumberField(label: "", value: Binding(get: { pvi.station }, set: { v in document.mutate("Edit PVI") { $0.alignments[alignmentIndex].profiles[profileIndex].pvis[i].station = v } }), format: "%.2f")
+                        NumberField(label: "", value: Binding(get: { pvi.elevation }, set: { v in document.mutate("Edit PVI") { $0.alignments[alignmentIndex].profiles[profileIndex].pvis[i].elevation = v } }), format: "%.3f")
+                        NumberField(label: "", value: Binding(get: { pvi.curveLength }, set: { v in document.mutate("Edit PVI") { $0.alignments[alignmentIndex].profiles[profileIndex].pvis[i].curveLength = max(0, v) } }), format: "%.1f")
+                        Button { document.mutate("Delete PVI") { $0.alignments[alignmentIndex].profiles[profileIndex].pvis.remove(at: i) } } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless)
+                    }
+                }
+            }
+            .font(.system(size: 11))
+            Button("Insert PVI") {
+                document.mutate("Insert PVI") { proj in
+                    var pvis = proj.alignments[alignmentIndex].profiles[profileIndex].pvis.sorted { $0.station < $1.station }
+                    let g = AlignmentGeometry(alignment: proj.alignments[alignmentIndex])
+                    let station: Double
+                    let elevation: Double
+                    if pvis.count >= 2 {
+                        // Insert between the two longest-spaced PVIs.
+                        var bestGap = 0, bestI = 0
+                        for i in 0..<(pvis.count - 1) where Int(pvis[i + 1].station - pvis[i].station) > bestGap { bestGap = Int(pvis[i + 1].station - pvis[i].station); bestI = i }
+                        station = (pvis[bestI].station + pvis[bestI + 1].station) / 2
+                        elevation = (pvis[bestI].elevation + pvis[bestI + 1].elevation) / 2
+                    } else {
+                        station = g.endStation; elevation = pvis.first?.elevation ?? 0
+                    }
+                    pvis.append(ProfilePVI(station: station, elevation: elevation, curveLength: 0))
+                    proj.alignments[alignmentIndex].profiles[profileIndex].pvis = pvis.sorted { $0.station < $1.station }
+                }
+            }
+            if let eg = a.profiles.first(where: { $0.kind == .surface }) {
+                SectionHeader("Cut / fill against \(eg.name)")
+                let diffs = p.pvis.compactMap { pvi -> (Double, Double)? in
+                    guard let z = ProfileGeometry.elevation(of: eg, at: pvi.station) else { return nil }
+                    return (pvi.station, pvi.elevation - z)
+                }
+                let f = StationFormatter(unit: document.project.linearUnit)
+                ForEach(Array(diffs.enumerated()), id: \.offset) { _, d in
+                    Text("\(f.string(for: d.0)): \(d.1 >= 0 ? "fill" : "cut") \(abs(d.1), specifier: "%.3f")").font(.system(size: 11, design: .monospaced))
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Sample line group / sections
+
+struct SampleLineGroupEditor: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+    let alignmentIndex: Int
+    let groupIndex: Int
+
+    var body: some View {
+        let a = document.project.alignments[alignmentIndex]
+        let g = a.sampleLineGroups[groupIndex]
+        let geom = document.cache.geometry(for: a)
+        let stations = ProfileGeometry.sampleStations(group: g, alignment: geom)
+        let f = StationFormatter(unit: document.project.linearUnit)
+        SectionHeader("Sample Line Group")
+        Form {
+            TextField("Name", text: Binding(get: { g.name }, set: { v in document.mutate("Rename Group") { $0.alignments[alignmentIndex].sampleLineGroups[groupIndex].name = v } }))
+            NumberField(label: "Station interval", value: Binding(get: { g.stationInterval }, set: { v in document.mutate("Sample Interval") { $0.alignments[alignmentIndex].sampleLineGroups[groupIndex].stationInterval = max(v, 0.5) } }), format: "%.1f")
+            NumberField(label: "Left swath", value: Binding(get: { g.leftSwath }, set: { v in document.mutate("Swath") { $0.alignments[alignmentIndex].sampleLineGroups[groupIndex].leftSwath = max(v, 0) } }), format: "%.1f")
+            NumberField(label: "Right swath", value: Binding(get: { g.rightSwath }, set: { v in document.mutate("Swath") { $0.alignments[alignmentIndex].sampleLineGroups[groupIndex].rightSwath = max(v, 0) } }), format: "%.1f")
+            LabeledContent("Sample lines", value: "\(stations.count)")
+        }
+        .formStyle(.grouped).scrollDisabled(true)
+        SectionHeader("Section View")
+        Picker("Station", selection: Binding(get: { viewState.sectionStation ?? stations.first ?? 0 }, set: { viewState.sectionStation = $0 })) {
+            ForEach(stations, id: \.self) { Text(f.string(for: $0)).tag($0) }
+        }
+        let station = viewState.sectionStation ?? stations.first ?? 0
+        let sections: [(TinSurface, [SectionSample])] = g.surfaceIDs.compactMap { sid in
+            guard let s = document.surface(sid) else { return nil }
+            return (s, ProfileGeometry.section(alignment: geom, surface: document.cache.query(for: s), station: station, leftSwath: g.leftSwath, rightSwath: g.rightSwath, interval: max(0.25, (g.leftSwath + g.rightSwath) / 200)))
+        }
+        SectionPlot(sections: sections, left: g.leftSwath, right: g.rightSwath, exaggeration: viewState.profileExaggeration / 5)
+            .frame(height: 160)
+        if g.surfaceIDs.isEmpty { Text("No surfaces sampled. Re-create the group with surfaces selected.").font(.caption).foregroundStyle(.secondary) }
+    }
+}
+
+struct SectionPlot: View {
+    let sections: [(TinSurface, [SectionSample])]
+    let left: Double
+    let right: Double
+    let exaggeration: Double
+
+    var body: some View {
+        Canvas { ctx, size in
+            let all = sections.flatMap { $0.1 }
+            guard let zmin = all.map(\.elevation).min(), let zmax = all.map(\.elevation).max() else {
+                ctx.draw(Text("No section data at this station").font(.caption).foregroundColor(.secondary), at: CGPoint(x: size.width / 2, y: size.height / 2))
+                return
+            }
+            let pad: CGFloat = 8
+            let w = size.width - 2 * pad, h = size.height - 2 * pad
+            let span = max(left + right, 1)
+            let zspan = max(zmax - zmin, span / max(exaggeration, 0.1) * h / w)
+            let zc = (zmin + zmax) / 2
+            func pt(_ s: SectionSample) -> CGPoint {
+                CGPoint(x: pad + CGFloat((s.offset + left) / span) * w, y: pad + h - CGFloat((s.elevation - (zc - zspan / 2)) / zspan) * h)
+            }
+            // Centerline.
+            let cx = pad + CGFloat(left / span) * w
+            ctx.stroke(Path { p in p.move(to: CGPoint(x: cx, y: pad)); p.addLine(to: CGPoint(x: cx, y: pad + h)) }, with: .color(.secondary.opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            let colors: [Color] = [.green, .blue, .orange, .purple]
+            for (i, (s, samples)) in sections.enumerated() {
+                guard let f = samples.first else { continue }
+                var path = Path(); path.move(to: pt(f))
+                for smp in samples.dropFirst() { path.addLine(to: pt(smp)) }
+                ctx.stroke(path, with: .color(colors[i % colors.count]), lineWidth: 1.5)
+                ctx.draw(Text(s.name).font(.system(size: 9)).foregroundColor(colors[i % colors.count]), at: CGPoint(x: pad + 30, y: pad + 8 + CGFloat(i) * 12))
+            }
+            ctx.draw(Text(String(format: "%.2f", zmax)).font(.system(size: 9)).foregroundColor(.secondary), at: CGPoint(x: size.width - 24, y: pad + 6))
+            ctx.draw(Text(String(format: "%.2f", zmin)).font(.system(size: 9)).foregroundColor(.secondary), at: CGPoint(x: size.width - 24, y: size.height - pad - 6))
+        }
+        .background(Color(nsColor: .textBackgroundColor).opacity(0.3))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+}

@@ -1,0 +1,126 @@
+# Civil 3D 2025 — REA analysis that drives Civil Studio Desktop
+
+This document records what REA ("Reverse Engineer Anything", `rea-agents` 6.8.0)
+observed in the Autodesk Civil 3D 2025 installation inside the Parallels
+Windows 11 VM, and how those observations shaped the macOS recreation in this
+repository. Evidence summaries are in `docs/evidence/`.
+
+Target: `C:\Program Files\Autodesk\AutoCAD 2025\acad.exe`, launched by the
+Parallels shortcut "Civil 3D 2025 Metric" (file types dwg, dxf, dws, idm, dwt,
+dst). Read from macOS at `/Volumes/[C] Windows 11.hidden/...`.
+
+## 1. Host architecture (REA `inspect-pe-imports`)
+
+| Image | What REA found |
+| --- | --- |
+| `acad.exe` (PE32+, x64, 5.7 MB) | Imports 52 DLLs. Almost all logic lives in `accore.dll` (1,888 imports), `acdb25.dll` (997), `adui25.dll` (541), `acui25.dll` (225), `AcGe25.dll` (29). UI stack is MFC (`mfc140u.dll`, 1,463 imports) plus Qt WebEngine for HTML dialogs. |
+| `C3D/AeccLand.dbx` (18.5 MB, the core civil object module) | Imports `acdb25.dll` (980), `AeccvBase.dbx` (2,093), `AecBase.dbx` (893), `AeccSurface.dll` (359), `AeccMath.dll` (355), `AeccRG.dll` (338), `AeccGraph.dll` (257), `AcGe25.dll` (252) and the ASM solid-modelling kernel (`ASMKERN230A.dll` etc.). Exports 24,232 C++ symbols. |
+
+Conclusion: Civil 3D is AutoCAD (`acad.exe` + ObjectARX runtime) hosting a set
+of ObjectDBX modules. Civil objects are custom database entities stored in the
+DWG; their geometry engine is `AeccMath`/`AeccSurface`/`AeccGraph`, and a
+relationship graph (`AeccRG`, `AeccRelGraph`) keeps dependent objects (profiles,
+corridors, labels) in sync when sources change.
+
+## 2. Civil 3D modules (REA `inspect-desktop-application` on `C3D/`)
+
+5,204 files examined; 391 .NET assemblies detected (`dotnet` runtime candidate,
+derived from CLI headers). The native modules map one-to-one onto product areas:
+
+| Module | Product area |
+| --- | --- |
+| `AeccLand.dbx` | Points, point groups, surfaces, alignments, profiles, parcels, feature lines, grading, labels/styles |
+| `AeccRoadway.dbx` | Corridors, assemblies, subassemblies (`AeccDbCorridor`, `AeccDbAssembly`, `AeccDbSubassembly`) |
+| `AeccNetwork.dbx`, `AeccParamPart.dbx` | Gravity pipe networks and the parametric part catalog |
+| `AeccPressurePipes.dbx` | Pressure networks |
+| `AeccSurvey.dbx`, `AeccSurveyDal.dll`, `AeccTraverse*.dll` | Survey database, figures, traverse adjustment |
+| `AeccHydrology.dbx`, `AeccHydroCalcs*` | Catchments, hydrology |
+| `AeccPlanProd.dbx` | View frames, sheets (plan production) |
+| `AeccRail.dbx`, `AeccBridge.dbx`, `AeccBuildingSite.dbx` | Rail, bridge, site modules |
+| `AeccLandXmlSvc.dll`, `AeccLandXmlCmd.crx` | LandXML import/export |
+| `AeccImportData.dbx`, `AeccFileInterpreter.dll` | Point-file import (PNEZD, PENZD, ENZ...) |
+| `AeccDbMgd.dll` (+ `Aecc*Mgd.dll`) | The .NET API that mirrors the object model |
+| `AeccUi*.arx` | Ribbon commands, Toolspace, dialogs |
+
+## 3. Object model (REA `inspect-managed-members` on `AeccDbMgd.dll`)
+
+5,141 type definitions; 732 in `Autodesk.Civil.DatabaseServices`, 341 in
+`...DatabaseServices.Styles`, 251 in `Autodesk.Civil.Settings`. Grouping the 727
+top-level DatabaseServices types by area gives the feature inventory the
+product actually ships (full list: `docs/evidence/civil-object-model-types.json`):
+
+| Area | Types | Representative types |
+| --- | ---: | --- |
+| Surfaces | 125 | `TinSurface`, `GridSurface`, `TinVolumeSurface`, `SurfaceAnalysisContour*`, `SurfaceBoundary`, `CorridorSurface` |
+| Alignments | 71 | `Alignment`, `AlignmentLine`, `AlignmentArc`, `AlignmentSpiral`, `AlignmentSCS`, `AlignmentRegion`, `AlignmentPILabel` |
+| Profiles | 51 | `Profile`, `ProfilePVI`, `ProfileTangent`, `ProfileParabolaSymmetric`, `ProfileView`, `ProfileViewBandSet` |
+| Assemblies | 50 | `Assembly`, `AppliedSubassembly`, `OffsetAssembly` |
+| Sections | 50 | `SampleLine`, `SampleLineGroup`, `Section`, `SectionView`, `Intersection` |
+| Points | 49 | `CogoPoint`, `PointGroup`, `PointGroupQuery`, `PointDescriptionKey`, `PointFileFormat`, `PointCloud` |
+| Corridors | 22 | `Corridor`, `Baseline`, `BaselineRegion`, `CorridorFeatureLine` |
+| Labels | 21 | `Label`, `LabelGroup`, `StationOffsetLabel` |
+| Feature lines | 19 | `FeatureLine`, `Grading` |
+| Pipes / structures | 21 | `Pipe`, `Structure`, `Network`, `NetworkRule` |
+| Materials / QTO | 24 | `QTOMaterialList`, `MassHaulLine`, `MassHaulView` |
+| Parcels | 6 | `Parcel`, `ParcelSegment`, `ParcelAreaLabel` |
+
+The native class census (`docs/evidence/native-aeccdb-classes.txt`) shows the
+same shape at the ObjectARX level: everything derives from `AeccDbEntity` /
+`AeccDbFeature`, styles from `AeccDbStyle`, labels from `AeccDbLabelStyle`, and
+the Toolspace tree from `AeccDbTreeNode`/`AeccDbClassNode`.
+
+## 4. UI structure (CUIx ribbon, `C3D/UserDataCache/Support/c3d.cuix`)
+
+The ribbon is a zip of XML. `RibbonRoot.cui` defines 152 tabs and 274 panels
+with 1,568 command buttons; `MenuGroup.cui` holds 3,187 command macros. The
+static tabs and their panels (`docs/evidence/ribbon-map.json`):
+
+- **Home**: Palettes (Toolspace: Prospector, Settings, Survey, Toolbox), Create
+  Ground Data (Surfaces, Traverse, Import Survey Data), Create Design (Parcel,
+  Feature Line, Grading, Alignment, Profile, Corridor, Assembly, Intersection,
+  Pipe Network, Pressure Network), Profile & Section Views, Draw, Modify, Layers.
+- **Insert**: Import (LandXML, Points from File, Land Desktop, Storm Sewers).
+- **Annotate**, **Modify** (Ground Data, Design, Edit Geometry, Edit Elevations).
+- **Analyze**: Ground Data (Mapcheck, Quick Profile, Water Drop, Catchments),
+  Volumes and Materials (Volumes Dashboard, Compute Materials, Mass Haul), QTO,
+  Inquiry (Station Tracker, Coordinate Tracker).
+- **Output**: Plan Production, Export (LandXML, Points, IMX, FGDB).
+- Contextual tabs appear per selected object type (Surface, Alignment, Profile,
+  Corridor, COGO Point, Sample Line, Section View, Pipe Networks...).
+
+Interaction model: the Toolspace palette (Prospector tree of the object
+collections above) on the left, a model-space plan view in the centre, object
+properties in a palette, contextual ribbon on selection, and a coordinate /
+station tracker in the status bar.
+
+## 5. Interchange formats Civil 3D ships and reads
+
+- **LandXML 1.0 / 1.1 / 1.2** (`Help/Civil Tutorials/*.xml`, written by
+  `AeccLandXmlSvc.dll`): `<CgPoints>`, `<Surfaces><Surface><Definition><Pnts>/<Faces>`,
+  `<Alignments><Alignment><CoordGeom><Line|Curve|Spiral>`, `<Profile><ProfAlign><PVI|ParaCurve>`.
+  Coordinates are written **northing easting [elevation]**.
+- **Point files**: PENZD and PNEZD, space or comma delimited, descriptions in
+  quotes; ENZ comma delimited (LIDAR). Sample files in `Help/Civil Tutorials/`.
+- **DWG**: the native container. Reading DWG needs the ODA/RealDWG libraries and
+  is out of scope for the first macOS slice.
+
+## 6. What Civil Studio Desktop recreates first
+
+The macOS app follows the observed architecture (object collections + a
+dependency graph + Toolspace/ribbon UI) and implements the ground-data and
+design core that every other Civil 3D feature builds on:
+
+| Civil 3D | Civil Studio Desktop (first slice) |
+| --- | --- |
+| COGO points, point groups, Import Points from File | `CogoPoint`, `PointGroup`, PNEZD/PENZD/ENZ importer with format auto-detect |
+| TIN surfaces from point groups, contours, elevation inquiry | `TinSurface` (Bowyer–Watson Delaunay), major/minor contours, elevation at (E,N), surface statistics |
+| Alignment creation tools (PI-based tangents + free curves), stationing | `Alignment` with lines and arcs from PIs, station/offset math, station ticks |
+| Surface profile, profile layout (PVIs with parabolic curves), Profile View | `Profile` (EG sampled from TIN; layout PVIs with symmetric parabolas), Profile View pane |
+| Sample lines / sections | `SampleLineGroup` with swath, cross sections cut from a surface |
+| Volumes Dashboard | Surface-to-surface volume (grid sampling of two TINs) |
+| LandXML import/export | Reader for LandXML 1.0–1.2 points, surfaces, alignments, profiles; writer for LandXML 1.2 |
+| Toolspace Prospector, ribbon, coordinate tracker | SwiftUI sidebar tree, ribbon-style tabs, status bar tracker |
+
+Deferred (present in the object model but not yet implemented here): corridors,
+assemblies/subassemblies, pipe and pressure networks, parcels, grading,
+survey database, labels/styles system, plan production, DWG I/O.

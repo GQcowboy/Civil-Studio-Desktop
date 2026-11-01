@@ -1,0 +1,219 @@
+import SwiftUI
+import AppKit
+import Combine
+import CivilCore
+
+/// Profile view: station along X, elevation (vertically exaggerated) along Y,
+/// with the grid, EG and layout profiles and PVIs of the selected alignment.
+struct ProfileViewPane: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(title).font(.caption).fontWeight(.semibold)
+                Spacer()
+                if let aid = viewState.selection?.alignmentID, let a = document.alignment(aid), !a.profiles.isEmpty {
+                    Text("\(a.profiles.count) profile\(a.profiles.count == 1 ? "" : "s")").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 8).frame(height: 20).background(.bar)
+            ProfileCanvas(document: document, viewState: viewState)
+        }
+    }
+
+    private var title: String {
+        if let aid = viewState.selection?.alignmentID, let a = document.alignment(aid) { return "Profile View — \(a.name)" }
+        return "Profile View — select an alignment"
+    }
+}
+
+struct ProfileCanvas: NSViewRepresentable {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+
+    func makeNSView(context: Context) -> ProfileNSView {
+        let v = ProfileNSView(); v.document = document; return v
+    }
+
+    func updateNSView(_ nsView: ProfileNSView, context: Context) {
+        nsView.document = document
+        nsView.needsDisplay = true
+    }
+}
+
+final class ProfileNSView: NSView {
+    weak var document: ProjectDocument? { didSet { subscribe() } }
+    private var cancellables: Set<AnyCancellable> = []
+    private var trackingArea: NSTrackingArea?
+    private let margin = CGSize(width: 56, height: 28)
+
+    override var isFlipped: Bool { false }
+
+    private func subscribe() {
+        cancellables.removeAll()
+        guard let doc = document else { return }
+        doc.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
+        doc.viewState.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = trackingArea { removeTrackingArea(t) }
+        let t = NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect, .mouseEnteredAndExited], owner: self)
+        addTrackingArea(t); trackingArea = t
+    }
+
+    private struct Frame {
+        var staRange: ClosedRange<Double>
+        var elevRange: ClosedRange<Double>
+        var plot: CGRect
+        func x(_ s: Double) -> CGFloat { plot.minX + CGFloat((s - staRange.lowerBound) / max(staRange.upperBound - staRange.lowerBound, 1e-9)) * plot.width }
+        func y(_ z: Double) -> CGFloat { plot.minY + CGFloat((z - elevRange.lowerBound) / max(elevRange.upperBound - elevRange.lowerBound, 1e-9)) * plot.height }
+        func station(atX x: CGFloat) -> Double { staRange.lowerBound + Double((x - plot.minX) / max(plot.width, 1)) * (staRange.upperBound - staRange.lowerBound) }
+    }
+
+    private func frame(for a: Alignment, geometry g: AlignmentGeometry, exaggeration: Double) -> Frame? {
+        var zmin = Double.infinity, zmax = -Double.infinity
+        for p in a.profiles {
+            for s in ProfileGeometry.samples(of: p, interval: 5) { zmin = min(zmin, s.elevation); zmax = max(zmax, s.elevation) }
+        }
+        if !zmin.isFinite { zmin = 0; zmax = 10 }
+        if zmax - zmin < 1 { zmax = zmin + 1 }
+        let plot = CGRect(x: margin.width, y: margin.height, width: bounds.width - margin.width - 16, height: bounds.height - margin.height - 12)
+        guard plot.width > 10, plot.height > 10 else { return nil }
+        // Fit the exaggerated elevation range into the plot height: the
+        // station span maps to the width, elevation span * exaggeration maps to
+        // the same scale; grow the elevation range if the plot is taller.
+        let staSpan = max(g.length, 1)
+        let unitsPerPixel = staSpan / Double(plot.width)
+        let neededZSpan = Double(plot.height) * unitsPerPixel / exaggeration
+        let zSpan = max(zmax - zmin, neededZSpan)
+        let zc = (zmin + zmax) / 2
+        return Frame(staRange: g.startingStation...(g.startingStation + staSpan), elevRange: (zc - zSpan / 2)...(zc + zSpan / 2), plot: plot)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext, let doc = document else { return }
+        ctx.setFillColor(NSColor(calibratedWhite: 0.11, alpha: 1).cgColor); ctx.fill(bounds)
+        guard let aid = doc.viewState.selection?.alignmentID, let a = doc.alignment(aid) else {
+            hint(ctx, "Select an alignment in the Toolspace or plan view to see its profiles.")
+            return
+        }
+        let g = doc.cache.geometry(for: a)
+        guard g.length > 0, let fr = frame(for: a, geometry: g, exaggeration: doc.viewState.profileExaggeration) else { return }
+        let unit = doc.project.linearUnit
+        drawGrid(ctx, fr, a: a, unit: unit)
+        if a.profiles.isEmpty { hint(ctx, "No profiles. Use Home ▸ Profile (Create Surface Profile) or Profile Creation Tools.") }
+        for p in a.profiles {
+            let selected: Bool = { if case .profile(_, let pid) = doc.viewState.selection { return pid == p.id } else { return false } }()
+            drawProfile(ctx, p, fr, selected: selected)
+        }
+        if let h = doc.viewState.hoveredStation, fr.staRange.contains(h) {
+            let x = fr.x(h)
+            ctx.setStrokeColor(NSColor.systemYellow.withAlphaComponent(0.8).cgColor); ctx.setLineWidth(1)
+            ctx.move(to: CGPoint(x: x, y: fr.plot.minY)); ctx.addLine(to: CGPoint(x: x, y: fr.plot.maxY)); ctx.strokePath()
+            var lines = [StationFormatter(unit: unit).string(for: h)]
+            for p in a.profiles { if let z = ProfileGeometry.elevation(of: p, at: h) { lines.append(String(format: "%@: %.3f", p.name, z)) } }
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.white]
+            let s = NSAttributedString(string: lines.joined(separator: "\n"), attributes: attrs)
+            let size = s.size()
+            let px = min(x + 8, fr.plot.maxX - size.width)
+            s.draw(at: CGPoint(x: px, y: fr.plot.maxY - size.height - 4))
+        }
+    }
+
+    private func hint(_ ctx: CGContext, _ text: String) {
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]
+        let s = NSAttributedString(string: text, attributes: attrs)
+        s.draw(at: CGPoint(x: bounds.midX - s.size().width / 2, y: bounds.midY))
+    }
+
+    private func niceStep(_ target: Double) -> Double {
+        let p = pow(10, floor(log10(max(target, 1e-9))))
+        for m in [1.0, 2.0, 2.5, 5.0, 10.0] where p * m >= target { return p * m }
+        return p * 10
+    }
+
+    private func drawGrid(_ ctx: CGContext, _ fr: Frame, a: Alignment, unit: LinearUnit) {
+        let axis: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: NSColor(calibratedWhite: 0.7, alpha: 1)]
+        ctx.setStrokeColor(NSColor(calibratedWhite: 1, alpha: 0.08).cgColor); ctx.setLineWidth(1)
+        let f = StationFormatter(unit: unit, decimals: 0)
+        let staStep = niceStep((fr.staRange.upperBound - fr.staRange.lowerBound) / max(Double(fr.plot.width) / 80, 1))
+        var s = ceil(fr.staRange.lowerBound / staStep) * staStep
+        while s <= fr.staRange.upperBound + 1e-9 {
+            let x = fr.x(s)
+            ctx.move(to: CGPoint(x: x, y: fr.plot.minY)); ctx.addLine(to: CGPoint(x: x, y: fr.plot.maxY))
+            let label = NSAttributedString(string: f.string(for: s), attributes: axis)
+            label.draw(at: CGPoint(x: x - label.size().width / 2, y: fr.plot.minY - 14))
+            s += staStep
+        }
+        let zStep = niceStep((fr.elevRange.upperBound - fr.elevRange.lowerBound) / max(Double(fr.plot.height) / 36, 1))
+        var z = ceil(fr.elevRange.lowerBound / zStep) * zStep
+        while z <= fr.elevRange.upperBound + 1e-9 {
+            let y = fr.y(z)
+            ctx.move(to: CGPoint(x: fr.plot.minX, y: y)); ctx.addLine(to: CGPoint(x: fr.plot.maxX, y: y))
+            let label = NSAttributedString(string: String(format: "%.1f", z), attributes: axis)
+            label.draw(at: CGPoint(x: fr.plot.minX - label.size().width - 6, y: y - 5))
+            z += zStep
+        }
+        ctx.strokePath()
+        ctx.setStrokeColor(NSColor(calibratedWhite: 0.5, alpha: 1).cgColor)
+        ctx.stroke(fr.plot)
+    }
+
+    private func drawProfile(_ ctx: CGContext, _ p: Profile, _ fr: Frame, selected: Bool) {
+        let samples = ProfileGeometry.samples(of: p, interval: max((fr.staRange.upperBound - fr.staRange.lowerBound) / 800, 0.25))
+        guard let first = samples.first else { return }
+        let base = p.kind == .surface ? NSColor(calibratedRed: 0.35, green: 0.8, blue: 0.35, alpha: 1) : NSColor(calibratedRed: 0.35, green: 0.6, blue: 1, alpha: 1)
+        ctx.setStrokeColor((selected ? base : base.withAlphaComponent(0.85)).cgColor)
+        ctx.setLineWidth(selected ? 2.2 : 1.4)
+        ctx.move(to: CGPoint(x: fr.x(first.station), y: fr.y(first.elevation)))
+        for s in samples.dropFirst() { ctx.addLine(to: CGPoint(x: fr.x(s.station), y: fr.y(s.elevation))) }
+        ctx.strokePath()
+        if p.kind == .layout, p.pvis.count <= 40 {
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: base]
+            let pvis = p.pvis.sorted { $0.station < $1.station }
+            // Tangent grades.
+            for i in 0..<max(pvis.count - 1, 0) {
+                let a = pvis[i], b = pvis[i + 1]
+                let grade = (b.elevation - a.elevation) / max(b.station - a.station, 1e-9) * 100
+                let mx = fr.x((a.station + b.station) / 2), my = fr.y((a.elevation + b.elevation) / 2)
+                NSAttributedString(string: String(format: "%.2f%%", grade), attributes: attrs).draw(at: CGPoint(x: mx - 14, y: my + 6))
+            }
+            for pvi in pvis {
+                let v = CGPoint(x: fr.x(pvi.station), y: fr.y(pvi.elevation))
+                ctx.setStrokeColor(base.cgColor); ctx.setLineWidth(1)
+                ctx.move(to: CGPoint(x: v.x - 4, y: v.y)); ctx.addLine(to: CGPoint(x: v.x, y: v.y + 5)); ctx.addLine(to: CGPoint(x: v.x + 4, y: v.y)); ctx.addLine(to: CGPoint(x: v.x, y: v.y - 5)); ctx.closePath(); ctx.strokePath()
+                if pvi.curveLength > 0 {
+                    ctx.setStrokeColor(base.withAlphaComponent(0.4).cgColor)
+                    ctx.setLineDash(phase: 0, lengths: [3, 3])
+                    for s in [pvi.station - pvi.curveLength / 2, pvi.station + pvi.curveLength / 2] {
+                        let x = fr.x(s); ctx.move(to: CGPoint(x: x, y: fr.plot.minY)); ctx.addLine(to: CGPoint(x: x, y: fr.plot.maxY))
+                    }
+                    ctx.strokePath(); ctx.setLineDash(phase: 0, lengths: [])
+                }
+            }
+        }
+        let nameAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: base]
+        let last = samples[samples.count - 1]
+        NSAttributedString(string: p.name, attributes: nameAttrs).draw(at: CGPoint(x: min(fr.x(last.station) + 4, fr.plot.maxX - 80), y: fr.y(last.elevation) + 4))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard let doc = document, let aid = doc.viewState.selection?.alignmentID, let a = doc.alignment(aid) else { return }
+        let g = doc.cache.geometry(for: a)
+        guard let fr = frame(for: a, geometry: g, exaggeration: doc.viewState.profileExaggeration) else { return }
+        let v = convert(event.locationInWindow, from: nil)
+        if fr.plot.contains(v) { doc.viewState.hoveredStation = fr.station(atX: v.x) } else { doc.viewState.hoveredStation = nil }
+    }
+
+    override func mouseExited(with event: NSEvent) { document?.viewState.hoveredStation = nil }
+
+    override func mouseDown(with event: NSEvent) {
+        // Click in the profile view sets the current section station for sample line groups.
+        guard let doc = document, let h = doc.viewState.hoveredStation else { return }
+        doc.viewState.sectionStation = h
+    }
+}

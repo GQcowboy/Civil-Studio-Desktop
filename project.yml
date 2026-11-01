@@ -1,0 +1,59 @@
+name: CivilStudioDesktop
+options:
+  bundleIdPrefix: com.civilstudio
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+packages:
+  CivilCore:
+    path: Packages/CivilCore
+targets:
+  CivilStudioDesktop:
+    type: application
+    platform: macOS
+    sources:
+      - path: App/CivilStudioDesktop
+        excludes:
+          - "Resources/Info.plist"
+    dependencies:
+      - package: CivilCore
+    info:
+      path: App/CivilStudioDesktop/Resources/Info.plist
+      properties:
+        CFBundleName: Civil Studio Desktop
+        CFBundleDisplayName: Civil Studio Desktop
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSMinimumSystemVersion: "14.0"
+        NSHumanReadableCopyright: ""
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Civil Studio Project
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSItemContentTypes: [com.civilstudio.project]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.civilstudio.project
+            UTTypeDescription: Civil Studio Project
+            UTTypeConformsTo: [public.json, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [civilstudio]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.civilstudio.desktop
+        SWIFT_VERSION: "5.9"
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        DEVELOPMENT_TEAM: ""
+        ENABLE_HARDENED_RUNTIME: NO
+        ENABLE_APP_SANDBOX: NO
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: "0.1.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        ENABLE_PREVIEWS: YES
+schemes:
+  CivilStudioDesktop:
+    build:
+      targets:
+        CivilStudioDesktop: all
+    run:
+      config: Debug
