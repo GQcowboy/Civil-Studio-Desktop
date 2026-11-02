@@ -180,7 +180,9 @@ two Ins; a catch basin with an Out and an In). The sheet previews the stack in
 elevation and the ports on the plan outline. `STRUCTURE` (Home ▸ Place Structure) places
 the current structure type: on a run it snaps to the vertex under the cursor
 or inserts a node there, takes its rim from the surface and faces along the
-pipe. The properties panel lists its parts with elevations and its inverts:
+pipe. Every value in the properties panel is a field: click it, type, and the
+change applies as you type (one undo step per edit). The panel lists its parts
+with elevations and its inverts:
 each port with the pipe run that meets it (matched by In/Out role and the
 closest entrance angle), the invert editable in place so you can set a pipe's
 invert at the structure, unconnected ports showing their catalog depth, pipes
@@ -213,7 +215,9 @@ document path; it renders the window (compositing the SceneKit view) to the
 PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
 first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
-`@wheel3d` does the same in the 3D model view)
+`@wheel3d` does the same in the 3D model view; `@wait` lets the UI render before the
+next line, `@field <shown> <typed>` types into the properties-panel field showing a
+value, `@describe` logs the selected object)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so
 drawing and editing commands can be verified without a mouse:
 

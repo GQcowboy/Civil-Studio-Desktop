@@ -42,7 +42,13 @@ enum SnapshotSupport {
             // CIVILSTUDIO_SNAPSHOT_SCRIPT: a file of command-line entries, one per
             // line, fed through the command engine (blank line = Return).
             if let script = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SCRIPT"], let text = try? String(contentsOfFile: script, encoding: .utf8) {
-                for raw in text.components(separatedBy: "\n") {
+                // "@wait" lets SwiftUI render before the rest of the script runs (needed
+                // before "@field", which types into the properties panel).
+                func runScript(_ queue: [String]) {
+                var rest = queue
+                while !rest.isEmpty {
+                    let raw = rest.removeFirst()
+                    if raw.trimmingCharacters(in: .whitespaces) == "@wait" { let r = rest; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { runScript(r) }; return }
                     let line = raw.trimmingCharacters(in: .whitespaces)
                     if line.hasPrefix("#") { continue }
                     if line.hasPrefix("@cursor ") {
@@ -105,6 +111,34 @@ enum SnapshotSupport {
                         }
                         continue
                     }
+                    if line == "@describe" {
+                        if let r = document.viewState.selectedRefs.first { document.engine.log("script: model: " + CommandSupport.describe(r, document)) }
+                        continue
+                    }
+                    if line.hasPrefix("@field ") {
+                        // Type into the properties-panel field currently showing a value:
+                        // "@field 218.019 219.5" focuses it, replaces the text and blurs.
+                        let parts = line.dropFirst(7).split(separator: " ", maxSplits: 1).map { String($0) }
+                        func fields(in v: NSView) -> [NSTextField] {
+                            var out: [NSTextField] = []
+                            if let t = v as? NSTextField, t.isEditable { out.append(t) }
+                            for sub in v.subviews { out += fields(in: sub) }
+                            return out
+                        }
+                        if parts.count == 2, let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.first(where: { $0.isVisible }), let cv = w.contentView {
+                            let all = fields(in: cv)
+                            if let f = all.first(where: { $0.stringValue == parts[0] }) {
+                                w.makeFirstResponder(f)
+                                if let ed = f.currentEditor() { ed.selectAll(nil); ed.insertText(parts[1]) } else { f.stringValue = parts[1] }
+                                w.makeFirstResponder(nil)
+                                document.engine.log("script: field \(parts[0]) → typed \(parts[1]); field now shows \(f.stringValue)")
+                                if let r = document.viewState.selectedRefs.first { document.engine.log("script: model now: " + CommandSupport.describe(r, document)) }
+                            } else {
+                                document.engine.log("script: no editable field shows \(parts[0]) (\(all.count) editable fields: \(all.prefix(12).map(\.stringValue)))")
+                            }
+                        }
+                        continue
+                    }
                     if line.hasPrefix("@select ") {
                         document.viewState.selectedRefs = CommandSupport.refs(in: Bounds2D(minX: -1e12, minY: -1e12, maxX: 1e12, maxY: 1e12), crossing: true, document)
                         continue
@@ -112,6 +146,8 @@ enum SnapshotSupport {
                     document.engine.inputText = line
                     document.engine.submit()
                 }
+                }
+                runScript(text.components(separatedBy: "\n"))
             }
             let p = document.project
             switch select {

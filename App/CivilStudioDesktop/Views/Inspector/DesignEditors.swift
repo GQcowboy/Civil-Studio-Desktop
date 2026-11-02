@@ -470,6 +470,7 @@ struct StructureEditor: View {
         SectionHeader("Structure")
         Form {
             TextField("Name", text: Binding(get: { s.name }, set: { v in document.mutate("Rename Structure") { $0.pipeNetworks[networkIndex].structures[structureIndex].name = v } }))
+            TextField("Description", text: Binding(get: { s.description }, set: { v in document.mutate("Structure Description") { $0.pipeNetworks[networkIndex].structures[structureIndex].description = v } }))
             Picker("Type", selection: Binding(get: { s.structureTypeID }, set: { v in document.mutate("Structure Type") { $0.pipeNetworks[networkIndex].structures[structureIndex].structureTypeID = v } })) {
                 ForEach(cat.types) { Text($0.name).tag($0.id) }
             }
@@ -582,6 +583,7 @@ struct PipeRunEditor: View {
         SectionHeader("Pipe Run")
         Form {
             TextField("Name", text: Binding(get: { r.name }, set: { v in document.mutate("Rename Pipe Run") { $0.pipeNetworks[networkIndex].runs[runIndex].name = v } }))
+            TextField("Description", text: Binding(get: { r.description }, set: { v in document.mutate("Pipe Run Description") { $0.pipeNetworks[networkIndex].runs[runIndex].description = v } }))
             Picker("Pipe type", selection: Binding(get: { r.pipeTypeID }, set: { v in document.mutate("Pipe Type") { $0.pipeNetworks[networkIndex].runs[runIndex].pipeTypeID = v } })) {
                 ForEach(cat.types) { Text($0.name).tag($0.id) }
             }
@@ -623,8 +625,11 @@ struct PipeRunEditor: View {
                         EditableNumber(value: r.points[i].z, format: "%.3f") { z in document.mutate("Edit Invert") { $0.pipeNetworks[networkIndex].runs[runIndex].points[i].z = z } }.frame(width: 70)
                         if i < slopes.count { Text(String(format: "%.2f%%", slopes[i])).foregroundStyle(.secondary) }
                     }
-                    HStack(spacing: 6) {
-                        Text(String(format: "E %.2f N %.2f", r.points[i].x, r.points[i].y)).foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        Text("E").foregroundStyle(.secondary)
+                        EditableNumber(value: r.points[i].x, format: "%.3f") { v in document.mutate("Move Vertex") { $0.pipeNetworks[networkIndex].moveVertex(run: r.id, index: i, to: Point2D(x: v, y: r.points[i].y)) } }.frame(width: 92)
+                        Text("N").foregroundStyle(.secondary)
+                        EditableNumber(value: r.points[i].y, format: "%.3f") { v in document.mutate("Move Vertex") { $0.pipeNetworks[networkIndex].moveVertex(run: r.id, index: i, to: Point2D(x: r.points[i].x, y: v)) } }.frame(width: 92)
                         if let s = n.structure(at: r.points[i].plan) {
                             Button { viewState.selection = .structure(network: n.id, structure: s.id) } label: { Text(s.name).foregroundStyle(.blue) }.buttonStyle(.plain)
                         }

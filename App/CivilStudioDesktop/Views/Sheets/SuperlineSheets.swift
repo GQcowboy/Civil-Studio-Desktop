@@ -64,15 +64,15 @@ struct SuperlineElevationEditorSheet: View {
                 TableColumn("Easting") { r in Text(String(format: "%.3f", r.point.x)).monospacedDigit() }.width(96)
                 TableColumn("Northing") { r in Text(String(format: "%.3f", r.point.y)).monospacedDigit() }.width(96)
                 TableColumn(isRun ? "Invert" : "Elevation") { r in
-                    EditableNumber(value: r.point.z, format: "%.3f") { z in setElevation(r.index, z) }
+                    EditableNumber(value: r.point.z, format: "%.3f") { z in setElevation(r.index, z) }.textFieldStyle(.plain)
                 }.width(100)
                 TableColumn("Relative") { r in Text(r.relative.map { String(format: "%+.3f", $0) } ?? "—").monospacedDigit().foregroundStyle(.secondary) }.width(70)
                 TableColumn("Length") { r in Text(r.length.map { String(format: "%.3f", $0) } ?? "—").monospacedDigit() }.width(90)
                 TableColumn("Grade Ahead") { r in
-                    if r.gradeAhead != nil { EditableNumber(value: r.gradeAhead!, format: "%.2f%%") { g in setGradeAhead(r.index, g) } } else { Text("—") }
+                    if r.gradeAhead != nil { EditableNumber(value: r.gradeAhead!, format: "%.2f%%") { g in setGradeAhead(r.index, g) }.textFieldStyle(.plain) } else { Text("—") }
                 }.width(100)
                 TableColumn("Grade Back") { r in
-                    if r.gradeBack != nil { EditableNumber(value: r.gradeBack!, format: "%.2f%%") { g in setGradeBack(r.index, g) } } else { Text("—") }
+                    if r.gradeBack != nil { EditableNumber(value: r.gradeBack!, format: "%.2f%%") { g in setGradeBack(r.index, g) }.textFieldStyle(.plain) } else { Text("—") }
                 }.width(100)
             }
             .frame(minHeight: 260)
@@ -177,14 +177,20 @@ struct EditableNumber: View {
         TextField("", text: $text)
             .font(.system(.body, design: .monospaced))
             .multilineTextAlignment(.trailing)
-            .textFieldStyle(.plain)
             .focused($focused)
             .onAppear { text = String(format: format, value) }
             .onChange(of: value) { _, v in if !focused { text = String(format: format, v) } }
-            .onSubmit {
-                let cleaned = text.replacingOccurrences(of: "%", with: "").replacingOccurrences(of: ",", with: "")
-                if let v = Double(cleaned), abs(v - value) > 1e-9 { commit(v) } else { text = String(format: format, value) }
+            .onChange(of: focused) { _, f in if !f { commitText() } }
+            .onChange(of: text) { _, t in
+                let cleaned = t.replacingOccurrences(of: "%", with: "").replacingOccurrences(of: ",", with: "")
+                if let v = Double(cleaned), abs(v - value) > 1e-9 { commit(v) }
             }
+            .onSubmit { commitText() }
+    }
+
+    private func commitText() {
+        let cleaned = text.replacingOccurrences(of: "%", with: "").replacingOccurrences(of: ",", with: "")
+        if let v = Double(cleaned), abs(v - value) > 1e-9 { commit(v) } else { text = String(format: format, value) }
     }
 }
 

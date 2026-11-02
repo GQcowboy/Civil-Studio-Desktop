@@ -13,9 +13,15 @@ struct InspectorView: View {
             HStack { Text("Properties").font(.caption).fontWeight(.semibold); Spacer() }
                 .padding(.horizontal, 8).frame(height: 20).background(.bar)
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) { content }
+                VStack(alignment: .leading, spacing: 12) {
+                    content
+                    if viewState.selection != nil || !viewState.selectedRefs.isEmpty {
+                        Text("Every field here is editable: click it, type, then press Return or click elsewhere. Each change is one undo step.").font(.caption2).foregroundStyle(.tertiary).padding(.top, 8)
+                    }
+                }
                     .padding(10)
             }
+            .textFieldStyle(.roundedBorder)
         }
         .background(Color(nsColor: .controlBackgroundColor))
     }
@@ -96,6 +102,7 @@ struct NumberField: View {
     var body: some View {
         LabeledContent(label) {
             TextField("", text: $text)
+                .textFieldStyle(.roundedBorder)
                 .multilineTextAlignment(.trailing)
                 .font(.system(.body, design: .monospaced))
                 .focused($focused)
@@ -103,6 +110,11 @@ struct NumberField: View {
                 .onChange(of: focused) { _, f in if !f { commit() } }
                 .onAppear { text = String(format: format, value) }
                 .onChange(of: value) { _, v in if !focused { text = String(format: format, v) } }
+                // Apply as you type (a valid number differing from the value), so the
+                // edit lands whether you press Return, Tab or click elsewhere.
+                .onChange(of: text) { _, t in
+                    if let v = Double(t.replacingOccurrences(of: ",", with: "")), abs(v - value) > 1e-12 { value = v; onCommit() }
+                }
         }
     }
 
