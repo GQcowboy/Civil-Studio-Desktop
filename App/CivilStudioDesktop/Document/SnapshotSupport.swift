@@ -52,6 +52,28 @@ enum SnapshotSupport {
                         }
                         continue
                     }
+                    if line.hasPrefix("@wheel ") {
+                        // Send a scroll-wheel event to the plan canvas: "@wheel 3" is
+                        // three notches forward, "@wheel -120,precise" a trackpad swipe.
+                        let parts = line.dropFirst(7).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                        let precise = parts.count > 1 && parts[1] == "precise"
+                        func canvas(in v: NSView?) -> PlanNSView? {
+                            guard let v else { return nil }
+                            if let c = v as? PlanNSView { return c }
+                            for s in v.subviews { if let c = canvas(in: s) { return c } }
+                            return nil
+                        }
+                        if let dy = Double(parts.first ?? ""),
+                           let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.first(where: { $0.isVisible }),
+                           let c = canvas(in: w.contentView),
+                           let cg = CGEvent(scrollWheelEvent2Source: nil, units: precise ? .pixel : .line, wheelCount: 1, wheel1: Int32(dy), wheel2: 0, wheel3: 0),
+                           let ev = NSEvent(cgEvent: cg) {
+                            let before = c.scale
+                            c.scrollWheel(with: ev)
+                            document.engine.log(String(format: "script: wheel %@ %g (deltaY %g, scrollingDeltaY %g, precise %@): scale %.4g → %.4g", precise ? "precise" : "notched", dy, ev.deltaY, ev.scrollingDeltaY, ev.hasPreciseScrollingDeltas ? "yes" : "no", before, c.scale))
+                        }
+                        continue
+                    }
                     if line.hasPrefix("@select ") {
                         document.viewState.selectedRefs = CommandSupport.refs(in: Bounds2D(minX: -1e12, minY: -1e12, maxX: 1e12, maxY: 1e12), crossing: true, document)
                         continue

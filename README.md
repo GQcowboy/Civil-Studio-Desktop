@@ -63,7 +63,10 @@ Layers, Inquiry, Utilities panels) and the Draw/Modify menus run the same
 commands; the Modify tab keeps the Civil 3D Edit Geometry tools. Click objects
 (Shift adds), drag a window (left→right inside, right→left crossing) and use
 the grips; F3 toggles object snaps, F8 ortho, F12 dynamic input; ⌥-drag or
-middle-drag pans. The OSNAP button in the status bar opens the running
+middle-drag pans. The mouse wheel zooms 25 % per notch about the cursor,
+forward = in whatever the system's natural-scrolling setting; a trackpad or
+Magic Mouse swipe zooms too (View ▸ Navigation switches it to pan, and ⌘-scroll
+does the other one), and pinch always zooms. The OSNAP button in the status bar opens the running
 snap-mode menu, and Shift+right-click in the drawing pops up the object snap
 override menu for a one-shot snap on the next point. Measure (MEASUREGEOM,
 alias MEA; Analyze ▸ Inquiry and CAD ▸ Inquiry) measures distances along a
@@ -145,7 +148,8 @@ Set `CIVILSTUDIO_SNAPSHOT=/path/out.png` (and optionally
 `CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
 document path; it renders the window (compositing the SceneKit view) to the
 PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
-first (one entry per line, blank line = Return, `@pick x,y` picks an object)
+first (one entry per line, blank line = Return, `@pick x,y` picks an object,
+`@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so
 drawing and editing commands can be verified without a mouse:
 

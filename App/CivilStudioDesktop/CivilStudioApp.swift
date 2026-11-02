@@ -23,6 +23,9 @@ struct CivilStudioApp: App {
                 Picker("Model Space Background", selection: Binding(get: { ThemeStore.shared.modelBackground }, set: { ThemeStore.shared.modelBackground = $0 })) {
                     ForEach(ModelBackground.allCases) { Text($0.rawValue).tag($0) }
                 }
+                Picker("Trackpad Scroll", selection: Binding(get: { ThemeStore.shared.scrollWheel }, set: { ThemeStore.shared.scrollWheel = $0 })) {
+                    ForEach(ScrollWheelAction.allCases) { Text($0.rawValue).tag($0) }
+                }
                 Divider()
             }
             CommandMenu("Draw") { DrawMenu() }

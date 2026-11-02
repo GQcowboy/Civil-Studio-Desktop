@@ -22,6 +22,13 @@ enum ModelBackground: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// What a precise scrolling device (trackpad, Magic Mouse) does in model space.
+/// A notched mouse wheel always zooms, as in AutoCAD.
+enum ScrollWheelAction: String, CaseIterable, Identifiable {
+    case zoom = "Zoom", pan = "Pan"
+    var id: String { rawValue }
+}
+
 final class ThemeStore: ObservableObject {
     static let shared = ThemeStore()
 
@@ -31,10 +38,14 @@ final class ThemeStore: ObservableObject {
     @Published var modelBackground: ModelBackground {
         didSet { UserDefaults.standard.set(modelBackground.rawValue, forKey: "modelBackground") }
     }
+    @Published var scrollWheel: ScrollWheelAction {
+        didSet { UserDefaults.standard.set(scrollWheel.rawValue, forKey: "scrollWheel") }
+    }
 
     private init() {
         appearance = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system
         modelBackground = ModelBackground(rawValue: UserDefaults.standard.string(forKey: "modelBackground") ?? "") ?? .dark
+        scrollWheel = ScrollWheelAction(rawValue: UserDefaults.standard.string(forKey: "scrollWheel") ?? "") ?? .zoom
     }
 
     func apply() { NSApp.appearance = appearance.nsAppearance }

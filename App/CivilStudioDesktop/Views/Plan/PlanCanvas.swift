@@ -75,7 +75,7 @@ final class PlanNSView: NSView {
     var lastZoomSerial = 0
 
     private var cancellables: Set<AnyCancellable> = []
-    private var scale: CGFloat = 1        // view pixels per drawing unit
+    private(set) var scale: CGFloat = 1   // view pixels per drawing unit
     private var center = Point2D.zero     // drawing point at the view centre
     private var didInitialZoom = false
     private var previousViews: [(CGFloat, Point2D)] = []
@@ -960,12 +960,30 @@ final class PlanNSView: NSView {
 
     // MARK: Interaction
 
+    /// Wheel zoom after AutoCAD: a mouse wheel always zooms, one fixed step per
+    /// notch, and rolling it forward zooms in whatever the system's "natural"
+    /// scrolling setting. Trackpads and the Magic Mouse send precise deltas;
+    /// those zoom or pan per the Scroll Wheel preference (View ▸ Navigation),
+    /// and ⌘ flips that choice for one gesture. Pinch always zooms.
     override func scrollWheel(with event: NSEvent) {
-        if event.modifierFlags.contains(.command) || event.subtype == .mouseEvent || abs(event.scrollingDeltaY) > 0 && !event.hasPreciseScrollingDeltas {
-            let factor = pow(1.0015, -event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 10))
-            zoom(by: CGFloat(factor), at: convert(event.locationInWindow, from: nil))
+        let precise = event.hasPreciseScrollingDeltas
+        var zooms = !precise || ThemeStore.shared.scrollWheel == .zoom
+        if event.modifierFlags.contains(.command) { zooms.toggle() }
+        if zooms {
+            // Delta in device direction: positive when the wheel or fingers push away.
+            let flip: CGFloat = event.isDirectionInvertedFromDevice ? -1 : 1
+            let factor: CGFloat
+            if precise {
+                factor = pow(1.004, event.scrollingDeltaY * flip)       // ≈1.5× over a 100 pt swipe
+            } else {
+                var notches = event.deltaY * flip
+                if notches == 0 { notches = event.scrollingDeltaY * flip > 0 ? 1 : (event.scrollingDeltaY * flip < 0 ? -1 : 0) }
+                factor = pow(1.25, max(-4, min(4, notches)))             // 25 % per notch, like ZOOMFACTOR 60
+            }
+            if factor != 1 { zoom(by: factor, at: convert(event.locationInWindow, from: nil)) }
         } else {
-            center = Point2D(x: center.x - event.scrollingDeltaX / scale, y: center.y + event.scrollingDeltaY / scale)
+            let k: CGFloat = precise ? 1 : 10
+            center = Point2D(x: center.x - event.scrollingDeltaX * k / scale, y: center.y + event.scrollingDeltaY * k / scale)
             needsDisplay = true
         }
     }

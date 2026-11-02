@@ -358,10 +358,19 @@ struct RibbonBar: View {
             VStack(alignment: .leading, spacing: 4) {
                 Picker("Theme", selection: Binding(get: { ThemeStore.shared.appearance }, set: { ThemeStore.shared.appearance = $0 })) {
                     ForEach(AppAppearance.allCases) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).frame(width: 200)
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 200)
                 Picker("Model space", selection: Binding(get: { ThemeStore.shared.modelBackground }, set: { ThemeStore.shared.modelBackground = $0 })) {
                     ForEach(ModelBackground.allCases) { Text($0.rawValue).tag($0) }
                 }.frame(width: 200)
+            }.font(.caption)
+        }
+        RibbonPanel("Navigation") {
+            VStack(alignment: .leading, spacing: 4) {
+                Picker("Trackpad scroll", selection: Binding(get: { ThemeStore.shared.scrollWheel }, set: { ThemeStore.shared.scrollWheel = $0 })) {
+                    ForEach(ScrollWheelAction.allCases) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).frame(width: 170)
+                Text("Mouse wheel zooms, forward = in. ⌘-scroll does the other; middle-drag pans; pinch zooms.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(width: 230, alignment: .leading)
             }.font(.caption)
         }
         RibbonPanel("Profile View") {
