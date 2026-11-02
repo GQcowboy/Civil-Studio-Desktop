@@ -1049,6 +1049,22 @@ final class PlanNSView: NSView {
 
     override func rightMouseDown(with event: NSEvent) {
         guard let eng = engine, let doc = document else { return }
+        if event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.control) {
+            // AutoCAD's object snap override menu: one-shot snap for the next point.
+            let menu = NSMenu(title: "Object Snap Override")
+            for m in OsnapMode.allCases {
+                let item = menu.addItem(withTitle: m.rawValue, action: #selector(menuSnapOverride(_:)), keyEquivalent: "")
+                item.representedObject = m.rawValue
+                item.state = eng.snapOverride == m ? .on : .off
+                item.target = self
+            }
+            menu.addItem(.separator())
+            let none = menu.addItem(withTitle: "None (no snap for the next point)", action: #selector(menuSnapOverride(_:)), keyEquivalent: ""); none.representedObject = "NONE"; none.target = self
+            let on = menu.addItem(withTitle: eng.osnapEnabled ? "Object Snap Off (F3)" : "Object Snap On (F3)", action: #selector(menuToggleOsnap), keyEquivalent: ""); on.target = self
+            let settings = menu.addItem(withTitle: "Object Snap Settings…", action: #selector(menuSnapSettings), keyEquivalent: ""); settings.target = self
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+            return
+        }
         if eng.isActive || !eng.inputText.isEmpty { eng.enter(); return }
         let menu = NSMenu()
         if let last = eng.recent.first { menu.addItem(withTitle: "Repeat \(last)", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = last }
@@ -1079,6 +1095,17 @@ final class PlanNSView: NSView {
     }
 
     @objc private func menuDeselect() { document?.viewState.selectedRefs = [] }
+
+    @objc private func menuSnapOverride(_ sender: NSMenuItem) {
+        guard let eng = engine, let raw = sender.representedObject as? String else { return }
+        if raw == "NONE" { eng.snapOverride = nil; eng.osnapSuppressedOnce = true; eng.log("<Object snap off for the next point>") }
+        else if let m = OsnapMode(rawValue: raw) { eng.snapOverride = m; eng.osnapSuppressedOnce = false; eng.log("<\(m.rawValue) snap override for the next point>") }
+        if let w = mouseWorld { updateSnap(at: w, base: eng.currentBase ?? eng.lastPoint); eng.cursor = inputPoint(for: w) }
+        needsDisplay = true
+    }
+
+    @objc private func menuToggleOsnap() { engine?.osnapEnabled.toggle(); needsDisplay = true }
+    @objc private func menuSnapSettings() { commands?.present(.draftingSettings) }
 
     override func otherMouseDown(with event: NSEvent) { panStart = convert(event.locationInWindow, from: nil); panStartCenter = center }
     override func otherMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
@@ -1150,7 +1177,13 @@ final class PlanNSView: NSView {
     }
 
     private func updateSnap(at w: Point2D, base: Point2D?) {
-        guard let doc = document, let eng = engine, eng.osnapEnabled else { currentSnap = nil; return }
+        guard let doc = document, let eng = engine else { currentSnap = nil; return }
+        if let o = eng.snapOverride {
+            // Override: only that mode, with a generous aperture, even when running snaps are off.
+            currentSnap = CommandSupport.snap(near: w, tolerance: 18 / Double(scale), modes: [o], base: base, doc)
+            return
+        }
+        guard eng.osnapEnabled, !eng.osnapSuppressedOnce else { currentSnap = nil; return }
         currentSnap = CommandSupport.snap(near: w, tolerance: 10 / Double(scale), modes: eng.osnapModes, base: base, doc)
     }
 

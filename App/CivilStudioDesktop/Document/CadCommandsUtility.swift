@@ -7,7 +7,7 @@ import CivilCore
 // ORTHO and HELP.
 
 final class DistCommand: CadCommand {
-    static let names = ["DIST", "DI", "MEASUREGEOM", "MEA"]
+    static let names = ["DIST", "DI"]
     static let title = "Distance"
     static let help = "Measures the distance and angle between two points"
     static let isTransparent = true
@@ -600,4 +600,139 @@ final class HelpCommand: CadCommand {
         return .done
     }
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
+}
+
+/// MEASUREGEOM: the Measure tool (Distance, Radius, Angle, Area, Quick) plus a
+/// Civil 3D "Point" inquiry (elevation, station/offset, parcel) that replaces
+/// the old Inquiry Tool.
+final class MeasureGeomCommand: CadCommand {
+    static let names = ["MEASUREGEOM", "MEA", "INQUIRY", "AECCINQUIRYTOOL"]
+    static let title = "Measure"
+    static let help = "Measures distance, radius, angle, area or a point's elevation and station/offset; Quick hovers over objects"
+    static let isTransparent = true
+    private enum Mode { case none, distance, radius, angle, area, point, quick }
+    private var mode = Mode.none
+    private var pts: [Point2D] = []
+    private var firstPick: (DrawingEntity, Point2D)?
+    private var result: (String, Point2D)?
+
+    private var optionPrompt: CommandStep {
+        .prompt(Prompt(message: "Enter an option", kind: .keyword, options: [PromptOption("D", "Distance"), PromptOption("R", "Radius"), PromptOption("A", "Angle"), PromptOption("AR", "ARea"), PromptOption("P", "Point"), PromptOption("Q", "Quick"), PromptOption("X", "eXit")], defaultValue: "Distance"))
+    }
+
+    func begin(_ ctx: CommandContext) -> CommandStep { optionPrompt }
+
+    /// Starts directly in a mode (ribbon buttons).
+    func start(_ keyword: String, _ ctx: CommandContext) -> CommandStep { receive(.keyword(keyword), ctx) }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        switch (mode, input) {
+        case (_, .keyword("X")): return .done
+        case (_, .keyword("D")), (.none, .enter): mode = .distance; pts = []; return .prompt(Prompt(message: "Specify first point", kind: .point(base: nil)))
+        case (_, .keyword("R")): mode = .radius; return .prompt(Prompt(message: "Select arc or circle", kind: .pick))
+        case (_, .keyword("A")): mode = .angle; firstPick = nil; return .prompt(Prompt(message: "Select arc, circle or line", kind: .pick))
+        case (_, .keyword("AR")): mode = .area; pts = []; return .prompt(Prompt(message: "Specify first corner point", kind: .point(base: nil), options: [PromptOption("O", "Object")], defaultValue: "Object"))
+        case (_, .keyword("P")): mode = .point; return .prompt(Prompt(message: "Specify point to inquire (Return to exit)", kind: .point(base: nil), options: [PromptOption("X", "eXit")]))
+        case (_, .keyword("Q")): mode = .quick; ctx.log("Quick measure: hover over objects to read lengths and gaps; Return exits."); return .prompt(Prompt(message: "Move the cursor over objects", kind: .point(base: nil), options: [PromptOption("X", "eXit")]))
+        case (.distance, .point(let p)):
+            pts.append(p)
+            if pts.count == 1 { return .prompt(Prompt(message: "Specify second point", kind: .point(base: p))) }
+            let a = pts[pts.count - 2], v = p - a
+            let total = zip(pts, pts.dropFirst()).reduce(0) { $0 + $1.0.distance(to: $1.1) }
+            var text = String(format: "Distance = %.4f  Angle = %.4f° (%@)  ΔX = %.4f  ΔY = %.4f", v.length, CadGeometry.normalizeAngle(v.angle) * 180 / .pi, Bearing.quadrantBearing(from: a, to: p), v.dx, v.dy)
+            if pts.count > 2 { text += String(format: "  Total = %.4f", total) }
+            if let (z1, _) = ctx.document.elevation(at: a), let (z2, _) = ctx.document.elevation(at: p) {
+                text += String(format: "  ΔZ = %.3f  grade %.2f%%", z2 - z1, v.length > 0 ? (z2 - z1) / v.length * 100 : 0)
+            }
+            ctx.log(text)
+            result = (String(format: "%.3f", total), p)
+            return .prompt(Prompt(message: "Specify next point (Return to finish)", kind: .point(base: p), options: [PromptOption("X", "eXit")]))
+        case (.distance, .enter): return optionPrompt
+        case (.radius, .pick(let ref, _)):
+            guard let e = CommandSupport.ghost(ref, ctx.document), let c = e.centers.first, case .arc(let g, _) = e.segments.first! else { ctx.error("Select an arc or circle."); return .prompt(Prompt(message: "Select arc or circle", kind: .pick)) }
+            ctx.log(String(format: "Radius = %.4f  Diameter = %.4f  Center = %.4f, %.4f", g.radius, 2 * g.radius, c.x, c.y))
+            result = (String(format: "R %.3f", g.radius), c)
+            return optionPrompt
+        case (.angle, .pick(let ref, let p)):
+            guard let e = CommandSupport.ghost(ref, ctx.document), let seg = EntityEditing.nearestSegmentPublic(e, to: p) else { ctx.error("Select a line, arc or circle."); return .prompt(Prompt(message: "Select arc, circle or line", kind: .pick)) }
+            if case .arc(let g, _) = seg {
+                ctx.log(String(format: "Angle = %.4f°  (included angle of the arc)", g.sweep * 180 / .pi))
+                result = (String(format: "%.2f°", g.sweep * 180 / .pi), g.center)
+                return optionPrompt
+            }
+            if let (e1, p1) = firstPick, let s1 = EntityEditing.nearestSegmentPublic(e1, to: p1) {
+                let d1 = s1.tangent(at: 0), d2 = seg.tangent(at: 0)
+                var a = acos(max(-1, min(1, d1.dot(d2)))) * 180 / .pi
+                if a > 90 { a = 180 - a }
+                let x = CadGeometry.intersections(s1, seg, extendFirst: true, extendSecond: true).first?.point ?? p
+                ctx.log(String(format: "Angle = %.4f°  (acute angle between the lines; supplement %.4f°)", a, 180 - a))
+                result = (String(format: "%.2f°", a), x)
+                firstPick = nil
+                return optionPrompt
+            }
+            firstPick = (e, p)
+            return .prompt(Prompt(message: "Select second line", kind: .pick))
+        case (.area, .keyword("O")), (.area, .enter) where pts.isEmpty: return .prompt(Prompt(message: "Select objects", kind: .pick))
+        case (.area, .pick(let ref, _)):
+            guard let e = CommandSupport.ghost(ref, ctx.document) else { return optionPrompt }
+            ctx.log(String(format: "Area = %.4f  %@ = %.4f", e.area, e.isClosed ? "Perimeter" : "Length", e.length))
+            if let b = e.bounds { result = (String(format: "A %.3f", e.area), b.center) }
+            return optionPrompt
+        case (.area, .point(let p)):
+            pts.append(p)
+            return .prompt(Prompt(message: "Specify next corner point", kind: .point(base: p), options: [PromptOption("T", "Total")], defaultValue: "Total"))
+        case (.area, .enter), (.area, .keyword("T")):
+            if pts.count >= 3 {
+                ctx.log(String(format: "Area = %.4f  Perimeter = %.4f", PolygonGeometry.area(pts), PolygonGeometry.perimeter(pts, closed: true)))
+                if let c = PolygonGeometry.centroid(pts) { result = (String(format: "A %.3f", PolygonGeometry.area(pts)), c) }
+            }
+            return optionPrompt
+        case (.point, .point(let p)):
+            var msg = String(format: "Point: E %.4f  N %.4f", p.easting, p.northing)
+            if let (z, s) = ctx.document.elevation(at: p) { msg += String(format: "  Z %.4f (%@)", z, s.name) }
+            if let aid = ctx.document.contextAlignmentID ?? ctx.project.alignments.first?.id, let g = ctx.document.geometry(for: aid), let so = g.stationOffset(of: p) {
+                msg += "  Sta \(StationFormatter(unit: ctx.project.linearUnit).string(for: so.station)) Off \(String(format: "%+.3f", so.offset)) (\(ctx.project.alignment(id: aid)?.name ?? ""))"
+            }
+            for site in ctx.project.sites { for pc in site.parcels where pc.contains(p) { msg += "  in \(pc.name)" } }
+            ctx.log(msg)
+            result = (msg.replacingOccurrences(of: "Point: ", with: ""), p)
+            return .prompt(Prompt(message: "Specify point to inquire (Return to exit)", kind: .point(base: nil), options: [PromptOption("X", "eXit")]))
+        case (.point, .enter): return optionPrompt
+        case (.quick, .enter), (.quick, .point): return optionPrompt
+        default: return .done
+        }
+    }
+
+    func preview(cursor: Point2D?, _ ctx: CommandContext) -> [PreviewShape] {
+        var out: [PreviewShape] = []
+        if let (text, at) = result { out.append(.label(text, at)); out.append(.marker(at)) }
+        guard let c = cursor else { return out }
+        switch mode {
+        case .distance where !pts.isEmpty:
+            let l = pts[pts.count - 1]
+            out += [.rubber(l, c), .label(String(format: "%.3f  %@", l.distance(to: c), Bearing.quadrantBearing(from: l, to: c)), c)]
+        case .area where !pts.isEmpty:
+            out.append(.entity(DrawingEntity(geometry: .polyline(vertices: (pts + [c]).map { PolylineVertex($0) }, closed: pts.count >= 2))))
+        case .quick:
+            // Length of the hovered object and the gaps to the nearest other objects.
+            let tol = 6 / 1.0
+            guard let ref = CommandSupport.hit(at: c, tolerance: tol, ctx.document), let e = CommandSupport.ghost(ref, ctx.document) else { return out }
+            out.append(.entity(e))
+            var text = String(format: "L %.3f", e.length)
+            if let s = e.segments.first, e.segments.count == 1, case .arc(let g, _) = s { text += String(format: "  R %.3f", g.radius) }
+            if e.isClosed { text += String(format: "  A %.3f", e.area) }
+            if let (q, _) = e.closestPoint(to: c) {
+                var gaps: [(Double, Point2D)] = []
+                for other in ctx.project.visibleEntities where other.id != e.id {
+                    if let (r, d) = other.closestPoint(to: q), d > 1e-6 { gaps.append((d, r)) }
+                }
+                for (d, r) in gaps.sorted(by: { $0.0 < $1.0 }).prefix(2) {
+                    out.append(.rubber(q, r)); out.append(.label(String(format: "%.3f", d), q.interpolated(to: r, t: 0.5)))
+                }
+            }
+            out.append(.label(text, c))
+        default: break
+        }
+        return out
+    }
 }

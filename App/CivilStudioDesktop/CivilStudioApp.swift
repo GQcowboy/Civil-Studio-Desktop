@@ -121,6 +121,6 @@ struct ModifyMenu: View {
         Divider()
         item("Insert PI", "INSERTPI"); item("Delete PI", "DELETEPI")
         Divider()
-        item("Match Properties", "MATCHPROP"); item("List", "LIST"); item("Distance", "DIST"); item("Area", "AREA"); item("ID Point", "ID")
+        item("Match Properties", "MATCHPROP"); item("List", "LIST"); item("Measure (Distance/Radius/Angle/Area/Point/Quick)", "MEASUREGEOM"); item("Distance", "DIST"); item("Area", "AREA"); item("ID Point", "ID")
     }
 }

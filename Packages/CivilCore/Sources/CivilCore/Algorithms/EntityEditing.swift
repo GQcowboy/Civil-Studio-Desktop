@@ -330,6 +330,9 @@ public enum EntityEditing {
         return (try adjust(e1, segmentIndex: s1.index, to: t1, keeping: p1), try adjust(e2, segmentIndex: s2.index, to: t2, keeping: p2), line)
     }
 
+    /// The segment of an entity nearest a point.
+    public static func nearestSegmentPublic(_ e: DrawingEntity, to p: Point2D) -> CurveSegment? { nearestSegment(e, to: p)?.seg }
+
     struct PickedSegment { var index: Int; var seg: CurveSegment }
 
     static func nearestSegment(_ e: DrawingEntity, to p: Point2D) -> PickedSegment? {

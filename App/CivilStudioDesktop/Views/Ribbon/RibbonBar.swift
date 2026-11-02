@@ -112,8 +112,17 @@ struct RibbonBar: View {
     /// CAD ▸ Inquiry (DIST, AREA, ID, LIST).
     @ViewBuilder private var inquiryPanel: some View {
         RibbonPanel("Inquiry") {
-            RibbonButton("Distance", system: "ruler", large: true) { commands.run("DIST") }
-            RibbonButton("Area", system: "square.dashed.inset.filled", large: true) { commands.run("AREA") }
+            RibbonButton("Measure", system: "ruler", large: true) { commands.run("MEASUREGEOM") }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Distance", system: "arrow.left.and.right") { document.engine.runMeasure("D") }
+                RibbonButton("Radius", system: "circle.dashed") { document.engine.runMeasure("R") }
+                RibbonButton("Angle", system: "angle") { document.engine.runMeasure("A") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Area", system: "square.dashed.inset.filled") { document.engine.runMeasure("AR") }
+                RibbonButton("Quick", system: "bolt") { document.engine.runMeasure("Q") }
+                RibbonButton("Point (station/elevation)", system: "scope") { document.engine.runMeasure("P") }
+            }
             VStack(alignment: .leading, spacing: 2) {
                 RibbonButton("ID Point", system: "mappin.and.ellipse") { commands.run("ID") }
                 RibbonButton("List", system: "list.bullet.rectangle") { commands.run("LIST") }
@@ -269,7 +278,13 @@ struct RibbonBar: View {
 
     @ViewBuilder private var analyzePanels: some View {
         RibbonPanel("Ground Data") {
-            RibbonButton("Inquiry Tool", system: "scope", large: true) { viewState.tool = viewState.tool == .inquiry ? .select : .inquiry }
+            RibbonButton("Inquiry Tool", system: "scope", large: true) { document.engine.runMeasure("P") }
+            RibbonButton("Measure", system: "ruler", large: true) { commands.run("MEASUREGEOM") }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Distance", system: "arrow.left.and.right") { document.engine.runMeasure("D") }
+                RibbonButton("Radius / Angle", system: "angle") { document.engine.runMeasure("R") }
+                RibbonButton("Quick Measure", system: "bolt") { document.engine.runMeasure("Q") }
+            }
             RibbonButton("Surface Properties", system: "info.circle", large: true) {
                 if let id = viewState.selection?.surfaceID ?? document.project.surfaces.first?.id { commands.present(.surfaceProperties(id)) }
             }.disabled(!hasSurface)

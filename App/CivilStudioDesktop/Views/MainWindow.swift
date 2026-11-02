@@ -114,8 +114,20 @@ struct StatusBar: View {
             Divider().frame(height: 14)
             Text("Layer: \(document.project.currentLayer)").foregroundStyle(.secondary)
             Toggle(isOn: $engine.orthoMode) { Text("ORTHO") }.toggleStyle(.button).buttonStyle(.borderless).help("Ortho mode (F8)")
-            Toggle(isOn: $engine.osnapEnabled) { Text("OSNAP") }.toggleStyle(.button).buttonStyle(.borderless).help("Object snap (F3); right-click for settings")
-                .contextMenu { Button("Drafting Settings…") { commands.present(.draftingSettings) } }
+            Menu {
+                Toggle("Object Snap On (F3)", isOn: $engine.osnapEnabled)
+                Divider()
+                ForEach(OsnapMode.allCases) { m in
+                    Toggle(m.rawValue, isOn: Binding(get: { engine.osnapModes.contains(m) }, set: { on in if on { engine.osnapModes.insert(m) } else { engine.osnapModes.remove(m) } }))
+                }
+                Divider()
+                Button("Select All") { engine.osnapModes = Set(OsnapMode.allCases) }
+                Button("Clear All") { engine.osnapModes = [] }
+                Button("Object Snap Settings…") { commands.present(.draftingSettings) }
+            } label: {
+                Text("OSNAP").fontWeight(engine.osnapEnabled ? .bold : .regular).foregroundStyle(engine.osnapEnabled ? Color.accentColor : .secondary)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Running object snaps: click to choose modes (F3 toggles; Shift+right-click in the drawing for a one-shot override)")
             Toggle(isOn: $engine.dynamicInput) { Text("DYN") }.toggleStyle(.button).buttonStyle(.borderless).help("Dynamic input (F12)")
             Toggle(isOn: $engine.showCommandLine) { Image(systemName: "terminal") }.toggleStyle(.button).buttonStyle(.borderless).help("Command line")
             Divider().frame(height: 14)

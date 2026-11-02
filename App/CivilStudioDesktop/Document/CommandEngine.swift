@@ -321,6 +321,10 @@ final class CommandEngine: ObservableObject {
     @Published var showCommandLine = true
 
     var cursor: Point2D?
+    /// One-shot object snap override (Shift+right-click menu): applies to the next point only.
+    @Published var snapOverride: OsnapMode?
+    /// "None" override: no running snaps for the next point.
+    var osnapSuppressedOnce = false
     /// Pick-box size in drawing units for typed coordinates (the canvas uses pixels).
     var pickTolerance: Double = 1
     /// Shift held during the last canvas click (TRIM/EXTEND swap, selection remove).
@@ -366,7 +370,7 @@ final class CommandEngine: ObservableObject {
         LineCommand.self, PolylineCommand.self, CircleCommand.self, ArcCommand.self, RectangCommand.self, PolygonCommand.self, PointCommand.self, TextCommand.self, XlineCommand.self, RayCommand.self,
         DivideCommand.self, MeasureCommand.self, CreatePointCommand.self,
         EraseCommand.self, MoveCommand.self, CopyCommand.self, RotateCommand.self, ScaleCommand.self, MirrorCommand.self, OffsetCommand.self, TrimCommand.self, ExtendCommand.self, FilletCommand.self, ChamferCommand.self, BreakCommand.self, BreakAtPointCommand.self, JoinCommand.self, ExplodeCommand.self, LengthenCommand.self, StretchCommand.self, ArrayCommand.self, AlignCommand.self, ReverseCommand.self, PeditCommand.self, InsertPICommand.self, DeletePICommand.self, MatchPropCommand.self,
-        DistCommand.self, AreaCommand.self, IDCommand.self, ListCommand.self,
+        DistCommand.self, AreaCommand.self, IDCommand.self, ListCommand.self, MeasureGeomCommand.self,
         LayerCommand.self, LayerCLICommand.self, LayOnCommand.self, LayThwCommand.self, LayUnisoCommand.self, LayMcurCommand.self, LayOffCommand.self, LayIsoCommand.self, LayFrzCommand.self, LayLckCommand.self, LayUlkCommand.self, LayCurCommand.self, LayMchCommand.self, LayDelCommand.self,
         ZoomCommand.self, PanCommand.self, RegenCommand.self, UndoCommand.self, RedoCommand.self, SelectCommand.self, PropertiesCommand.self, OsnapCommand.self, OrthoCommand.self, HelpCommand.self, FeatureLineFromObjectsCommand.self, ParcelFromObjectsCommand.self, AlignmentFromObjectsCommand.self,
     ]
@@ -416,6 +420,13 @@ final class CommandEngine: ObservableObject {
         pendingSelection = []
         echo("Command: \(type.names[0])")
         apply(cmd.begin(context))
+    }
+
+    /// Runs MEASUREGEOM straight into a mode ("D", "R", "A", "AR", "P", "Q").
+    func runMeasure(_ mode: String) {
+        run("MEASUREGEOM")
+        guard let m = active as? MeasureGeomCommand else { return }
+        apply(m.start(mode, context))
     }
 
     func repeatLast() {
@@ -699,6 +710,8 @@ final class CommandEngine: ObservableObject {
         if case .point(let p) = input {
             if let b = basePoint(of: prompt) { lastDirection = (p - b).angle }
             lastPoint = p
+            snapOverride = nil
+            osnapSuppressedOnce = false
         }
         apply(cmd.receive(input, context))
     }

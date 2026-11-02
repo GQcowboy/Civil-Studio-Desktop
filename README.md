@@ -54,7 +54,13 @@ Layers, Inquiry, Utilities panels) and the Draw/Modify menus run the same
 commands; the Modify tab keeps the Civil 3D Edit Geometry tools. Click objects
 (Shift adds), drag a window (left→right inside, right→left crossing) and use
 the grips; F3 toggles object snaps, F8 ortho, F12 dynamic input; ⌥-drag or
-middle-drag pans. Modify commands accept Civil 3D objects as well as plain
+middle-drag pans. The OSNAP button in the status bar opens the running
+snap-mode menu, and Shift+right-click in the drawing pops up the object snap
+override menu for a one-shot snap on the next point. Measure (MEASUREGEOM,
+alias MEA; Analyze ▸ Inquiry and CAD ▸ Inquiry) measures distances along a
+chain of points, radii, angles between lines, areas, a point's elevation and
+station/offset (the Inquiry Tool), or hovers in Quick mode to read the length
+of the object under the cursor and the gaps to its neighbours. Modify commands accept Civil 3D objects as well as plain
 entities (move a parcel, mirror COGO points, offset an alignment, break a
 feature line). Insert ▸ DXF and Output ▸ Export to DXF exchange drawings with
 AutoCAD; `docs/scripts/cad-demo.txt` is a complete command script.
