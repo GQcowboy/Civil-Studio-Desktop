@@ -1,0 +1,306 @@
+import Foundation
+import CivilCore
+
+/// Helpers shared by the CAD commands: applying transforms and copies to
+/// mixed selections of plain entities and Civil 3D objects, ghost geometry
+/// for previews, hit testing and object snaps.
+enum CommandSupport {
+    // MARK: Transforms and copies
+
+    static func transform(_ refs: [EntityRef], by t: Transform2D, in p: inout Project) {
+        var ents = Set<UUID>(), pts = Set<UUID>(), parcels = Set<UUID>(), fls = Set<UUID>(), aligns = Set<UUID>(), structs = Set<UUID>()
+        for r in refs {
+            switch r {
+            case .drawing(let id): ents.insert(id)
+            case .cogoPoint(let id): pts.insert(id)
+            case .parcel(_, let id): parcels.insert(id)
+            case .featureLine(_, let id): fls.insert(id)
+            case .alignment(let id): aligns.insert(id)
+            case .structure(_, let id): structs.insert(id)
+            }
+        }
+        p.transformEntities(ents, by: t)
+        p.transformPoints(pts, by: t)
+        p.transformParcels(parcels, by: t)
+        p.transformFeatureLines(fls, by: t)
+        p.transformAlignments(aligns, by: t)
+        p.transformStructures(structs, by: t)
+    }
+
+    /// Copies the objects, transformed; returns the new references.
+    @discardableResult
+    static func duplicate(_ refs: [EntityRef], by t: Transform2D, in p: inout Project) -> [EntityRef] {
+        var out: [EntityRef] = []
+        for r in refs {
+            switch r {
+            case .drawing(let id):
+                guard let e = p.entity(id: id) else { continue }
+                var c = t.apply(e); c.id = UUID()
+                p.entities.append(c); out.append(.drawing(c.id))
+            case .cogoPoint(let id):
+                guard let pt = p.points.first(where: { $0.id == id }) else { continue }
+                var c = pt; c.id = UUID(); c.number = p.nextPointNumber; c.location = t.apply(pt.location); c.name = nil
+                p.points.append(c); out.append(.cogoPoint(c.id))
+            case .parcel(let sid, let pid):
+                guard let si = p.sites.firstIndex(where: { $0.id == sid }), let pc = p.sites[si].parcels.first(where: { $0.id == pid }) else { continue }
+                var c = pc; c.id = UUID(); c.number = p.sites[si].nextParcelNumber; c.name = "Property : \(c.number)"; c.vertices = pc.vertices.map { t.apply($0) }
+                p.sites[si].parcels.append(c); out.append(.parcel(site: sid, parcel: c.id))
+            case .featureLine(let sid, let lid):
+                guard let si = p.sites.firstIndex(where: { $0.id == sid }), let fl = p.sites[si].featureLines.first(where: { $0.id == lid }) else { continue }
+                var c = fl; c.id = UUID(); c.name = p.uniqueName(fl.name, existing: p.sites[si].featureLines.map(\.name)); c.points = fl.points.map { t.apply($0) }
+                p.sites[si].featureLines.append(c); out.append(.featureLine(site: sid, line: c.id))
+            case .alignment(let id):
+                guard let a = p.alignment(id: id) else { continue }
+                var c = a; c.id = UUID(); c.name = p.uniqueName(a.name, existing: p.alignments.map(\.name)); c.profiles = []; c.sampleLineGroups = []
+                p.alignments.append(c)
+                p.transformAlignments([c.id], by: t)
+                out.append(.alignment(c.id))
+            case .structure:
+                continue  // structures only make sense inside their network
+            }
+        }
+        return out
+    }
+
+    static func erase(_ refs: [EntityRef], in p: inout Project) {
+        for r in refs {
+            switch r {
+            case .drawing(let id): p.entities.removeAll { $0.id == id }
+            case .cogoPoint(let id): p.points.removeAll { $0.id == id }
+            case .parcel(let sid, let pid): if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].parcels.removeAll { $0.id == pid } }
+            case .featureLine(let sid, let lid):
+                if let i = p.sites.firstIndex(where: { $0.id == sid }) {
+                    p.sites[i].featureLines.removeAll { $0.id == lid }
+                    for gi in p.sites[i].gradingGroups.indices { p.sites[i].gradingGroups[gi].gradings.removeAll { $0.featureLineID == lid } }
+                }
+            case .alignment(let id):
+                p.alignments.removeAll { $0.id == id }
+                p.corridors.removeAll { $0.baselines.contains { $0.alignmentID == id } }
+            case .structure(let nid, let sid): if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeStructure(sid) }
+            }
+        }
+    }
+
+    // MARK: Ghosts and geometry of civil objects
+
+    /// A plain-entity stand-in for any selectable object (used for previews,
+    /// EXPLODE, OFFSET of civil objects and the Toolspace "from objects" commands).
+    static func ghost(_ ref: EntityRef, _ doc: ProjectDocument) -> DrawingEntity? {
+        let p = doc.project
+        switch ref {
+        case .drawing(let id): return p.entity(id: id)
+        case .cogoPoint(let id): return p.points.first { $0.id == id }.map { DrawingEntity(geometry: .point($0.location.plan)) }
+        case .parcel(let sid, let pid):
+            guard let pc = p.site(id: sid)?.parcels.first(where: { $0.id == pid }) else { return nil }
+            return DrawingEntity(layer: "Parcels", geometry: .polyline(vertices: pc.vertices.map { PolylineVertex($0) }, closed: true))
+        case .featureLine(let sid, let lid):
+            guard let fl = p.site(id: sid)?.featureLine(id: lid) else { return nil }
+            return DrawingEntity(layer: "Feature Lines", geometry: .polyline(vertices: fl.points.map { PolylineVertex($0.plan) }, closed: fl.closed))
+        case .alignment(let id):
+            guard let a = p.alignment(id: id) else { return nil }
+            let g = doc.cache.geometry(for: a)
+            var v: [PolylineVertex] = []
+            for e in g.entities {
+                switch e {
+                case .line(let s, _): v.append(PolylineVertex(s))
+                case .arc(let s, _, _, _, let cw, _): let b = tan(abs(e.sweepAngle) / 4); v.append(PolylineVertex(s, bulge: cw ? -b : b))
+                }
+            }
+            if let last = g.entities.last { v.append(PolylineVertex(last.end)) }
+            guard v.count >= 2 else { return nil }
+            return DrawingEntity(layer: "Alignments", geometry: .polyline(vertices: v, closed: false))
+        case .structure(let nid, let sid):
+            guard let s = p.pipeNetwork(id: nid)?.structure(id: sid) else { return nil }
+            return DrawingEntity(geometry: .circle(center: s.location, radius: max(s.diameter / 2, 0.3)))
+        }
+    }
+
+    static func ghosts(_ refs: [EntityRef], _ doc: ProjectDocument) -> [DrawingEntity] { refs.compactMap { ghost($0, doc) } }
+
+    static func describe(_ ref: EntityRef, _ doc: ProjectDocument) -> String {
+        let p = doc.project
+        switch ref {
+        case .drawing(let id):
+            guard let e = p.entity(id: id) else { return "" }
+            var s = "\(e.typeName)  Layer: \"\(e.layer)\"  Color: \(e.color.map { "\($0)" } ?? "BYLAYER")"
+            switch e.geometry {
+            case .line(let a, let b):
+                s += String(format: "\n  from point, X=%.4f  Y=%.4f\n  to point,   X=%.4f  Y=%.4f\n  Length = %.4f, Angle in XY Plane = %.4f°  %@", a.x, a.y, b.x, b.y, e.length, CadGeometry.normalizeAngle((b - a).angle) * 180 / .pi, Bearing.quadrantBearing(from: a, to: b))
+            case .polyline(let v, let closed):
+                s += String(format: "\n  %@  %d vertices\n  length %.4f%@", closed ? "Closed" : "Open", v.count, e.length, closed ? String(format: "  area %.4f", e.area) : "")
+            case .circle(let c, let r):
+                s += String(format: "\n  center point, X=%.4f  Y=%.4f\n  radius %.4f  circumference %.4f  area %.4f", c.x, c.y, r, 2 * .pi * r, .pi * r * r)
+            case .arc(let c, let r, let a0, let a1):
+                s += String(format: "\n  center point, X=%.4f  Y=%.4f\n  radius %.4f  start angle %.4f°  end angle %.4f°  length %.4f", c.x, c.y, r, a0 * 180 / .pi, a1 * 180 / .pi, e.length)
+            case .point(let q):
+                s += String(format: "\n  at point, X=%.4f  Y=%.4f  Z=%.4f", q.x, q.y, e.elevation)
+            case .text(let q, let h, let rot, let value):
+                s += String(format: "\n  start point, X=%.4f  Y=%.4f  height %.4f  rotation %.2f°\n  text: %@", q.x, q.y, h, rot * 180 / .pi, value)
+            case .xline(let q, let d), .ray(let q, let d):
+                s += String(format: "\n  base point, X=%.4f  Y=%.4f  direction %.4f°", q.x, q.y, CadGeometry.normalizeAngle(d.angle) * 180 / .pi)
+            }
+            return s
+        case .cogoPoint(let id):
+            guard let pt = p.points.first(where: { $0.id == id }) else { return "" }
+            return String(format: "AECC_COGO_POINT  number %d  E %.4f  N %.4f  Z %.4f  \"%@\"", pt.number, pt.easting, pt.northing, pt.elevation, pt.rawDescription)
+        case .parcel(let sid, let pid):
+            guard let pc = p.site(id: sid)?.parcels.first(where: { $0.id == pid }) else { return "" }
+            return String(format: "AECC_PARCEL  %@  area %.4f  perimeter %.4f  %d segments", pc.name, pc.area, pc.perimeter, pc.segments.count)
+        case .featureLine(let sid, let lid):
+            guard let fl = p.site(id: sid)?.featureLine(id: lid) else { return "" }
+            return String(format: "AECC_FEATURE_LINE  %@  %d points  length %.4f  %@", fl.name, fl.points.count, fl.length, fl.closed ? "closed" : "open")
+        case .alignment(let id):
+            guard let a = p.alignment(id: id) else { return "" }
+            let g = doc.cache.geometry(for: a)
+            return String(format: "AECC_ALIGNMENT  %@  length %.4f  %d entities  stations %@ to %@", a.name, g.length, g.entities.count, StationFormatter(unit: p.linearUnit).string(for: g.startingStation), StationFormatter(unit: p.linearUnit).string(for: g.endStation))
+        case .structure(let nid, let sid):
+            guard let s = p.pipeNetwork(id: nid)?.structure(id: sid) else { return "" }
+            return String(format: "AECC_STRUCTURE  %@  E %.4f  N %.4f  rim %.4f  sump %.4f", s.name, s.location.x, s.location.y, s.rimElevation, s.sumpElevation)
+        }
+    }
+
+    // MARK: Hit testing
+
+    /// The selectable object nearest `w` within `tolerance` (drawing units).
+    static func hit(at w: Point2D, tolerance tol: Double, _ doc: ProjectDocument) -> EntityRef? {
+        let p = doc.project
+        let vs = doc.viewState
+        var best: (Double, EntityRef)? = nil
+        func consider(_ d: Double, _ r: EntityRef) { if d < tol, best == nil || d < best!.0 { best = (d, r) } }
+        // Drawing entities (visible, unlocked layers); text by its box.
+        for e in p.entities where p.isLayerVisible(e.layer) && !p.isLayerLocked(e.layer) {
+            guard let b = e.bounds, b.expanded(by: tol).minX <= w.x, b.expanded(by: tol).maxX >= w.x, b.expanded(by: tol).minY <= w.y, b.expanded(by: tol).maxY >= w.y else { continue }
+            switch e.geometry {
+            case .text:
+                consider(0, .drawing(e.id))
+            default:
+                consider(e.distance(to: w), .drawing(e.id))
+            }
+        }
+        if vs.showPoints { for pt in p.points { consider(pt.location.plan.distance(to: w), .cogoPoint(pt.id)) } }
+        if vs.showPipeNetworks {
+            for n in p.pipeNetworks { for s in n.structures { consider(max(0, s.location.distance(to: w) - s.diameter / 2), .structure(network: n.id, structure: s.id)) } }
+        }
+        for a in p.alignments {
+            let g = doc.cache.geometry(for: a)
+            if let so = g.stationOffset(of: w), abs(so.offset) < tol, so.station >= g.startingStation - tol, so.station <= g.endStation + tol { consider(abs(so.offset), .alignment(a.id)) }
+        }
+        if vs.showFeatureLines {
+            for site in p.sites { for fl in site.featureLines { consider(PolygonGeometry.distance(from: w, toPolyline: fl.points.map(\.plan), closed: fl.closed), .featureLine(site: site.id, line: fl.id)) } }
+        }
+        if vs.showParcels {
+            for site in p.sites { for pc in site.parcels { consider(PolygonGeometry.distance(from: w, toPolyline: pc.vertices, closed: true), .parcel(site: site.id, parcel: pc.id)) } }
+        }
+        return best?.1
+    }
+
+    /// Objects inside a window (all vertices inside) or crossing it.
+    static func refs(in r: Bounds2D, crossing: Bool, _ doc: ProjectDocument) -> [EntityRef] {
+        let p = doc.project
+        var out: [EntityRef] = []
+        func inside(_ q: Point2D) -> Bool { q.x >= r.minX && q.x <= r.maxX && q.y >= r.minY && q.y <= r.maxY }
+        func polyTest(_ pts: [Point2D], closed: Bool) -> Bool {
+            guard !pts.isEmpty else { return false }
+            if pts.allSatisfy(inside) { return true }
+            guard crossing else { return false }
+            if pts.contains(where: inside) { return true }
+            let corners = [Point2D(x: r.minX, y: r.minY), Point2D(x: r.maxX, y: r.minY), Point2D(x: r.maxX, y: r.maxY), Point2D(x: r.minX, y: r.maxY)]
+            let n = closed ? pts.count : pts.count - 1
+            for i in 0..<max(n, 0) {
+                let a = pts[i], b = pts[(i + 1) % pts.count]
+                for k in 0..<4 {
+                    if let x = CadGeometry.lineLineIntersection(a, b, corners[k], corners[(k + 1) % 4]), x.t >= 0, x.t <= 1, x.u >= 0, x.u <= 1 { return true }
+                }
+            }
+            return false
+        }
+        for e in p.entities where p.isLayerVisible(e.layer) && !p.isLayerLocked(e.layer) {
+            switch e.geometry {
+            case .point(let q): if inside(q) { out.append(.drawing(e.id)) }
+            case .text:
+                if let b = e.bounds, polyTest([Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)], closed: true) { out.append(.drawing(e.id)) }
+            case .xline, .ray:
+                if let s = e.cuttingSegments.first, crossing, polyTest([s.start, s.end], closed: false) { out.append(.drawing(e.id)) }
+            default:
+                if polyTest(e.polylinePoints(chordTolerance: 0.2), closed: e.isClosed) { out.append(.drawing(e.id)) }
+            }
+        }
+        if doc.viewState.showPoints { for pt in p.points where inside(pt.location.plan) { out.append(.cogoPoint(pt.id)) } }
+        for site in p.sites {
+            if doc.viewState.showParcels { for pc in site.parcels where polyTest(pc.vertices, closed: true) { out.append(.parcel(site: site.id, parcel: pc.id)) } }
+            if doc.viewState.showFeatureLines { for fl in site.featureLines where polyTest(fl.points.map(\.plan), closed: fl.closed) { out.append(.featureLine(site: site.id, line: fl.id)) } }
+        }
+        for a in p.alignments where polyTest(doc.cache.geometry(for: a).polyline(chordTolerance: 0.5), closed: false) { out.append(.alignment(a.id)) }
+        if doc.viewState.showPipeNetworks { for n in p.pipeNetworks { for s in n.structures where inside(s.location) { out.append(.structure(network: n.id, structure: s.id)) } } }
+        return out
+    }
+
+    // MARK: Object snaps
+
+    /// Finds the best object snap near the cursor. `base` enables PERpendicular
+    /// and TANgent snaps relative to the previous point.
+    static func snap(near c: Point2D, tolerance tol: Double, modes: Set<OsnapMode>, base: Point2D?, _ doc: ProjectDocument) -> SnapResult? {
+        guard !modes.isEmpty else { return nil }
+        let p = doc.project
+        var candidates: [(Point2D, OsnapMode, Double)] = []  // point, mode, priority weight
+        func add(_ q: Point2D, _ m: OsnapMode, _ w: Double) { if q.distance(to: c) <= tol { candidates.append((q, m, w)) } }
+        let window = Bounds2D(minX: c.x - tol, minY: c.y - tol, maxX: c.x + tol, maxY: c.y + tol)
+        func near(_ b: Bounds2D?) -> Bool {
+            guard let b else { return false }
+            return b.minX <= window.maxX && b.maxX >= window.minX && b.minY <= window.maxY && b.maxY >= window.minY
+        }
+        var nearEntities: [DrawingEntity] = []
+        for e in p.entities where p.isLayerVisible(e.layer) {
+            if case .xline = e.geometry { nearEntities.append(e); continue }
+            if case .ray = e.geometry { nearEntities.append(e); continue }
+            guard let b = e.bounds, b.expanded(by: tol).minX <= c.x, b.expanded(by: tol).maxX >= c.x, b.expanded(by: tol).minY <= c.y, b.expanded(by: tol).maxY >= c.y else { continue }
+            nearEntities.append(e)
+        }
+        for e in nearEntities {
+            if modes.contains(.endpoint) { for q in e.endpoints { add(q, .endpoint, 0) } }
+            if modes.contains(.midpoint) { for q in e.midpoints { add(q, .midpoint, 0.3) } }
+            if modes.contains(.center) { for q in e.centers { add(q, .center, 0.3) } }
+            if modes.contains(.quadrant) { for q in e.quadrants { add(q, .quadrant, 0.4) } }
+            if modes.contains(.node), case .point(let q) = e.geometry { add(q, .node, 0) }
+            if modes.contains(.node), case .text(let q, _, _, _) = e.geometry { add(q, .node, 0.2) }
+            if let b = base {
+                if modes.contains(.perpendicular) { for q in e.perpendicularPoints(from: b) { add(q, .perpendicular, 0.5) } }
+                if modes.contains(.tangent) { for q in e.tangentPoints(from: b) { add(q, .tangent, 0.5) } }
+            }
+        }
+        if modes.contains(.intersection), nearEntities.count >= 2 {
+            for i in 0..<nearEntities.count { for j in (i + 1)..<nearEntities.count {
+                for q in CadGeometry.intersections(nearEntities[i], nearEntities[j]) { add(q, .intersection, 0) }
+            } }
+        }
+        // Civil objects: vertices and nodes.
+        if modes.contains(.node) || modes.contains(.endpoint) {
+            if doc.viewState.showPoints { for pt in p.points where near(Bounds2D(points: [pt.location.plan])) { add(pt.location.plan, .node, 0) } }
+            if doc.viewState.showPipeNetworks { for n in p.pipeNetworks { for s in n.structures where near(Bounds2D(points: [s.location])) { add(s.location, .node, 0) } } }
+        }
+        for site in p.sites {
+            if doc.viewState.showParcels { for pc in site.parcels where near(pc.bounds) {
+                if modes.contains(.endpoint) { for v in pc.vertices { add(v, .endpoint, 0) } }
+                if modes.contains(.midpoint) { for s in pc.segments { add(s.start.interpolated(to: s.end, t: 0.5), .midpoint, 0.3) } }
+            } }
+            if doc.viewState.showFeatureLines { for fl in site.featureLines where near(fl.bounds) {
+                if modes.contains(.endpoint) { for v in fl.points { add(v.plan, .endpoint, 0) } }
+                if modes.contains(.midpoint), fl.points.count >= 2 {
+                    let n = fl.closed ? fl.points.count : fl.points.count - 1
+                    for i in 0..<n { add(fl.points[i].plan.interpolated(to: fl.points[(i + 1) % fl.points.count].plan, t: 0.5), .midpoint, 0.3) }
+                }
+            } }
+        }
+        for a in p.alignments {
+            let g = doc.cache.geometry(for: a)
+            if modes.contains(.endpoint) { for gp in g.geometryPoints() where gp.label != "PI" { add(gp.location, .endpoint, 0.1) } }
+            if modes.contains(.node) { for pi in a.pis { add(pi.location, .node, 0.2) } }
+        }
+        if modes.contains(.nearest) {
+            for e in nearEntities { if let (q, _) = e.closestPoint(to: c) { add(q, .nearest, 1.5) } }
+        }
+        guard !candidates.isEmpty else { return nil }
+        let best = candidates.min { ($0.0.distance(to: c) / tol + $0.2) < ($1.0.distance(to: c) / tol + $1.2) }!
+        return SnapResult(point: best.0, mode: best.1)
+    }
+}

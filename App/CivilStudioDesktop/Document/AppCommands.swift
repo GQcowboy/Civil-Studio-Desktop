@@ -7,6 +7,7 @@ import CivilCore
 enum SheetKind: Identifiable {
     case createSurface, createAlignment, createSurfaceProfile, createLayoutProfile, createSampleLines, volumes, importPoints(URL), eventViewer, surfaceProperties(UUID), alignmentProperties(UUID)
     case createAssembly, createCorridor, createParcel, createFeatureLine, createGrading, createPipeNetwork, corridorVolumes(UUID), parcelReport(UUID)
+    case layerProperties, draftingSettings
 
     var id: String {
         switch self {
@@ -28,6 +29,8 @@ enum SheetKind: Identifiable {
         case .createPipeNetwork: return "createPipeNetwork"
         case .corridorVolumes(let id): return "corridorVolumes:\(id)"
         case .parcelReport(let id): return "parcelReport:\(id)"
+        case .layerProperties: return "layerProperties"
+        case .draftingSettings: return "draftingSettings"
         }
     }
 }
@@ -139,6 +142,50 @@ final class AppCommands: ObservableObject {
             vs.log("Exported LandXML to \(url.lastPathComponent) (including corridor and grading surfaces).")
         } catch { vs.log("Export failed: \(error.localizedDescription)") }
     }
+
+    // MARK: DXF (DXFIN / DXFOUT)
+
+    func importDXF() {
+        let panel = NSOpenPanel()
+        panel.title = "Import DXF"
+        panel.allowedContentTypes = [UTType(filenameExtension: "dxf") ?? .data]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        importDXF(from: url)
+    }
+
+    func importDXF(from url: URL) {
+        do {
+            let r = try DXFReader.read(url: url)
+            document.mutate("Import DXF") { p in
+                if let u = r.unit, p.bounds == nil { p.linearUnit = u }
+                for l in r.layers where p.layer(named: l.name) == nil { p.layers.append(l) }
+                for e in r.entities { p.ensureLayer(e.layer); p.entities.append(e) }
+            }
+            var msg = "DXF \(url.lastPathComponent): \(r.entities.count) entities, \(r.layers.count) layers."
+            if !r.warnings.isEmpty { msg += " " + r.warnings.joined(separator: " ") }
+            vs.log(msg)
+            document.engine.log(msg)
+            vs.zoomExtentsRequested += 1
+        } catch {
+            vs.log("DXF import failed: \(error)")
+        }
+    }
+
+    func exportDXF() {
+        let panel = NSSavePanel()
+        panel.title = "Export to DXF"
+        panel.allowedContentTypes = [UTType(filenameExtension: "dxf") ?? .data]
+        panel.nameFieldStringValue = "\(project.name).dxf"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try DXFWriter.write(project: project).write(to: url, atomically: true, encoding: .utf8)
+            vs.log("Exported DXF to \(url.lastPathComponent) (entities, COGO points, parcels, feature lines, alignments).")
+        } catch { vs.log("Export failed: \(error.localizedDescription)") }
+    }
+
+    /// Runs a CAD command by name (ribbon and menu buttons).
+    func run(_ command: String) { document.engine.run(command) }
 
     func exportPoints() {
         let panel = NSSavePanel()
@@ -539,9 +586,11 @@ final class AppCommands: ObservableObject {
                 if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeStructure(sid) }
             case .pipe(let nid, let pid):
                 if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].pipes.removeAll { $0.id == pid } }
+            case .entity(let id): p.entities.removeAll { $0.id == id }
             }
         }
         vs.selection = nil
+        vs.selectedRefs = []
     }
 
     func zoomExtents() { vs.zoomExtentsRequested += 1 }

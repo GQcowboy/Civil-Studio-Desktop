@@ -9,7 +9,7 @@ struct MainWindow: View {
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
-        MainWindowBody(document: document, viewState: document.viewState, commands: document.commands)
+        MainWindowBody(document: document, viewState: document.viewState, commands: document.commands, engine: document.engine)
             .focusedSceneObject(document)
             .onAppear { document.undoManager = undoManager; SnapshotSupport.armIfRequested(document: document) }
             .onChange(of: undoManager) { _, new in document.undoManager = new }
@@ -20,6 +20,7 @@ private struct MainWindowBody: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
     @ObservedObject var commands: AppCommands
+    @ObservedObject var engine: CommandEngine
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,13 +31,20 @@ private struct MainWindowBody: View {
                     ToolspaceView(document: document, viewState: viewState, commands: commands)
                         .frame(minWidth: 220, idealWidth: 260, maxWidth: 420)
                 }
-                VSplitView {
-                    modelSpace
-                        .frame(minHeight: 240)
-                        .layoutPriority(1)
-                    if viewState.showProfileView {
-                        ProfileViewPane(document: document, viewState: viewState)
-                            .frame(minHeight: 160, idealHeight: 240)
+                VStack(spacing: 0) {
+                    VSplitView {
+                        modelSpace
+                            .frame(minHeight: 240)
+                            .layoutPriority(1)
+                        if viewState.showProfileView {
+                            ProfileViewPane(document: document, viewState: viewState)
+                                .frame(minHeight: 160, idealHeight: 240)
+                        }
+                    }
+                    .layoutPriority(1)
+                    if engine.showCommandLine {
+                        Divider()
+                        CommandLineView(engine: engine, viewState: viewState)
                     }
                 }
                 .layoutPriority(1)
@@ -56,10 +64,10 @@ private struct MainWindowBody: View {
     @ViewBuilder private var modelSpace: some View {
         switch viewState.modelLayout {
         case .plan:
-            PlanCanvas(document: document, viewState: viewState, commands: commands)
+            PlanCanvas(document: document, viewState: viewState, commands: commands, engine: engine)
         case .planAndModel:
             HSplitView {
-                PlanCanvas(document: document, viewState: viewState, commands: commands).frame(minWidth: 300).layoutPriority(1)
+                PlanCanvas(document: document, viewState: viewState, commands: commands, engine: engine).frame(minWidth: 300).layoutPriority(1)
                 ModelPane(document: document, viewState: viewState).frame(minWidth: 300)
             }
         case .model:
@@ -92,12 +100,24 @@ struct StatusBar: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
     @ObservedObject var commands: AppCommands
+    @ObservedObject var engine: CommandEngine
+
+    init(document: ProjectDocument, viewState: ViewState, commands: AppCommands) {
+        self.document = document; self.viewState = viewState; self.commands = commands; self.engine = document.engine
+    }
 
     var body: some View {
         HStack(spacing: 14) {
             Text(viewState.lastMessage).lineLimit(1).truncationMode(.tail).foregroundStyle(.secondary)
             Spacer()
             tracker
+            Divider().frame(height: 14)
+            Text("Layer: \(document.project.currentLayer)").foregroundStyle(.secondary)
+            Toggle(isOn: $engine.orthoMode) { Text("ORTHO") }.toggleStyle(.button).buttonStyle(.borderless).help("Ortho mode (F8)")
+            Toggle(isOn: $engine.osnapEnabled) { Text("OSNAP") }.toggleStyle(.button).buttonStyle(.borderless).help("Object snap (F3); right-click for settings")
+                .contextMenu { Button("Drafting Settings…") { commands.present(.draftingSettings) } }
+            Toggle(isOn: $engine.dynamicInput) { Text("DYN") }.toggleStyle(.button).buttonStyle(.borderless).help("Dynamic input (F12)")
+            Toggle(isOn: $engine.showCommandLine) { Image(systemName: "terminal") }.toggleStyle(.button).buttonStyle(.borderless).help("Command line")
             Divider().frame(height: 14)
             Button { commands.zoomExtents() } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }
                 .buttonStyle(.borderless).help("Zoom Extents (⇧⌘E)")
@@ -157,6 +177,8 @@ struct SheetRouter: View {
         case .createPipeNetwork: CreatePipeNetworkSheet(document: document, viewState: viewState, commands: commands)
         case .corridorVolumes(let id): CorridorVolumesSheet(corridorID: id, document: document)
         case .parcelReport(let id): ParcelReportSheet(parcelID: id, document: document)
+        case .layerProperties: LayerPropertiesSheet(document: document, commands: commands)
+        case .draftingSettings: DraftingSettingsSheet(engine: document.engine)
         }
     }
 }

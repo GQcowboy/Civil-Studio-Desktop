@@ -198,7 +198,24 @@ struct ToolspaceView: View {
                     ForEach(LinearUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
             }
+            Section("Layers (current: \(p.currentLayer))") {
+                ForEach(p.layers) { l in
+                    HStack {
+                        RoundedRectangle(cornerRadius: 2).fill(Color(nsColor: CodeColors.aci(l.color))).frame(width: 10, height: 10)
+                        Text(l.name).fontWeight(l.name == p.currentLayer ? .semibold : .regular)
+                        Spacer()
+                        Text("\(p.entities.filter { $0.layer == l.name }.count)").foregroundStyle(.secondary)
+                        if !l.isOn { Image(systemName: "lightbulb.slash").foregroundStyle(.secondary) }
+                        if l.isFrozen { Image(systemName: "snowflake").foregroundStyle(.secondary) }
+                        if l.isLocked { Image(systemName: "lock").foregroundStyle(.secondary) }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { if !l.isFrozen { document.mutate("Set Current Layer") { $0.currentLayer = l.name } } }
+                }
+                Button("Layer Properties…") { commands.present(.layerProperties) }
+            }
             Section("Statistics") {
+                LabeledContent("Entities", value: "\(p.entities.count)")
                 LabeledContent("Points", value: "\(p.points.count)")
                 LabeledContent("Surfaces", value: "\(p.surfaces.count) (+\(document.derivedSurfaces.count) derived)")
                 LabeledContent("Alignments", value: "\(p.alignments.count)")

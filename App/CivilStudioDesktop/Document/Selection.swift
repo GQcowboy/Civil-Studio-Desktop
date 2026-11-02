@@ -19,6 +19,13 @@ enum Selection: Hashable {
     case pipeNetwork(UUID)
     case structure(network: UUID, structure: UUID)
     case pipe(network: UUID, pipe: UUID)
+    /// A plain AutoCAD entity (line, polyline, circle, arc, point, text).
+    case entity(UUID)
+
+    var entityID: UUID? {
+        if case .entity(let id) = self { return id }
+        return nil
+    }
 
     var alignmentID: UUID? {
         switch self {
@@ -93,9 +100,49 @@ enum ModelLayout: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// What the plan view should do to its camera (ZOOM / PAN commands).
+enum ZoomRequest {
+    case extents
+    case all
+    case window(Bounds2D)
+    case previous
+    case scale(Double)
+    case center(Point2D, height: Double?)
+    case pan(Vector2D)
+}
+
 /// Non-persistent UI state shared by the views.
 final class ViewState: ObservableObject {
-    @Published var selection: Selection?
+    /// The single object the Toolspace and properties palette work on.
+    @Published var selection: Selection? {
+        didSet {
+            guard !syncingSelection else { return }
+            syncingSelection = true
+            if let s = selection, let r = EntityRef(s) { if selectedRefs != [r] { selectedRefs = [r] } }
+            else if selection == nil, !selectedRefs.isEmpty, selectedRefs.count == 1 { selectedRefs = [] }
+            syncingSelection = false
+        }
+    }
+    /// The CAD selection set (grips, noun-verb commands). One member keeps
+    /// `selection` in sync so the properties palette follows.
+    @Published var selectedRefs: [EntityRef] = [] {
+        didSet {
+            guard !syncingSelection else { return }
+            syncingSelection = true
+            if selectedRefs.count == 1 { selection = selectedRefs[0].selection }
+            else if selectedRefs.isEmpty, let s = selection, EntityRef(s) != nil { selection = nil }
+            else if selectedRefs.count > 1 { selection = nil }
+            syncingSelection = false
+        }
+    }
+    private var syncingSelection = false
+    @Published var zoomRequest: ZoomRequest?
+    @Published var zoomRequestSerial = 0
+    /// Grip being dragged (for the inspector to refresh) and generic redraw ticks.
+    @Published var redrawTick = 0
+
+    func requestZoom(_ r: ZoomRequest) { zoomRequest = r; zoomRequestSerial += 1 }
+
     @Published var tool: PlanTool = .select
     @Published var showTinEdges = false
     @Published var showContours = true

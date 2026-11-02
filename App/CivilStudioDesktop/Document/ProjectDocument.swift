@@ -18,7 +18,10 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
     let viewState = ViewState()
     let cache = DerivedCache()
     lazy var commands = AppCommands(document: self)
+    lazy var engine = CommandEngine(document: self)
     weak var undoManager: UndoManager?
+    /// Project state when the running CAD command started (one undo step per command).
+    private var transactionBefore: Project?
 
     init() {
         project = Project()
@@ -38,6 +41,7 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
     /// Applies an undoable change. The undo registration stores the previous
     /// value of the whole project; drawings in this slice are small enough.
     func mutate(_ actionName: String, _ change: (inout Project) -> Void) {
+        if transactionBefore != nil { editInTransaction(change); return }
         let before = project
         var after = project
         change(&after)
@@ -48,6 +52,37 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
         }
         undoManager?.setActionName(actionName)
     }
+
+    // MARK: Command transactions
+
+    func beginTransaction() {
+        if transactionBefore == nil { transactionBefore = project }
+    }
+
+    /// Applies a change inside the open transaction (or as its own undo step).
+    func editInTransaction(_ change: (inout Project) -> Void) {
+        guard transactionBefore != nil else { mutate("Edit", change); return }
+        var after = project
+        change(&after)
+        if after != project { project = after }
+    }
+
+    /// Registers the whole transaction as one undoable action.
+    func commitTransaction(_ actionName: String) {
+        guard let before = transactionBefore else { return }
+        transactionBefore = nil
+        let after = project
+        guard after != before else { return }
+        undoManager?.registerUndo(withTarget: self) { doc in
+            doc.restore(before, redoTo: after, actionName: actionName)
+        }
+        undoManager?.setActionName(actionName)
+    }
+
+    /// Drops the open transaction without registering anything (UNDO/REDO commands).
+    func abortTransaction() { transactionBefore = nil }
+
+    var hasOpenTransaction: Bool { transactionBefore != nil }
 
     private func restore(_ value: Project, redoTo redo: Project, actionName: String) {
         project = value
@@ -65,6 +100,7 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
     func corridor(_ id: UUID?) -> Corridor? { project.corridor(id: id) }
     func assembly(_ id: UUID?) -> Assembly? { project.assembly(id: id) }
     func pipeNetwork(_ id: UUID?) -> PipeNetwork? { project.pipeNetwork(id: id) }
+    func entity(_ id: UUID?) -> DrawingEntity? { project.entity(id: id) }
 
     func alignmentIndex(_ id: UUID) -> Int? { project.alignments.firstIndex { $0.id == id } }
     func surfaceIndex(_ id: UUID) -> Int? { project.surfaces.firstIndex { $0.id == id } }

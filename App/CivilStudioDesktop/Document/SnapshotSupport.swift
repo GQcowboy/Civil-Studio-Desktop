@@ -32,7 +32,16 @@ enum SnapshotSupport {
             case "grading": if let s = p.sites.first(where: { !$0.gradingGroups.isEmpty }), let g = s.gradingGroups.first { document.viewState.selection = .gradingGroup(site: s.id, group: g.id) }
             case "network": if let n = p.pipeNetworks.first { document.viewState.selection = .pipeNetwork(n.id) }
             case "pipe": if let n = p.pipeNetworks.first, let pp = n.pipes.first { document.viewState.selection = .pipe(network: n.id, pipe: pp.id) }
+            case "entity": if let e = p.entities.first { document.viewState.selectedRefs = [.drawing(e.id)] }
+            case "entities": document.viewState.selectedRefs = p.entities.map { .drawing($0.id) }
             default: break
+            }
+            // CIVILSTUDIO_SNAPSHOT_SIZE=WxH resizes the document window first.
+            if let size = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SIZE"] {
+                let parts = size.lowercased().split(separator: "x").compactMap { Double($0) }
+                if parts.count == 2, let w = NSApp.windows.filter({ $0.isVisible }).max(by: { $0.frame.width < $1.frame.width }) {
+                    w.setFrame(NSRect(x: 40, y: 40, width: parts[0], height: parts[1]), display: true)
+                }
             }
             switch ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_LAYOUT"] {
             case "planAndModel": document.viewState.modelLayout = .planAndModel
@@ -40,6 +49,37 @@ enum SnapshotSupport {
             default: break
             }
             if let tab = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_TAB"], let t = RibbonTab.allCases.first(where: { $0.rawValue.lowercased() == tab.lowercased() }) { document.viewState.ribbonTab = t }
+            // CIVILSTUDIO_SNAPSHOT_SCRIPT: a file of command-line entries, one per
+            // line, fed through the command engine (blank line = Return).
+            if let script = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SCRIPT"], let text = try? String(contentsOfFile: script, encoding: .utf8) {
+                for raw in text.components(separatedBy: "\n") {
+                    let line = raw.trimmingCharacters(in: .whitespaces)
+                    if line.hasPrefix("#") { continue }
+                    if line.hasPrefix("@cursor ") {
+                        // Pretend the cursor sits at x,y (for side picks and previews).
+                        let parts = line.dropFirst(8).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                        if parts.count == 2 { document.engine.cursor = Point2D(x: parts[0], y: parts[1]) }
+                        continue
+                    }
+                    if line.hasPrefix("@pick ") {
+                        // Pick the object nearest x,y.
+                        let parts = line.dropFirst(6).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                        if parts.count == 2 {
+                            let w = Point2D(x: parts[0], y: parts[1])
+                            let hit = CommandSupport.hit(at: w, tolerance: 2, document)
+                            document.engine.clickObject(hit, at: w, shift: false)
+                            if hit == nil { document.engine.log("script: nothing at \(line)") }
+                        }
+                        continue
+                    }
+                    if line.hasPrefix("@select ") {
+                        document.viewState.selectedRefs = CommandSupport.refs(in: Bounds2D(minX: -1e12, minY: -1e12, maxX: 1e12, maxY: 1e12), crossing: true, document)
+                        continue
+                    }
+                    document.engine.inputText = line
+                    document.engine.submit()
+                }
+            }
             document.viewState.zoomExtentsRequested += 1
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
@@ -67,6 +107,11 @@ enum SnapshotSupport {
                 return true
             }
             guard let tiff = composed.tiffRepresentation, let finalRep = NSBitmapImageRep(data: tiff), let png = finalRep.representation(using: .png, properties: [:]) else { exit(4) }
+            if let logPath = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_LOG"] {
+                // Dump the command-line history for headless verification of command scripts.
+                let text = document.engine.history.map(\.text).joined(separator: "\n") + "\n"
+                try? text.write(toFile: logPath, atomically: true, encoding: .utf8)
+            }
             do {
                 try png.write(to: URL(fileURLWithPath: path))
                 print("snapshot written to \(path) (\(rep.pixelsWide)x\(rep.pixelsHigh))")

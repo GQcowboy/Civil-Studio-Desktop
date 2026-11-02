@@ -59,7 +59,7 @@ public struct PointGroup: Identifiable, Hashable, Codable, Sendable {
     }
 
     /// Civil 3D style wildcard: `*` matches any run, `?` a single character.
-    static func wildcardMatch(pattern: String, text: String) -> Bool {
+    public static func wildcardMatch(pattern: String, text: String) -> Bool {
         let p = Array(pattern), t = Array(text)
         var pi = 0, ti = 0, star = -1, match = 0
         while ti < t.count {

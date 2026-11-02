@@ -3,7 +3,7 @@ import Foundation
 /// The drawing-level container. In Civil 3D these collections live in the DWG
 /// and are shown in the Toolspace Prospector tree in this order.
 public struct Project: Codable, Hashable, Sendable {
-    public static let formatVersion = 2
+    public static let formatVersion = 3
 
     public var formatVersion: Int
     public var name: String
@@ -16,6 +16,11 @@ public struct Project: Codable, Hashable, Sendable {
     public var assemblies: [Assembly]
     public var corridors: [Corridor]
     public var pipeNetworks: [PipeNetwork]
+    /// AutoCAD layers (layer "0" always exists).
+    public var layers: [Layer]
+    public var currentLayer: String
+    /// Plain AutoCAD entities (lines, polylines, circles, arcs, points, text).
+    public var entities: [DrawingEntity]
 
     public init(name: String = "Drawing1", linearUnit: LinearUnit = .meter) {
         self.formatVersion = Project.formatVersion
@@ -29,10 +34,13 @@ public struct Project: Codable, Hashable, Sendable {
         self.assemblies = []
         self.corridors = []
         self.pipeNetworks = []
+        self.layers = [Layer.zero()]
+        self.currentLayer = "0"
+        self.entities = []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks
+        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, layers, currentLayer, entities
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -49,6 +57,10 @@ public struct Project: Codable, Hashable, Sendable {
         assemblies = try c.decodeIfPresent([Assembly].self, forKey: .assemblies) ?? []
         corridors = try c.decodeIfPresent([Corridor].self, forKey: .corridors) ?? []
         pipeNetworks = try c.decodeIfPresent([PipeNetwork].self, forKey: .pipeNetworks) ?? []
+        layers = try c.decodeIfPresent([Layer].self, forKey: .layers) ?? [Layer.zero()]
+        if !layers.contains(where: { $0.name == "0" }) { layers.insert(Layer.zero(), at: 0) }
+        currentLayer = try c.decodeIfPresent(String.self, forKey: .currentLayer) ?? "0"
+        entities = try c.decodeIfPresent([DrawingEntity].self, forKey: .entities) ?? []
         formatVersion = Project.formatVersion
     }
 
@@ -96,7 +108,91 @@ public struct Project: Codable, Hashable, Sendable {
         for a in alignments { b = Bounds2D.union(b, Bounds2D(points: a.pis.map(\.location))) }
         for s in sites { b = Bounds2D.union(b, s.bounds) }
         for n in pipeNetworks { b = Bounds2D.union(b, n.bounds) }
+        for e in entities where isLayerVisible(e.layer) { b = Bounds2D.union(b, e.bounds) }
         return b
+    }
+
+    // MARK: Layers and entities
+
+    public func layer(named name: String) -> Layer? { layers.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
+    public func layerIndex(named name: String) -> Int? { layers.firstIndex { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
+
+    public func isLayerVisible(_ name: String) -> Bool { layer(named: name)?.isVisible ?? true }
+    public func isLayerLocked(_ name: String) -> Bool { layer(named: name)?.isLocked ?? false }
+
+    /// Creates the layer if missing and returns its canonical name.
+    @discardableResult
+    public mutating func ensureLayer(_ name: String, color: Int = 7) -> String {
+        if let l = layer(named: name) { return l.name }
+        layers.append(Layer(name: name, color: color))
+        return name
+    }
+
+    public func entity(id: UUID?) -> DrawingEntity? {
+        guard let id else { return nil }
+        return entities.first { $0.id == id }
+    }
+
+    public func entityIndex(_ id: UUID) -> Int? { entities.firstIndex { $0.id == id } }
+
+    /// Entities on visible layers, in draw order.
+    public var visibleEntities: [DrawingEntity] { entities.filter { isLayerVisible($0.layer) } }
+
+    /// Effective ACI colour of an entity (ByLayer resolved).
+    public func effectiveColor(of e: DrawingEntity) -> Int { e.color ?? layer(named: e.layer)?.color ?? 7 }
+    public func effectiveLinetype(of e: DrawingEntity) -> String { e.linetype ?? layer(named: e.layer)?.linetype ?? "Continuous" }
+
+    /// Adds an entity on the current layer unless it names another one.
+    @discardableResult
+    public mutating func addEntity(_ geometry: EntityGeometry, layer: String? = nil, color: Int? = nil, elevation: Double = 0) -> DrawingEntity {
+        let e = DrawingEntity(layer: layer ?? currentLayer, color: color, elevation: elevation, geometry: geometry)
+        entities.append(e)
+        return e
+    }
+
+    // MARK: Transforms of civil objects (MOVE/COPY/ROTATE/SCALE/MIRROR)
+
+    public mutating func transformPoints(_ ids: Set<UUID>, by t: Transform2D) {
+        for i in points.indices where ids.contains(points[i].id) { points[i].location = t.apply(points[i].location) }
+    }
+
+    public mutating func transformParcels(_ ids: Set<UUID>, by t: Transform2D) {
+        for si in sites.indices { for pi in sites[si].parcels.indices where ids.contains(sites[si].parcels[pi].id) {
+            sites[si].parcels[pi].vertices = sites[si].parcels[pi].vertices.map { t.apply($0) }
+        } }
+    }
+
+    public mutating func transformFeatureLines(_ ids: Set<UUID>, by t: Transform2D) {
+        for si in sites.indices { for li in sites[si].featureLines.indices where ids.contains(sites[si].featureLines[li].id) {
+            sites[si].featureLines[li].points = sites[si].featureLines[li].points.map { t.apply($0) }
+        } }
+    }
+
+    public mutating func transformAlignments(_ ids: Set<UUID>, by t: Transform2D) {
+        let k = t.scaleFactor
+        for i in alignments.indices where ids.contains(alignments[i].id) {
+            if let ents = alignments[i].importedEntities {
+                alignments[i].importedEntities = ents.map { e in
+                    switch e {
+                    case .line(let s, let en): return .line(start: t.apply(s), end: t.apply(en))
+                    case .arc(let s, let en, let c, let r, let cw, let pi):
+                        return .arc(start: t.apply(s), end: t.apply(en), center: t.apply(c), radius: r * k, clockwise: t.isReflection ? !cw : cw, pi: t.apply(pi))
+                    }
+                }
+            } else {
+                alignments[i].pis = alignments[i].pis.map { AlignmentPI(location: t.apply($0.location), radius: $0.radius.map { $0 * k }) }
+            }
+        }
+    }
+
+    public mutating func transformStructures(_ ids: Set<UUID>, by t: Transform2D) {
+        for ni in pipeNetworks.indices { for si in pipeNetworks[ni].structures.indices where ids.contains(pipeNetworks[ni].structures[si].id) {
+            pipeNetworks[ni].structures[si].location = t.apply(pipeNetworks[ni].structures[si].location)
+        } }
+    }
+
+    public mutating func transformEntities(_ ids: Set<UUID>, by t: Transform2D) {
+        for i in entities.indices where ids.contains(entities[i].id) { entities[i] = t.apply(entities[i]) }
     }
 
     /// Civil 3D rejects duplicate names within a collection.

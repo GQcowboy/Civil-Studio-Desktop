@@ -1,0 +1,603 @@
+import Foundation
+import CivilCore
+
+// Inquiry (DIST, AREA, ID, LIST), layers (LAYER, -LAYER, LAYMCUR, LAYOFF,
+// LAYISO, LAYUNISO, LAYFRZ, LAYTHW, LAYON, LAYLCK, LAYULK, LAYCUR, LAYMCH,
+// LAYDEL), view (ZOOM, PAN, REGEN), UNDO/REDO, SELECT, PROPERTIES, OSNAP,
+// ORTHO and HELP.
+
+final class DistCommand: CadCommand {
+    static let names = ["DIST", "DI", "MEASUREGEOM", "MEA"]
+    static let title = "Distance"
+    static let help = "Measures the distance and angle between two points"
+    static let isTransparent = true
+    private var first: Point2D?
+
+    func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Specify first point", kind: .point(base: nil))) }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        guard case .point(let p) = input else { return .done }
+        if let f = first {
+            let v = p - f
+            ctx.log(String(format: "Distance = %.4f,  Angle in XY Plane = %.4f°  (%@),  Delta X = %.4f,  Delta Y = %.4f", v.length, CadGeometry.normalizeAngle(v.angle) * 180 / .pi, Bearing.quadrantBearing(from: f, to: p), v.dx, v.dy))
+            if let (z1, _) = ctx.document.elevation(at: f), let (z2, _) = ctx.document.elevation(at: p) {
+                ctx.log(String(format: "Surface: Delta Z = %.4f,  grade %.2f%%,  slope distance %.4f", z2 - z1, v.length > 0 ? (z2 - z1) / v.length * 100 : 0, (v.length * v.length + (z2 - z1) * (z2 - z1)).squareRoot()))
+            }
+            return .done
+        }
+        first = p
+        return .prompt(Prompt(message: "Specify second point", kind: .point(base: p)))
+    }
+
+    func preview(cursor: Point2D?, _ ctx: CommandContext) -> [PreviewShape] {
+        guard let c = cursor, let f = first else { return [] }
+        return [.rubber(f, c), .label(String(format: "%.4f  %@", f.distance(to: c), Bearing.quadrantBearing(from: f, to: c)), c)]
+    }
+}
+
+final class AreaCommand: CadCommand {
+    static let names = ["AREA", "AA"]
+    static let title = "Area"
+    static let help = "Calculates the area and perimeter of objects or defined areas"
+    private var pts: [Point2D] = []
+
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        .prompt(Prompt(message: "Specify first corner point", kind: .point(base: nil), options: [PromptOption("O", "Object")], defaultValue: "Object"))
+    }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        switch input {
+        case .keyword("O"), .enter where pts.isEmpty: return .prompt(Prompt(message: "Select objects", kind: .pick))
+        case .pick(let ref, _):
+            guard let e = CommandSupport.ghost(ref, ctx.document) else { return .done }
+            ctx.log(String(format: "Area = %.4f,  %@ = %.4f", e.area, e.isClosed ? "Perimeter" : "Length", e.length))
+            return .done
+        case .point(let p):
+            pts.append(p)
+            return .prompt(Prompt(message: "Specify next corner point", kind: .point(base: p), options: [PromptOption("T", "Total")], defaultValue: "Total"))
+        case .enter, .keyword("T"):
+            guard pts.count >= 3 else { ctx.error("Need at least three points."); return .done }
+            ctx.log(String(format: "Area = %.4f,  Perimeter = %.4f", PolygonGeometry.area(pts), PolygonGeometry.perimeter(pts, closed: true)))
+            return .done
+        default: return .done
+        }
+    }
+
+    func preview(cursor: Point2D?, _ ctx: CommandContext) -> [PreviewShape] {
+        guard let c = cursor, !pts.isEmpty else { return [] }
+        return [.entity(DrawingEntity(geometry: .polyline(vertices: (pts + [c]).map { PolylineVertex($0) }, closed: pts.count >= 2)))]
+    }
+}
+
+final class IDCommand: CadCommand {
+    static let names = ["ID"]
+    static let title = "ID Point"
+    static let help = "Displays the coordinate values of a specified location"
+    static let isTransparent = true
+
+    func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Specify point", kind: .point(base: nil))) }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        guard case .point(let p) = input else { return .done }
+        var s = String(format: "X = %.4f  Y = %.4f  (E %.4f  N %.4f)", p.x, p.y, p.easting, p.northing)
+        if let (z, surf) = ctx.document.elevation(at: p) { s += String(format: "  Z = %.4f (%@)", z, surf.name) } else { s += "  Z = 0.0000" }
+        if let aid = ctx.document.contextAlignmentID, let g = ctx.document.geometry(for: aid), let so = g.stationOffset(of: p) {
+            s += "  Sta \(StationFormatter(unit: ctx.project.linearUnit).string(for: so.station)) Off \(String(format: "%+.3f", so.offset))"
+        }
+        ctx.log(s)
+        return .done
+    }
+}
+
+final class ListCommand: SelectionCommandBase, CadCommand {
+    static let names = ["LIST", "LI", "LS"]
+    static let title = "List"
+    static let help = "Displays property data for selected objects"
+
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        if let step = selectFirst(ctx) { return step }
+        return finish(ctx)
+    }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        if case .selection(let r) = input { refs = r }
+        return finish(ctx)
+    }
+
+    private func finish(_ ctx: CommandContext) -> CommandStep {
+        for r in refs.prefix(50) { ctx.log(CommandSupport.describe(r, ctx.document)) }
+        if refs.count > 50 { ctx.log("… \(refs.count - 50) more.") }
+        return .done
+    }
+}
+
+// MARK: - Layers
+
+final class LayerCommand: CadCommand {
+    static let names = ["LAYER", "LA", "LAYERPROPERTIES", "CLASSICLAYER"]
+    static let title = "Layer Properties"
+    static let help = "Manages layers and layer properties"
+    static let isTransparent = true
+
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        ctx.document.commands.present(.layerProperties)
+        return .done
+    }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
+}
+
+/// Command-line LAYER (`-LAYER`).
+final class LayerCLICommand: CadCommand {
+    static let names = ["-LAYER", "-LA"]
+    static let title = "Layer (command line)"
+    static let help = "Command-line layer management: Make/Set/New/Rename/ON/OFF/Color/Freeze/Thaw/LOck/Unlock/Delete"
+    private var pending: String?
+    private var colorName: String?
+
+    private var optionPrompt: CommandStep {
+        .prompt(Prompt(message: "Enter an option", kind: .keyword, options: [PromptOption("?", "?"), PromptOption("M", "Make"), PromptOption("S", "Set"), PromptOption("N", "New"), PromptOption("R", "Rename"), PromptOption("ON", "ON"), PromptOption("OFF", "OFF"), PromptOption("C", "Color"), PromptOption("F", "Freeze"), PromptOption("T", "Thaw"), PromptOption("LO", "LOck"), PromptOption("U", "Unlock"), PromptOption("D", "Delete")]))
+    }
+
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        ctx.log("Current layer: \"\(ctx.project.currentLayer)\"")
+        return optionPrompt
+    }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        switch input {
+        case .keyword("?"):
+            for l in ctx.project.layers { ctx.log(String(format: "\"%@\"  %@  %@  %@  color %d  %@", l.name, l.isOn ? "On" : "Off", l.isFrozen ? "Frozen" : "Thawed", l.isLocked ? "Locked" : "Unlocked", l.color, l.linetype)) }
+            return optionPrompt
+        case .keyword(let k):
+            pending = k
+            switch k {
+            case "M": return .prompt(Prompt(message: "Enter name for new layer (becomes the current layer)", kind: .text))
+            case "S": return .prompt(Prompt(message: "Enter layer name to make current", kind: .text, defaultValue: ctx.project.currentLayer))
+            case "N": return .prompt(Prompt(message: "Enter name list for new layer(s) (comma separated)", kind: .text))
+            case "R": return .prompt(Prompt(message: "Enter old layer name", kind: .text))
+            case "ON", "OFF", "F", "T", "LO", "U", "D": return .prompt(Prompt(message: "Enter name list of layer(s) (* for all)", kind: .text))
+            case "C": return .prompt(Prompt(message: "New color (ACI 1-255 or Red/Yellow/Green/Cyan/Blue/Magenta/White)", kind: .text))
+            default: return .done
+            }
+        case .text(let raw):
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            guard let k = pending else { return optionPrompt }
+            let names = t.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            func matching(_ p: inout Project) -> [Int] {
+                p.layers.indices.filter { i in names.contains { n in n == "*" || PointGroup.wildcardMatch(pattern: n.uppercased(), text: p.layers[i].name.uppercased()) } }
+            }
+            switch k {
+            case "M":
+                guard !t.isEmpty else { return optionPrompt }
+                ctx.edit { p in p.ensureLayer(t); p.currentLayer = p.layer(named: t)!.name }
+                ctx.log("Layer \"\(t)\" is now current.")
+            case "S":
+                if t.isEmpty { return optionPrompt }
+                guard let l = ctx.project.layer(named: t) else { ctx.error("Layer \"\(t)\" not found."); return optionPrompt }
+                guard !l.isFrozen else { ctx.error("Cannot make a frozen layer current."); return optionPrompt }
+                ctx.edit { $0.currentLayer = l.name }
+            case "N":
+                ctx.edit { p in for n in names where !n.isEmpty { p.ensureLayer(n) } }
+            case "R":
+                if colorName == nil { colorName = t; return .prompt(Prompt(message: "Enter new layer name", kind: .text)) }
+                let old = colorName!; colorName = nil
+                ctx.edit { p in
+                    guard let i = p.layerIndex(named: old), p.layers[i].name != "0" else { return }
+                    for ei in p.entities.indices where p.entities[ei].layer == p.layers[i].name { p.entities[ei].layer = t }
+                    if p.currentLayer == p.layers[i].name { p.currentLayer = t }
+                    p.layers[i].name = t
+                }
+            case "ON": ctx.edit { p in for i in matching(&p) { p.layers[i].isOn = true } }
+            case "OFF": ctx.edit { p in for i in matching(&p) where p.layers[i].name != p.currentLayer { p.layers[i].isOn = false } }
+            case "F": ctx.edit { p in for i in matching(&p) where p.layers[i].name != p.currentLayer { p.layers[i].isFrozen = true } }
+            case "T": ctx.edit { p in for i in matching(&p) { p.layers[i].isFrozen = false } }
+            case "LO": ctx.edit { p in for i in matching(&p) { p.layers[i].isLocked = true } }
+            case "U": ctx.edit { p in for i in matching(&p) { p.layers[i].isLocked = false } }
+            case "D":
+                ctx.edit { p in
+                    let doomed = matching(&p).map { p.layers[$0].name }.filter { $0 != "0" && $0 != p.currentLayer }
+                    p.entities.removeAll { doomed.contains($0.layer) }
+                    p.layers.removeAll { doomed.contains($0.name) }
+                }
+            case "C":
+                if colorName == nil {
+                    colorName = t
+                    return .prompt(Prompt(message: "Enter name list of layer(s) for color \(t)", kind: .text, defaultValue: ctx.project.currentLayer))
+                }
+                let c = LayerCLICommand.aci(colorName!) ; colorName = nil
+                guard let aci = c else { ctx.error("Invalid color."); return optionPrompt }
+                let targets = t.isEmpty ? [ctx.project.currentLayer] : names
+                ctx.edit { p in for i in p.layers.indices where targets.contains(where: { $0 == "*" || $0.caseInsensitiveCompare(p.layers[i].name) == .orderedSame }) { p.layers[i].color = aci } }
+            default: break
+            }
+            pending = nil
+            return optionPrompt
+        case .enter: return .done
+        default: return .done
+        }
+    }
+
+    static func aci(_ s: String) -> Int? {
+        if let v = Int(s), (1...255).contains(v) { return v }
+        let names = ["RED": 1, "YELLOW": 2, "GREEN": 3, "CYAN": 4, "BLUE": 5, "MAGENTA": 6, "WHITE": 7, "GRAY": 8, "GREY": 8]
+        return names[s.uppercased()]
+    }
+}
+
+/// Layer-state commands that take no input.
+class InstantLayerCommand: CadCommand {
+    class var names: [String] { [] }
+    class var title: String { "" }
+    class var help: String { "" }
+    required init() {}
+    func apply(_ p: inout Project) {}
+    func begin(_ ctx: CommandContext) -> CommandStep { ctx.edit { self.apply(&$0) }; ctx.log("\(type(of: self).title) done."); return .done }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
+}
+
+final class LayOnCommand: InstantLayerCommand {
+    override class var names: [String] { ["LAYON"] }
+    override class var title: String { "Turn All Layers On" }
+    override class var help: String { "Turns on all layers in the drawing" }
+    override func apply(_ p: inout Project) { for i in p.layers.indices { p.layers[i].isOn = true } }
+}
+
+final class LayThwCommand: InstantLayerCommand {
+    override class var names: [String] { ["LAYTHW"] }
+    override class var title: String { "Thaw All Layers" }
+    override class var help: String { "Thaws all layers in the drawing" }
+    override func apply(_ p: inout Project) { for i in p.layers.indices { p.layers[i].isFrozen = false } }
+}
+
+final class LayUnisoCommand: InstantLayerCommand {
+    override class var names: [String] { ["LAYUNISO"] }
+    override class var title: String { "Layer Unisolate" }
+    override class var help: String { "Restores all layers that were hidden with LAYISO" }
+    override func apply(_ p: inout Project) { for i in p.layers.indices { p.layers[i].isOn = true; p.layers[i].isLocked = false } }
+}
+
+/// Layer commands that act on the layers of picked objects.
+class PickLayerCommand: CadCommand {
+    class var names: [String] { [] }
+    class var title: String { "" }
+    class var help: String { "" }
+    class var message: String { "Select an object on the layer" }
+    class var repeats: Bool { true }
+    required init() {}
+    func apply(layer: String, _ p: inout Project) {}
+
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        if let e = ctx.drawingEntities(ctx.pickFirst).first { ctx.viewState.selectedRefs = []; return handle(e.layer, ctx) }
+        return .prompt(Prompt(message: type(of: self).message, kind: .pick))
+    }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        guard case .pick(let ref, _) = input else { return .done }
+        guard let e = ctx.entity(ref) else { ctx.error("Civil 3D objects are not on drawing layers here; pick a line, polyline, circle, arc, point or text."); return .prompt(Prompt(message: type(of: self).message, kind: .pick)) }
+        return handle(e.layer, ctx)
+    }
+
+    private func handle(_ layer: String, _ ctx: CommandContext) -> CommandStep {
+        ctx.edit { self.apply(layer: layer, &$0) }
+        ctx.log("\(type(of: self).title): layer \"\(layer)\".")
+        return type(of: self).repeats ? .prompt(Prompt(message: type(of: self).message, kind: .pick)) : .done
+    }
+}
+
+final class LayMcurCommand: PickLayerCommand {
+    override class var names: [String] { ["LAYMCUR", "AI_MOLC"] }
+    override class var title: String { "Make Object's Layer Current" }
+    override class var help: String { "Sets the current layer to that of a selected object" }
+    override class var message: String { "Select object whose layer will become current" }
+    override class var repeats: Bool { false }
+    override func apply(layer: String, _ p: inout Project) { p.currentLayer = layer }
+}
+
+final class LayOffCommand: PickLayerCommand {
+    override class var names: [String] { ["LAYOFF"] }
+    override class var title: String { "Layer Off" }
+    override class var help: String { "Turns off the layer of a selected object" }
+    override class var message: String { "Select an object on the layer to be turned off" }
+    override func apply(layer: String, _ p: inout Project) { if let i = p.layerIndex(named: layer) { p.layers[i].isOn = false } }
+}
+
+final class LayFrzCommand: PickLayerCommand {
+    override class var names: [String] { ["LAYFRZ"] }
+    override class var title: String { "Layer Freeze" }
+    override class var help: String { "Freezes the layer of selected objects" }
+    override class var message: String { "Select an object on the layer to be frozen" }
+    override func apply(layer: String, _ p: inout Project) { if let i = p.layerIndex(named: layer), p.layers[i].name != p.currentLayer { p.layers[i].isFrozen = true } }
+}
+
+final class LayLckCommand: PickLayerCommand {
+    override class var names: [String] { ["LAYLCK"] }
+    override class var title: String { "Layer Lock" }
+    override class var help: String { "Locks the layer of a selected object" }
+    override class var repeats: Bool { false }
+    override func apply(layer: String, _ p: inout Project) { if let i = p.layerIndex(named: layer) { p.layers[i].isLocked = true } }
+}
+
+final class LayUlkCommand: PickLayerCommand {
+    override class var names: [String] { ["LAYULK"] }
+    override class var title: String { "Layer Unlock" }
+    override class var help: String { "Unlocks the layer of a selected object" }
+    override class var repeats: Bool { false }
+    override func apply(layer: String, _ p: inout Project) { if let i = p.layerIndex(named: layer) { p.layers[i].isLocked = false } }
+}
+
+final class LayIsoCommand: SelectionCommandBase, CadCommand {
+    static let names = ["LAYISO"]
+    static let title = "Layer Isolate"
+    static let help = "Turns off all layers except those of the selected objects"
+
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        if let step = selectFirst(ctx, message: "Select objects on the layer(s) to be isolated") { return step }
+        return finish(ctx)
+    }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        if case .selection(let r) = input { refs = r }
+        return finish(ctx)
+    }
+
+    private func finish(_ ctx: CommandContext) -> CommandStep {
+        let keep = Set(ctx.drawingEntities(refs).map(\.layer))
+        guard !keep.isEmpty else { ctx.error("No drawing entities selected."); return .done }
+        ctx.edit { p in for i in p.layers.indices { p.layers[i].isOn = keep.contains(p.layers[i].name) }; if let first = keep.first, !keep.contains(p.currentLayer) { p.currentLayer = first } }
+        ctx.log("Layer(s) \(keep.sorted().joined(separator: ", ")) isolated. LAYUNISO restores the others.")
+        return .done
+    }
+}
+
+final class LayCurCommand: SelectionCommandBase, CadCommand {
+    static let names = ["LAYCUR"]
+    static let title = "Change to Current Layer"
+    static let help = "Changes the layer of selected objects to the current layer"
+
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        if let step = selectFirst(ctx, message: "Select objects to be changed to the current layer") { return step }
+        return finish(ctx)
+    }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        if case .selection(let r) = input { refs = r }
+        return finish(ctx)
+    }
+
+    private func finish(_ ctx: CommandContext) -> CommandStep {
+        let ids = Set(refs.compactMap(\.drawingID))
+        ctx.edit { p in for i in p.entities.indices where ids.contains(p.entities[i].id) { p.entities[i].layer = p.currentLayer } }
+        ctx.log("\(ids.count) object(s) changed to layer \"\(ctx.project.currentLayer)\".")
+        return .done
+    }
+}
+
+final class LayMchCommand: SelectionCommandBase, CadCommand {
+    static let names = ["LAYMCH"]
+    static let title = "Layer Match"
+    static let help = "Changes the layer of selected objects to match a destination object"
+
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        if let step = selectFirst(ctx, message: "Select objects to be changed") { return step }
+        return .prompt(Prompt(message: "Select object on destination layer", kind: .pick))
+    }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        switch input {
+        case .selection(let r): refs = r; return refs.isEmpty ? .done : .prompt(Prompt(message: "Select object on destination layer", kind: .pick))
+        case .pick(let ref, _):
+            guard let dest = ctx.entity(ref) else { ctx.error("Pick a drawing entity."); return .prompt(Prompt(message: "Select object on destination layer", kind: .pick)) }
+            let ids = Set(refs.compactMap(\.drawingID))
+            ctx.edit { p in for i in p.entities.indices where ids.contains(p.entities[i].id) { p.entities[i].layer = dest.layer } }
+            ctx.log("\(ids.count) object(s) changed to layer \"\(dest.layer)\".")
+            return .done
+        default: return .done
+        }
+    }
+}
+
+final class LayDelCommand: CadCommand {
+    static let names = ["LAYDEL"]
+    static let title = "Layer Delete"
+    static let help = "Deletes all objects on a layer and purges the layer"
+
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        .prompt(Prompt(message: "Select object on layer to delete", kind: .pick, options: [PromptOption("N", "Name")]))
+    }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        switch input {
+        case .keyword("N"): return .prompt(Prompt(message: "Enter layer name", kind: .text))
+        case .pick(let ref, _):
+            guard let e = ctx.entity(ref) else { ctx.error("Pick a drawing entity."); return begin(ctx) }
+            return delete(e.layer, ctx)
+        case .text(let n): return delete(n, ctx)
+        default: return .done
+        }
+    }
+
+    private func delete(_ name: String, _ ctx: CommandContext) -> CommandStep {
+        guard let l = ctx.project.layer(named: name) else { ctx.error("Layer not found."); return .done }
+        guard l.name != "0", l.name != ctx.project.currentLayer else { ctx.error("Layer \"\(l.name)\" cannot be deleted (layer 0 or the current layer)."); return .done }
+        var n = 0
+        ctx.edit { p in n = p.entities.filter { $0.layer == l.name }.count; p.entities.removeAll { $0.layer == l.name }; p.layers.removeAll { $0.id == l.id } }
+        ctx.log("Deleted layer \"\(l.name)\" and \(n) object(s).")
+        return .done
+    }
+}
+
+// MARK: - View
+
+final class ZoomCommand: CadCommand {
+    static let names = ["ZOOM", "Z"]
+    static let title = "Zoom"
+    static let help = "Increases or decreases the magnification of the view"
+    static let isTransparent = true
+    private var corner: Point2D?
+    private var centering = false
+
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        .prompt(Prompt(message: "Specify corner of window, enter a scale factor (nX)", kind: .point(base: nil), options: [PromptOption("A", "All"), PromptOption("C", "Center"), PromptOption("E", "Extents"), PromptOption("P", "Previous"), PromptOption("W", "Window"), PromptOption("O", "Object")], defaultValue: "Extents"))
+    }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        switch input {
+        case .keyword("A"): ctx.viewState.requestZoom(.all); return .done
+        case .keyword("E"), .enter where corner == nil && !centering: ctx.viewState.requestZoom(.extents); return .done
+        case .keyword("P"): ctx.viewState.requestZoom(.previous); return .done
+        case .keyword("W"): return .prompt(Prompt(message: "Specify first corner", kind: .point(base: nil)))
+        case .keyword("C"): centering = true; return .prompt(Prompt(message: "Specify center point", kind: .point(base: nil)))
+        case .keyword("O"): return .prompt(Prompt(message: "Select objects", kind: .selection))
+        case .selection(let refs):
+            var b: Bounds2D? = nil
+            for g in CommandSupport.ghosts(refs, ctx.document) { b = Bounds2D.union(b, g.bounds) }
+            if let b { ctx.viewState.requestZoom(.window(b.expanded(by: max(b.width, b.height) * 0.1 + 1))) }
+            return .done
+        case .number(let k):
+            if centering, let c = corner { ctx.viewState.requestZoom(.center(c, height: k)); return .done }
+            ctx.viewState.requestZoom(.scale(k)); return .done
+        case .text(let t):
+            if let v = Double(t.uppercased().replacingOccurrences(of: "X", with: "")) { ctx.viewState.requestZoom(.scale(v)) }
+            return .done
+        case .point(let p):
+            if centering {
+                corner = p
+                return .prompt(Prompt(message: "Enter magnification or height", kind: .real, defaultValue: "keep current"))
+            }
+            if let c = corner { ctx.viewState.requestZoom(.window(Bounds2D(points: [c, p])!)); return .done }
+            corner = p
+            return .prompt(Prompt(message: "Specify opposite corner", kind: .point(base: p)))
+        case .enter where centering:
+            if let c = corner { ctx.viewState.requestZoom(.center(c, height: nil)) }
+            return .done
+        default: return .done
+        }
+    }
+
+    func preview(cursor: Point2D?, _ ctx: CommandContext) -> [PreviewShape] {
+        guard let c = cursor, let a = corner, !centering else { return [] }
+        return [.entity(DrawingEntity(geometry: .polyline(vertices: RectangCommand.corners(a, c).map { PolylineVertex($0) }, closed: true)))]
+    }
+}
+
+final class PanCommand: CadCommand {
+    static let names = ["PAN", "P", "-PAN"]
+    static let title = "Pan"
+    static let help = "Moves the view by a displacement"
+    static let isTransparent = true
+    private var base: Point2D?
+
+    func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Specify base point or displacement", kind: .point(base: nil))) }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        switch input {
+        case .point(let p):
+            if let b = base { ctx.viewState.requestZoom(.pan(p - b)); return .done }
+            base = p
+            return .prompt(Prompt(message: "Specify second point", kind: .point(base: p)))
+        case .enter:
+            if let b = base { ctx.viewState.requestZoom(.pan(b - .zero)) }
+            return .done
+        default: return .done
+        }
+    }
+
+    func preview(cursor: Point2D?, _ ctx: CommandContext) -> [PreviewShape] {
+        guard let c = cursor, let b = base else { return [] }
+        return [.rubber(b, c)]
+    }
+}
+
+final class RegenCommand: CadCommand {
+    static let names = ["REGEN", "RE", "REGENALL", "REA", "REDRAW", "R"]
+    static let title = "Regen"
+    static let help = "Regenerates the drawing (rebuilds surfaces, corridors and gradings)"
+    static let isTransparent = true
+    func begin(_ ctx: CommandContext) -> CommandStep { ctx.document.cache.invalidateAll(); ctx.viewState.redrawTick += 1; ctx.log("Regenerating model."); return .done }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
+}
+
+final class UndoCommand: CadCommand {
+    static let names = ["UNDO", "U"]
+    static let title = "Undo"
+    static let help = "Reverses the most recent action"
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        ctx.document.abortTransaction()
+        if ctx.document.undoManager?.canUndo == true { let n = ctx.document.undoManager?.undoActionName ?? ""; ctx.document.undoManager?.undo(); ctx.log("Undo: \(n)") } else { ctx.log("Nothing to undo.") }
+        ctx.document.beginTransaction()
+        return .done
+    }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
+}
+
+final class RedoCommand: CadCommand {
+    static let names = ["REDO", "MREDO"]
+    static let title = "Redo"
+    static let help = "Reverses the effects of the previous UNDO"
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        ctx.document.abortTransaction()
+        if ctx.document.undoManager?.canRedo == true { let n = ctx.document.undoManager?.redoActionName ?? ""; ctx.document.undoManager?.redo(); ctx.log("Redo: \(n)") } else { ctx.log("Nothing to redo.") }
+        ctx.document.beginTransaction()
+        return .done
+    }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
+}
+
+final class SelectCommand: CadCommand {
+    static let names = ["SELECT", "SEL", "QSELECT"]
+    static let title = "Select"
+    static let help = "Builds a selection set for the next command (ALL, Last, Previous, window, crossing)"
+    func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Select objects", kind: .selection)) }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        if case .selection(let r) = input { ctx.viewState.selectedRefs = r; ctx.engine.setPreviousSelection(r); ctx.log("\(r.count) object(s) selected.") }
+        return .done
+    }
+}
+
+final class PropertiesCommand: CadCommand {
+    static let names = ["PROPERTIES", "PR", "PROPS", "CH", "MO", "DDMODIFY"]
+    static let title = "Properties"
+    static let help = "Shows the Properties palette"
+    static let isTransparent = true
+    func begin(_ ctx: CommandContext) -> CommandStep { ctx.viewState.showInspector = true; return .done }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
+}
+
+final class OsnapCommand: CadCommand {
+    static let names = ["OSNAP", "OS", "DSETTINGS", "DS", "SE"]
+    static let title = "Drafting Settings"
+    static let help = "Sets running object snap modes, ortho and polar tracking"
+    static let isTransparent = true
+    func begin(_ ctx: CommandContext) -> CommandStep { ctx.document.commands.present(.draftingSettings); return .done }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
+}
+
+final class OrthoCommand: CadCommand {
+    static let names = ["ORTHO", "ORTHOMODE"]
+    static let title = "Ortho"
+    static let help = "Constrains cursor movement to horizontal and vertical (F8)"
+    static let isTransparent = true
+    func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Enter mode", kind: .keyword, options: [PromptOption("ON", "ON"), PromptOption("OFF", "OFF")], defaultValue: ctx.engine.orthoMode ? "ON" : "OFF")) }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        if case .keyword(let k) = input { ctx.engine.orthoMode = k == "ON" }
+        ctx.log("Ortho \(ctx.engine.orthoMode ? "on" : "off").")
+        return .done
+    }
+}
+
+final class HelpCommand: CadCommand {
+    static let names = ["HELP", "?", "COMMANDS"]
+    static let title = "Help"
+    static let help = "Lists the available commands"
+    static let isTransparent = true
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        ctx.log("Commands (aliases in parentheses). Transparent coordinate entry inside any point prompt: 'NE 'BD 'AD 'ZD 'DD 'SO 'PN 'PA 'PO. Typed points: x,y  @dx,dy  @dist<angle  or a distance along the cursor.")
+        for t in CommandEngine.commandTypes {
+            let aliases = t.names.dropFirst()
+            ctx.log("  \(t.names[0])\(aliases.isEmpty ? "" : " (\(aliases.joined(separator: ", ")))") — \(t.help)")
+        }
+        return .done
+    }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
+}

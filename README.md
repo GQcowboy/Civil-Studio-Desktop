@@ -37,6 +37,27 @@ Materials), Parcels and Feature Lines by picking vertices, a Grading from a
 feature line, and a Pipe Network by placing structures. The View tab (or the
 cube button in the status bar) switches the model space to Plan + 3D or 3D.
 
+### CAD commands
+
+The command line under the model space works like AutoCAD's. Type a command
+or its alias (`L`, `PL`, `C`, `A`, `REC`, `POL`, `TR`, `EX`, `F`, `O`, `M`,
+`CO`, `RO`, `SC`, `MI`, `BR`, `J`, `X`, `LEN`, `S`, `AR`, `AL`, `PE`, `MA`,
+`DI`, `AA`, `LI`, `LA`, `Z`, `P`, `U`…), answer the prompts by clicking in the
+plan view or typing `x,y`, `@dx,dy`, `@dist<angle` or a bare distance along
+the cursor, pick options with their capital letters, and press Return
+(or right-click) to finish; Return on an empty command line repeats the last
+command and `?` lists everything. Inside any point prompt the Civil 3D
+transparent commands `'BD`, `'AD`, `'ZD`, `'DD`, `'NE`, `'SO`, `'PN`, `'PA` and
+`'PO` enter points by bearing/azimuth/deflection and distance, northing and
+easting, station and offset, or COGO point. Home ▸ Draw, Modify and Layers,
+the Modify tab and the Draw/Modify menus run the same commands. Click objects
+(Shift adds), drag a window (left→right inside, right→left crossing) and use
+the grips; F3 toggles object snaps, F8 ortho, F12 dynamic input; ⌥-drag or
+middle-drag pans. Modify commands accept Civil 3D objects as well as plain
+entities (move a parcel, mirror COGO points, offset an alignment, break a
+feature line). Insert ▸ DXF and Output ▸ Export to DXF exchange drawings with
+AutoCAD; `docs/scripts/cad-demo.txt` is a complete command script.
+
 ## Headless CLI
 
 `Packages/CivilCore` also builds a `civilstudio` command (the Civil Studio
@@ -63,16 +84,27 @@ Packages/CivilCore/.build/release/civilstudio build-sample demo.civilstudio -o d
 ```
 
 `build-sample` adds a Basic Road assembly, a corridor, four parcels, a graded
-building pad and a storm network to a drawing that has a surface and an
-alignment; `info` then prints corridor and grading volumes and pipe slopes.
+building pad and a storm network (plus a few plain entities) to a drawing that
+has a surface and an alignment; `info` then prints corridor and grading
+volumes, pipe slopes and the entity/layer counts. `export-dxf <in> -o out.dxf
+[--surfaces]` and `import-dxf <in.dxf> [-o out.civilstudio]` convert to and
+from DXF.
 
 ## Headless UI check
 
 Set `CIVILSTUDIO_SNAPSHOT=/path/out.png` (and optionally
 `CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe`,
-`CIVILSTUDIO_SNAPSHOT_LAYOUT=plan|planAndModel|model`, `CIVILSTUDIO_SNAPSHOT_TAB=home|view|…`)
-when launching the app binary with a document; it renders the window
-(compositing the SceneKit view) to the PNG and quits.
+`CIVILSTUDIO_SNAPSHOT_LAYOUT=plan|planAndModel|model`, `CIVILSTUDIO_SNAPSHOT_TAB=home|view|…`,
+`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`) when launching the app binary with a
+document path; it renders the window (compositing the SceneKit view) to the
+PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
+first (one entry per line, blank line = Return, `@pick x,y` picks an object)
+and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so
+drawing and editing commands can be verified without a mouse:
+
+```bash
+CIVILSTUDIO_SNAPSHOT=/tmp/cad.png CIVILSTUDIO_SNAPSHOT_SCRIPT=docs/scripts/cad-demo.txt CIVILSTUDIO_SNAPSHOT_LOG=/tmp/cad.log CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050 "$DERIVED/Build/Products/Debug/CivilStudioDesktop.app/Contents/MacOS/CivilStudioDesktop" "Drawing.civilstudio"
+```
 
 ## Status
 
@@ -90,5 +122,19 @@ rules, profile projection, Manning capacity), LandXML parcels and pipe
 networks, and a SceneKit 3D model view with elevation shading. Corridor and
 grading surfaces are derived objects that rebuild automatically.
 
+Third slice: the AutoCAD command layer. Command line with prompts, options,
+aliases and autocomplete; drawing commands (LINE, PLINE with arcs, CIRCLE,
+ARC, RECTANG, POLYGON, POINT, TEXT, XLINE, RAY, DIVIDE, MEASURE, Create
+Points); modify commands (ERASE, MOVE, COPY, ROTATE, SCALE, MIRROR, OFFSET,
+TRIM, EXTEND, FILLET, CHAMFER, BREAK, JOIN, EXPLODE, LENGTHEN, STRETCH, ARRAY,
+ALIGN, REVERSE, PEDIT, Insert/Delete PI, MATCHPROP) that also act on Civil 3D
+objects; inquiry (DIST, AREA, ID, LIST); layers with a Layer Properties
+Manager and the LAY* commands; ZOOM/PAN/UNDO/REDO; object snaps, ortho,
+dynamic input, grips, window/crossing selection; Civil 3D transparent
+coordinate commands; DXF import/export. Verified by running
+`docs/scripts/cad-demo.txt` headlessly (`docs/screenshots/cad-commands.png`,
+`entity-grips.png`).
+
 Not implemented yet: pressure networks, survey database, styles and label
-system, plan production, intersections and superelevation, DWG I/O.
+system, plan production, intersections and superelevation, DWG I/O, blocks,
+hatches and dimensions.

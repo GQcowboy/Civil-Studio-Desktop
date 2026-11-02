@@ -21,10 +21,20 @@ struct InspectorView: View {
     }
 
     @ViewBuilder private var content: some View {
+        if viewState.selectedRefs.count > 1 {
+            MultiSelectionEditor(document: document, viewState: viewState, engine: document.engine)
+        } else {
+            single
+        }
+    }
+
+    @ViewBuilder private var single: some View {
         switch viewState.selection {
         case nil:
             Text("Nothing selected").foregroundStyle(.secondary)
-            Text("Select an object in the Toolspace or click it in the plan view. Hold the ⌘ key or use the trackpad to zoom; drag to pan.").font(.caption).foregroundStyle(.secondary)
+            Text("Click an object in the plan view (shift adds, drag a window: left→right inside, right→left crossing) or pick it in the Toolspace. ⌥-drag or middle-drag pans, scroll/pinch zooms. Type commands on the command line.").font(.caption).foregroundStyle(.secondary)
+        case .entity(let id):
+            if let i = document.project.entityIndex(id) { EntityEditor(document: document, engine: document.engine, index: i) }
         case .point(let id):
             if let i = document.project.points.firstIndex(where: { $0.id == id }) { PointEditor(document: document, index: i) }
         case .pointGroup(let id):

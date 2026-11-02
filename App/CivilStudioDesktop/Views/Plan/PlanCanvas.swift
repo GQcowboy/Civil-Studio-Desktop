@@ -6,11 +6,15 @@ import CivilCore
 
 /// Model-space plan view. An AppKit view so we get scroll-wheel zoom, precise
 /// mouse tracking for the coordinate tracker, and CoreGraphics drawing for
-/// thousands of points, TIN edges and contours.
+/// thousands of points, TIN edges and contours. It is also the pointing
+/// device of the CAD command engine: clicks become snapped points, object
+/// picks or window/crossing selections depending on the running prompt, and
+/// idle clicks build the selection set with grips.
 struct PlanCanvas: NSViewRepresentable {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
     @ObservedObject var commands: AppCommands
+    @ObservedObject var engine: CommandEngine
 
     func makeNSView(context: Context) -> PlanNSView {
         let v = PlanNSView()
@@ -26,6 +30,10 @@ struct PlanCanvas: NSViewRepresentable {
         if nsView.lastZoomRequest != viewState.zoomExtentsRequested {
             nsView.lastZoomRequest = viewState.zoomExtentsRequested
             nsView.zoomExtents()
+        }
+        if nsView.lastZoomSerial != viewState.zoomRequestSerial, let r = viewState.zoomRequest {
+            nsView.lastZoomSerial = viewState.zoomRequestSerial
+            nsView.handle(r)
         }
     }
 }
@@ -44,21 +52,42 @@ enum CodeColors {
         default: return .systemGray
         }
     }
+
+    static func aci(_ index: Int) -> NSColor {
+        let (r, g, b) = ACIPalette.rgb(index)
+        return NSColor(calibratedRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: 1)
+    }
+}
+
+/// A grip on a selected object.
+struct Grip: Equatable {
+    enum Kind: Equatable { case vertex(Int), move, radius, arcEnd(Int), arcMid }
+    var ref: EntityRef
+    var kind: Kind
+    var point: Point2D
 }
 
 final class PlanNSView: NSView {
     weak var document: ProjectDocument? { didSet { subscribe() } }
     weak var commands: AppCommands?
     var lastZoomRequest = 0
+    var lastZoomSerial = 0
 
     private var cancellables: Set<AnyCancellable> = []
     private var scale: CGFloat = 1        // view pixels per drawing unit
     private var center = Point2D.zero     // drawing point at the view centre
     private var didInitialZoom = false
-    private var dragStart: NSPoint?
-    private var dragStartCenter = Point2D.zero
+    private var previousViews: [(CGFloat, Point2D)] = []
+    private var panStart: NSPoint?
+    private var panStartCenter = Point2D.zero
+    private var selectionDragStart: NSPoint?
+    private var selectionDragCurrent: NSPoint?
+    private var hotGrip: Grip?
+    private var gripCurrent: Point2D?
     private var trackingArea: NSTrackingArea?
     private var mouseWorld: Point2D?
+    private var currentSnap: SnapResult?
+    private var engine: CommandEngine? { document?.engine }
 
     override var isFlipped: Bool { false }
     override var acceptsFirstResponder: Bool { true }
@@ -68,6 +97,7 @@ final class PlanNSView: NSView {
         guard let doc = document else { return }
         doc.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
         doc.viewState.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
+        doc.engine.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
     }
 
     override func updateTrackingAreas() {
@@ -85,6 +115,11 @@ final class PlanNSView: NSView {
 
     private func toWorld(_ v: CGPoint) -> Point2D {
         Point2D(x: (v.x - bounds.midX) / scale + center.x, y: (v.y - bounds.midY) / scale + center.y)
+    }
+
+    private var visibleWorld: Bounds2D {
+        let a = toWorld(CGPoint(x: 0, y: 0)), b = toWorld(CGPoint(x: bounds.maxX, y: bounds.maxY))
+        return Bounds2D(points: [a, b])!
     }
 
     private func selectionBounds(_ sel: Selection, in doc: ProjectDocument) -> Bounds2D? {
@@ -110,20 +145,53 @@ final class PlanNSView: NSView {
         case .pipe(let nid, let pid):
             guard let n = doc.pipeNetwork(nid), let p = n.pipe(id: pid), let a = n.structure(id: p.startStructureID), let b = n.structure(id: p.endStructureID) else { return nil }
             return Bounds2D(points: [a.location, b.location])?.expanded(by: 10)
+        case .entity(let id): return doc.entity(id)?.bounds?.expanded(by: 5)
         }
+    }
+
+    private func pushPrevious() {
+        previousViews.append((scale, center))
+        if previousViews.count > 20 { previousViews.removeFirst() }
     }
 
     func zoomExtents() {
         guard let doc = document else { return }
         var b: Bounds2D? = doc.viewState.selection.flatMap { selectionBounds($0, in: doc) }
         if b == nil || (b!.width < 1e-6 && b!.height < 1e-6) { b = doc.project.bounds }
-        guard var bb = b, bounds.width > 0 else { return }
+        guard let bb = b else { return }
+        pushPrevious()
+        zoom(to: bb)
+    }
+
+    private func zoom(to b: Bounds2D) {
+        guard bounds.width > 0 else { return }
+        var bb = b
         if bb.width < 1e-9 && bb.height < 1e-9 { bb = bb.expanded(by: 50) }
         bb = bb.expanded(by: max(bb.width, bb.height) * 0.05 + 1)
         scale = min(bounds.width / CGFloat(max(bb.width, 1e-9)), bounds.height / CGFloat(max(bb.height, 1e-9)))
         center = bb.center
         didInitialZoom = true
         needsDisplay = true
+    }
+
+    /// ZOOM / PAN command requests.
+    func handle(_ r: ZoomRequest) {
+        guard let doc = document else { return }
+        switch r {
+        case .extents, .all:
+            if let b = doc.project.bounds { pushPrevious(); zoom(to: b) }
+        case .window(let b): pushPrevious(); zoom(to: b)
+        case .previous:
+            if let (s, c) = previousViews.popLast() { scale = s; center = c; needsDisplay = true }
+        case .scale(let k):
+            pushPrevious(); scale = min(max(scale * CGFloat(k), 1e-4), 1e5); needsDisplay = true
+        case .center(let c, let height):
+            pushPrevious(); center = c
+            if let h = height, h > 0 { scale = bounds.height / CGFloat(h) }
+            needsDisplay = true
+        case .pan(let v):
+            pushPrevious(); center = Point2D(x: center.x - v.dx, y: center.y - v.dy); needsDisplay = true
+        }
     }
 
     override func layout() {
@@ -155,6 +223,7 @@ final class PlanNSView: NSView {
             drawContours(ctx, doc.cache.contours(for: s), selected: true)
             drawSurfaceBoundary(ctx, s)
         }
+        drawEntities(ctx, project)
         if vs.showParcels { for site in project.sites { drawParcels(ctx, site, selection: vs.selection) } }
         if vs.showFeatureLines { for site in project.sites { drawFeatureLinesAndGrading(ctx, site, doc: doc, selection: vs.selection) } }
         if vs.showPoints { drawPoints(ctx, project.points, selection: vs.selection, labels: vs.showPointLabels) }
@@ -168,7 +237,13 @@ final class PlanNSView: NSView {
             }
         }
         if vs.showPipeNetworks { for n in project.pipeNetworks { drawPipeNetwork(ctx, n, selection: vs.selection) } }
+        drawSelectionHighlights(ctx, doc)
         drawRubberBand(ctx, doc)
+        drawCommandPreview(ctx, doc)
+        drawGrips(ctx, doc)
+        drawSelectionWindow(ctx)
+        drawSnapMarker(ctx)
+        drawDynamicInput(ctx, doc)
         if let sta = vs.hoveredStation, let aid = doc.contextAlignmentID, let g = doc.geometry(for: aid), let (p, d) = g.point(at: sta) {
             // Station marker driven by the profile view hover.
             let n = Vector2D(dx: d.dy, dy: -d.dx)
@@ -182,7 +257,7 @@ final class PlanNSView: NSView {
     }
 
     private func drawEmptyHint(_ ctx: CGContext) {
-        let text = "Import points (PENZD/PNEZD) or LandXML from the Home or Insert tab to start."
+        let text = "Import points (PENZD/PNEZD), LandXML or DXF from the Insert tab, or type a command (LINE, PLINE, CIRCLE…) to start drawing."
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor]
         let s = NSAttributedString(string: text, attributes: attrs)
         let size = s.size()
@@ -210,6 +285,310 @@ final class PlanNSView: NSView {
         for m in [1.0, 2.0, 5.0, 10.0] where p * m >= target { return p * m }
         return p * 10
     }
+
+    // MARK: AutoCAD entities
+
+    /// Path of an entity in view coordinates (text and points are drawn separately).
+    private func addEntityPath(_ ctx: CGContext, _ e: DrawingEntity) {
+        switch e.geometry {
+        case .xline(let p, let d), .ray(let p, let d):
+            let diag = Double(hypot(bounds.width, bounds.height)) / Double(scale)
+            let dir = d.normalized
+            // Start from the projection of the view centre so the line spans the viewport.
+            let t = (center - p).dot(dir)
+            let base = p + dir * t
+            var a = base + dir * -diag, b = base + dir * diag
+            if case .ray = e.geometry {
+                a = p
+                if t < 0 { b = p + dir * diag }
+            }
+            ctx.move(to: toView(a)); ctx.addLine(to: toView(b))
+        default:
+            let tol = 0.5 / Double(scale)
+            for s in e.segments {
+                let pts = s.polyline(chordTolerance: tol)
+                guard let f = pts.first else { continue }
+                ctx.move(to: toView(f))
+                for p in pts.dropFirst() { ctx.addLine(to: toView(p)) }
+            }
+        }
+    }
+
+    private func applyLinetype(_ ctx: CGContext, _ name: String) {
+        if let pat = Layer.dashPattern(name) {
+            let px = pat.map { CGFloat($0) * scale }
+            if px.reduce(0, +) >= 4 { ctx.setLineDash(phase: 0, lengths: px.map { max($0, 0.5) }); return }
+        }
+        ctx.setLineDash(phase: 0, lengths: [])
+    }
+
+    private func drawEntities(_ ctx: CGContext, _ project: Project) {
+        let visible = visibleWorld.expanded(by: 10 / Double(scale))
+        let selected = Set(document?.viewState.selectedRefs.compactMap(\.drawingID) ?? [])
+        for e in project.entities {
+            guard let layer = project.layer(named: e.layer), layer.isVisible else { continue }
+            if let b = e.bounds, case .xline = e.geometry {} else if let b = e.bounds, b.maxX < visible.minX || b.minX > visible.maxX || b.maxY < visible.minY || b.minY > visible.maxY { continue }
+            var color = CodeColors.aci(project.effectiveColor(of: e))
+            if layer.isLocked { color = color.withAlphaComponent(0.5) }
+            let isSelected = selected.contains(e.id)
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setFillColor(color.cgColor)
+            ctx.setLineWidth(isSelected ? 2 : 1.1)
+            applyLinetype(ctx, project.effectiveLinetype(of: e))
+            switch e.geometry {
+            case .point(let p):
+                let v = toView(p)
+                ctx.move(to: CGPoint(x: v.x - 4, y: v.y)); ctx.addLine(to: CGPoint(x: v.x + 4, y: v.y))
+                ctx.move(to: CGPoint(x: v.x, y: v.y - 4)); ctx.addLine(to: CGPoint(x: v.x, y: v.y + 4))
+                ctx.strokePath()
+                ctx.fillEllipse(in: CGRect(x: v.x - 1.5, y: v.y - 1.5, width: 3, height: 3))
+            case .text(let p, let h, let rot, let value):
+                let px = CGFloat(h) * scale
+                if px >= 2.5 {
+                    let font = NSFont.systemFont(ofSize: px * 1.25)
+                    drawText(ctx, NSAttributedString(string: value, attributes: [.font: font, .foregroundColor: color]), at: toView(p), angle: rot, color: color, centered: false)
+                } else {
+                    // Too small to read: draw the text box outline.
+                    ctx.setLineWidth(0.5)
+                    let v = toView(p); let w = CGFloat(Double(value.count) * h * 0.7) * scale
+                    ctx.saveGState(); ctx.translateBy(x: v.x, y: v.y); ctx.rotate(by: rot)
+                    ctx.stroke(CGRect(x: 0, y: 0, width: w, height: px)); ctx.restoreGState()
+                }
+            default:
+                addEntityPath(ctx, e)
+                ctx.strokePath()
+            }
+        }
+        ctx.setLineDash(phase: 0, lengths: [])
+    }
+
+    /// Dashed blue highlight on everything in the selection set / pending set.
+    private func drawSelectionHighlights(_ ctx: CGContext, _ doc: ProjectDocument) {
+        guard let eng = engine else { return }
+        var refs = doc.viewState.selectedRefs
+        refs += eng.pendingSelection.filter { !refs.contains($0) }
+        guard !refs.isEmpty else { return }
+        ctx.setStrokeColor(NSColor.systemBlue.cgColor)
+        ctx.setLineWidth(2.2)
+        ctx.setLineDash(phase: 0, lengths: [6, 3])
+        for r in refs {
+            guard let g = CommandSupport.ghost(r, doc) else { continue }
+            switch g.geometry {
+            case .point(let p):
+                let v = toView(p); ctx.strokeEllipse(in: CGRect(x: v.x - 6, y: v.y - 6, width: 12, height: 12))
+            case .text:
+                if let b = g.bounds { ctx.stroke(CGRect(x: toView(Point2D(x: b.minX, y: b.minY)).x, y: toView(Point2D(x: b.minX, y: b.minY)).y, width: CGFloat(b.width) * scale, height: CGFloat(b.height) * scale)) }
+            default:
+                addEntityPath(ctx, g); ctx.strokePath()
+            }
+        }
+        ctx.setLineDash(phase: 0, lengths: [])
+    }
+
+    private func drawCommandPreview(_ ctx: CGContext, _ doc: ProjectDocument) {
+        guard let eng = engine, eng.isActive else { return }
+        let shapes = eng.previewShapes()
+        let ghost = NSColor(calibratedWhite: 1, alpha: 0.75)
+        for s in shapes {
+            switch s {
+            case .entity(let e):
+                ctx.setStrokeColor(ghost.cgColor); ctx.setLineWidth(1)
+                ctx.setLineDash(phase: 0, lengths: [])
+                if case .point(let p) = e.geometry { let v = toView(p); ctx.strokeEllipse(in: CGRect(x: v.x - 3, y: v.y - 3, width: 6, height: 6)); continue }
+                if case .text(let p, let h, let rot, let value) = e.geometry {
+                    drawText(ctx, NSAttributedString(string: value, attributes: [.font: NSFont.systemFont(ofSize: max(CGFloat(h) * scale * 1.25, 4)), .foregroundColor: ghost]), at: toView(p), angle: rot, color: ghost, centered: false); continue
+                }
+                addEntityPath(ctx, e); ctx.strokePath()
+            case .rubber(let a, let b):
+                ctx.setStrokeColor(NSColor.systemBlue.withAlphaComponent(0.85).cgColor); ctx.setLineWidth(1)
+                ctx.setLineDash(phase: 0, lengths: [6, 4])
+                ctx.move(to: toView(a)); ctx.addLine(to: toView(b)); ctx.strokePath()
+                ctx.setLineDash(phase: 0, lengths: [])
+            case .label(let text, let p):
+                let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.white]
+                let v = toView(p)
+                NSAttributedString(string: text, attributes: attrs).draw(at: CGPoint(x: v.x + 12, y: v.y - 22))
+            case .marker(let p):
+                let v = toView(p)
+                ctx.setStrokeColor(NSColor.systemOrange.cgColor); ctx.setLineWidth(1)
+                ctx.move(to: CGPoint(x: v.x - 5, y: v.y)); ctx.addLine(to: CGPoint(x: v.x + 5, y: v.y))
+                ctx.move(to: CGPoint(x: v.x, y: v.y - 5)); ctx.addLine(to: CGPoint(x: v.x, y: v.y + 5)); ctx.strokePath()
+            }
+        }
+        // Live grip stretch preview.
+        if let g = hotGrip, let cur = gripCurrent {
+            ctx.setStrokeColor(ghost.cgColor); ctx.setLineWidth(1)
+            if let e = CommandSupport.ghost(g.ref, doc), case .drawing = g.ref, let moved = PlanNSView.applyGrip(g, to: cur, entity: e) {
+                addEntityPath(ctx, moved); ctx.strokePath()
+            } else {
+                ctx.setLineDash(phase: 0, lengths: [4, 3]); ctx.move(to: toView(g.point)); ctx.addLine(to: toView(cur)); ctx.strokePath(); ctx.setLineDash(phase: 0, lengths: [])
+            }
+        }
+    }
+
+    // MARK: Grips
+
+    private func grips(_ doc: ProjectDocument) -> [Grip] {
+        var out: [Grip] = []
+        guard doc.viewState.selectedRefs.count <= 50 else { return out }
+        let p = doc.project
+        for r in doc.viewState.selectedRefs {
+            switch r {
+            case .drawing(let id):
+                guard let e = p.entity(id: id), !p.isLayerLocked(e.layer) else { continue }
+                switch e.geometry {
+                case .line(let a, let b):
+                    out += [Grip(ref: r, kind: .vertex(0), point: a), Grip(ref: r, kind: .vertex(1), point: b), Grip(ref: r, kind: .move, point: a.interpolated(to: b, t: 0.5))]
+                case .polyline(let v, _):
+                    for (i, vx) in v.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: vx.point)) }
+                case .circle(let c, _):
+                    out.append(Grip(ref: r, kind: .move, point: c))
+                    for q in e.quadrants { out.append(Grip(ref: r, kind: .radius, point: q)) }
+                case .arc(let c, _, _, _):
+                    let ends = e.endpoints
+                    out += [Grip(ref: r, kind: .arcEnd(0), point: ends[0]), Grip(ref: r, kind: .arcEnd(1), point: ends[1]), Grip(ref: r, kind: .arcMid, point: e.midpoints[0]), Grip(ref: r, kind: .move, point: c)]
+                case .point(let q), .text(let q, _, _, _), .xline(let q, _), .ray(let q, _):
+                    out.append(Grip(ref: r, kind: .move, point: q))
+                }
+            case .cogoPoint(let id):
+                if let pt = p.points.first(where: { $0.id == id }) { out.append(Grip(ref: r, kind: .move, point: pt.location.plan)) }
+            case .parcel(let sid, let pid):
+                if let pc = p.site(id: sid)?.parcels.first(where: { $0.id == pid }) { for (i, v) in pc.vertices.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: v)) } }
+            case .featureLine(let sid, let lid):
+                if let fl = p.site(id: sid)?.featureLine(id: lid) { for (i, v) in fl.points.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: v.plan)) } }
+            case .alignment(let id):
+                if let a = p.alignment(id: id), a.importedEntities == nil { for (i, pi) in a.pis.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: pi.location)) } }
+            case .structure(let nid, let sid):
+                if let s = p.pipeNetwork(id: nid)?.structure(id: sid) { out.append(Grip(ref: r, kind: .move, point: s.location)) }
+            }
+        }
+        return out
+    }
+
+    private func drawGrips(_ ctx: CGContext, _ doc: ProjectDocument) {
+        guard engine?.isActive != true else { return }
+        for g in grips(doc) {
+            let v = toView(g.point)
+            let hot = hotGrip == g
+            ctx.setFillColor((hot ? NSColor.systemRed : NSColor.systemBlue).cgColor)
+            ctx.setStrokeColor(NSColor.black.cgColor); ctx.setLineWidth(0.8)
+            let rect = CGRect(x: v.x - 4, y: v.y - 4, width: 8, height: 8)
+            switch g.kind {
+            case .move, .arcMid: ctx.fillEllipse(in: rect); ctx.strokeEllipse(in: rect)
+            default: ctx.fill(rect); ctx.stroke(rect)
+            }
+        }
+    }
+
+    private func grip(at v: CGPoint, _ doc: ProjectDocument) -> Grip? {
+        grips(doc).first { hypot(toView($0.point).x - v.x, toView($0.point).y - v.y) <= 6 }
+    }
+
+    /// The entity after dragging a grip to `p`.
+    static func applyGrip(_ g: Grip, to p: Point2D, entity e: DrawingEntity) -> DrawingEntity? {
+        var out = e
+        switch (e.geometry, g.kind) {
+        case (.line(let a, let b), .vertex(let i)): out.geometry = .line(start: i == 0 ? p : a, end: i == 1 ? p : b)
+        case (.polyline(var v, let closed), .vertex(let i)) where i < v.count: v[i].point = p; out.geometry = .polyline(vertices: v, closed: closed)
+        case (.circle(let c, _), .radius): out.geometry = .circle(center: c, radius: max(c.distance(to: p), 1e-6))
+        case (.arc(let c, let r, let a0, let a1), .arcEnd(let i)):
+            let a = (p - c).angle
+            out.geometry = .arc(center: c, radius: r, startAngle: i == 0 ? a : a0, endAngle: i == 1 ? a : a1)
+        case (.arc, .arcMid):
+            let ends = e.endpoints
+            if let ng = CadGeometry.arcThroughPoints(ends[0], p, ends[1]) { out.geometry = .arc(center: ng.center, radius: ng.radius, startAngle: ng.startAngle, endAngle: ng.endAngle) }
+        case (_, .move):
+            out = Transform2D.translation(p - g.point).apply(e)
+        default: return nil
+        }
+        return out
+    }
+
+    private func commitGrip(_ g: Grip, to p: Point2D) {
+        guard let doc = document else { return }
+        doc.mutate("Grip Edit") { proj in
+            switch g.ref {
+            case .drawing(let id):
+                if let i = proj.entityIndex(id), let e = PlanNSView.applyGrip(g, to: p, entity: proj.entities[i]) { proj.entities[i] = e }
+            case .cogoPoint(let id):
+                if let i = proj.points.firstIndex(where: { $0.id == id }) { proj.points[i].location.x = p.x; proj.points[i].location.y = p.y }
+            case .parcel(let sid, let pid):
+                if case .vertex(let k) = g.kind, let si = proj.sites.firstIndex(where: { $0.id == sid }), let pi = proj.sites[si].parcels.firstIndex(where: { $0.id == pid }), k < proj.sites[si].parcels[pi].vertices.count { proj.sites[si].parcels[pi].vertices[k] = p }
+            case .featureLine(let sid, let lid):
+                if case .vertex(let k) = g.kind, let si = proj.sites.firstIndex(where: { $0.id == sid }), let li = proj.sites[si].featureLines.firstIndex(where: { $0.id == lid }), k < proj.sites[si].featureLines[li].points.count { proj.sites[si].featureLines[li].points[k].x = p.x; proj.sites[si].featureLines[li].points[k].y = p.y }
+            case .alignment(let id):
+                if case .vertex(let k) = g.kind, let i = proj.alignments.firstIndex(where: { $0.id == id }), k < proj.alignments[i].pis.count { proj.alignments[i].editPIs { $0[k].location = p } }
+            case .structure(let nid, let sid):
+                if let ni = proj.pipeNetworks.firstIndex(where: { $0.id == nid }), let si = proj.pipeNetworks[ni].structures.firstIndex(where: { $0.id == sid }) { proj.pipeNetworks[ni].structures[si].location = p }
+            }
+        }
+    }
+
+    // MARK: Selection window, snaps and dynamic input
+
+    private func drawSelectionWindow(_ ctx: CGContext) {
+        guard let a = selectionDragStart, let b = selectionDragCurrent else { return }
+        let crossing = b.x < a.x
+        let rect = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+        ctx.setFillColor((crossing ? NSColor.systemGreen : NSColor.systemBlue).withAlphaComponent(0.15).cgColor)
+        ctx.fill(rect)
+        ctx.setStrokeColor((crossing ? NSColor.systemGreen : NSColor.systemBlue).cgColor); ctx.setLineWidth(1)
+        if crossing { ctx.setLineDash(phase: 0, lengths: [4, 3]) }
+        ctx.stroke(rect)
+        ctx.setLineDash(phase: 0, lengths: [])
+    }
+
+    private func drawSnapMarker(_ ctx: CGContext) {
+        guard let s = currentSnap else { return }
+        let v = toView(s.point)
+        let r: CGFloat = 6
+        ctx.setStrokeColor(NSColor(calibratedRed: 0.95, green: 0.85, blue: 0.2, alpha: 1).cgColor); ctx.setLineWidth(1.5)
+        switch s.mode {
+        case .endpoint: ctx.stroke(CGRect(x: v.x - r, y: v.y - r, width: 2 * r, height: 2 * r))
+        case .midpoint: ctx.move(to: CGPoint(x: v.x, y: v.y + r)); ctx.addLine(to: CGPoint(x: v.x - r, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y - r)); ctx.closePath(); ctx.strokePath()
+        case .center: ctx.strokeEllipse(in: CGRect(x: v.x - r, y: v.y - r, width: 2 * r, height: 2 * r))
+        case .node: ctx.strokeEllipse(in: CGRect(x: v.x - r, y: v.y - r, width: 2 * r, height: 2 * r)); ctx.move(to: CGPoint(x: v.x - r, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y + r)); ctx.move(to: CGPoint(x: v.x - r, y: v.y + r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y - r)); ctx.strokePath()
+        case .quadrant: ctx.move(to: CGPoint(x: v.x, y: v.y + r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y)); ctx.addLine(to: CGPoint(x: v.x, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x - r, y: v.y)); ctx.closePath(); ctx.strokePath()
+        case .intersection: ctx.move(to: CGPoint(x: v.x - r, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y + r)); ctx.move(to: CGPoint(x: v.x - r, y: v.y + r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y - r)); ctx.strokePath()
+        case .perpendicular: ctx.move(to: CGPoint(x: v.x - r, y: v.y + r)); ctx.addLine(to: CGPoint(x: v.x - r, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y - r)); ctx.move(to: CGPoint(x: v.x - r, y: v.y)); ctx.addLine(to: CGPoint(x: v.x, y: v.y)); ctx.addLine(to: CGPoint(x: v.x, y: v.y - r)); ctx.strokePath()
+        case .tangent: ctx.strokeEllipse(in: CGRect(x: v.x - r, y: v.y - r, width: 2 * r, height: 2 * r)); ctx.move(to: CGPoint(x: v.x - r, y: v.y + r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y + r)); ctx.strokePath()
+        case .nearest: ctx.move(to: CGPoint(x: v.x - r, y: v.y + r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x - r, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y + r)); ctx.closePath(); ctx.strokePath()
+        }
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9, weight: .medium), .foregroundColor: NSColor(calibratedRed: 0.95, green: 0.85, blue: 0.2, alpha: 1)]
+        NSAttributedString(string: s.mode.rawValue, attributes: attrs).draw(at: CGPoint(x: v.x + 9, y: v.y + 6))
+    }
+
+    private func drawDynamicInput(_ ctx: CGContext, _ doc: ProjectDocument) {
+        guard let eng = engine, eng.dynamicInput, let m = mouseWorld, let w = eng.cursor ?? Optional(m) else { return }
+        guard eng.isActive, let pr = eng.currentPrompt else { return }
+        var lines: [String] = []
+        switch pr.kind {
+        case .point(let base), .distance(let base), .angle(let base):
+            if let b = base ?? eng.currentBase {
+                let v = w - b
+                lines.append(String(format: "%.3f", v.length))
+                lines.append(String(format: "%.2f°  %@", CadGeometry.normalizeAngle(v.angle) * 180 / .pi, Bearing.quadrantBearing(from: b, to: w)))
+            } else {
+                lines.append(String(format: "%.3f, %.3f", w.x, w.y))
+            }
+        default: return
+        }
+        if !eng.inputText.isEmpty { lines.insert(eng.inputText + "▏", at: 0) }
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.white]
+        let v = toView(w)
+        var y = v.y - 16
+        for l in lines {
+            let s = NSAttributedString(string: l, attributes: attrs)
+            let size = s.size()
+            let rect = CGRect(x: v.x + 14, y: y - size.height, width: size.width + 6, height: size.height + 2)
+            ctx.setFillColor(NSColor(calibratedWhite: 0.1, alpha: 0.8).cgColor); ctx.fill(rect)
+            ctx.setStrokeColor(NSColor.systemBlue.withAlphaComponent(0.6).cgColor); ctx.setLineWidth(0.8); ctx.stroke(rect)
+            s.draw(at: CGPoint(x: rect.minX + 3, y: rect.minY + 1))
+            y -= size.height + 4
+        }
+    }
+
+    // MARK: Civil objects
 
     private func drawTin(_ ctx: CGContext, _ s: TinSurface, selected: Bool) {
         ctx.setStrokeColor((selected ? NSColor.systemTeal : NSColor(calibratedRed: 0.3, green: 0.6, blue: 0.3, alpha: 0.6)).cgColor)
@@ -283,7 +662,7 @@ final class PlanNSView: NSView {
             if a.pis.count == 1 { drawPI(ctx, a.pis[0].location, selected: true) }
             return
         }
-        let color = selected ? NSColor.systemBlue : NSColor(calibratedRed: 0.9, green: 0.3, blue: 0.25, alpha: 1)
+        let color = selected ? NSColor.systemBlue : (a.kind == .offset ? NSColor(calibratedRed: 0.9, green: 0.55, blue: 0.3, alpha: 1) : NSColor(calibratedRed: 0.9, green: 0.3, blue: 0.25, alpha: 1))
         ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(selected ? 2.2 : 1.6)
         ctx.move(to: toView(first))
         for p in poly.dropFirst() { ctx.addLine(to: toView(p)) }
@@ -312,7 +691,7 @@ final class PlanNSView: NSView {
             }
             ctx.strokePath()
             for (lp, ang, text) in labels {
-                drawRotated(NSAttributedString(string: text, attributes: majorAttrs), at: lp, angle: ang, color: color)
+                drawText(ctx, NSAttributedString(string: text, attributes: majorAttrs), at: lp, angle: ang, color: color, centered: true, upright: true)
             }
         }
         if selected {
@@ -341,11 +720,10 @@ final class PlanNSView: NSView {
         ctx.addLine(to: CGPoint(x: v.x + CGFloat(n.dx) * px, y: v.y + CGFloat(n.dy) * px))
     }
 
-    private func drawRotated(_ s: NSAttributedString, at p: CGPoint, angle: Double, color: NSColor) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    /// Draws text rotated about its baseline start (or centre).
+    private func drawText(_ ctx: CGContext, _ s: NSAttributedString, at p: CGPoint, angle: Double, color: NSColor, centered: Bool, upright: Bool = false) {
         var a = angle
-        // Keep labels readable (never upside down).
-        if a > .pi / 2 { a -= .pi } else if a < -.pi / 2 { a += .pi }
+        if upright { if a > .pi / 2 { a -= .pi } else if a < -.pi / 2 { a += .pi } }
         let colored = NSMutableAttributedString(attributedString: s)
         colored.addAttribute(NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String), value: true, range: NSRange(location: 0, length: colored.length))
         let line = CTLineCreateWithAttributedString(colored)
@@ -355,9 +733,14 @@ final class PlanNSView: NSView {
         ctx.translateBy(x: p.x, y: p.y)
         ctx.rotate(by: a)
         ctx.textMatrix = .identity
-        ctx.textPosition = CGPoint(x: -width / 2, y: 0)
+        ctx.textPosition = CGPoint(x: centered ? -width / 2 : 0, y: 0)
         CTLineDraw(line, ctx)
         ctx.restoreGState()
+    }
+
+    private func drawRotated(_ s: NSAttributedString, at p: CGPoint, angle: Double, color: NSColor) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        drawText(ctx, s, at: p, angle: angle, color: color, centered: true, upright: true)
     }
 
     private func drawPI(_ ctx: CGContext, _ p: Point2D, selected: Bool) {
@@ -366,7 +749,7 @@ final class PlanNSView: NSView {
         ctx.fill(CGRect(x: v.x - 3, y: v.y - 3, width: 6, height: 6))
     }
 
-    /// Dashed line from the last placed vertex to the cursor for every layout tool.
+    /// Dashed line from the last placed vertex to the cursor for every legacy layout tool.
     private func drawRubberBand(_ ctx: CGContext, _ doc: ProjectDocument) {
         guard let m = mouseWorld else { return }
         var last: Point2D? = nil
@@ -411,8 +794,6 @@ final class PlanNSView: NSView {
         }
     }
 
-    // MARK: Corridors
-
     private func drawCorridor(_ ctx: CGContext, _ c: Corridor, model m: CorridorModel, selected: Bool, sections: Bool) {
         guard !m.sections.isEmpty else { return }
         if sections || selected {
@@ -434,15 +815,12 @@ final class PlanNSView: NSView {
             for p in fl.points.dropFirst() { ctx.addLine(to: toView(p.plan)) }
             ctx.strokePath()
         }
-        // Label at the first section.
         if let s = m.sections.first {
             let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 11), .foregroundColor: selected ? NSColor.systemBlue : NSColor.systemGreen]
             let v = toView(s.origin)
             NSAttributedString(string: c.name, attributes: attrs).draw(at: CGPoint(x: v.x + 6, y: v.y - 16))
         }
     }
-
-    // MARK: Sites
 
     private func drawParcels(_ ctx: CGContext, _ site: Site, selection: Selection?) {
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor(calibratedRed: 0.95, green: 0.85, blue: 0.5, alpha: 1)]
@@ -478,7 +856,6 @@ final class PlanNSView: NSView {
                     let mid = s.start.interpolated(to: s.end, t: 0.5)
                     drawRotated(NSAttributedString(string: "\(s.bearing)  \(String(format: "%.2f", s.length))", attributes: segAttrs), at: toView(mid + (s.end - s.start).normalized.leftNormal * (10 / Double(scale))), angle: (s.end - s.start).angle, color: .systemBlue)
                 }
-                for v in p.vertices { let q = toView(v); ctx.setFillColor(NSColor.systemBlue.cgColor); ctx.fill(CGRect(x: q.x - 3, y: q.y - 3, width: 6, height: 6)) }
             }
         }
     }
@@ -523,8 +900,6 @@ final class PlanNSView: NSView {
         }
     }
 
-    // MARK: Pipe networks
-
     private func drawPipeNetwork(_ ctx: CGContext, _ n: PipeNetwork, selection: Selection?) {
         let netSelected = selection?.networkID == n.id
         let base = NSColor(calibratedRed: 0.4, green: 0.75, blue: 1, alpha: 1)
@@ -544,7 +919,6 @@ final class PlanNSView: NSView {
                 ctx.move(to: toView(a.location)); ctx.addLine(to: toView(b.location))
             }
             ctx.strokePath()
-            // Flow arrow at the midpoint.
             let mid = a.location.interpolated(to: b.location, t: 0.5)
             let v = toView(mid)
             let ax = CGFloat(d.dx), ay = CGFloat(d.dy)
@@ -605,24 +979,36 @@ final class PlanNSView: NSView {
         needsDisplay = true
     }
 
+    private var pickTolerance: Double { 8 / Double(scale) }
+
+    /// The snapped and constrained point for a click or the cursor.
+    private func inputPoint(for w: Point2D) -> Point2D {
+        guard let eng = engine else { return w }
+        if let s = currentSnap { return s.point }
+        return eng.constrain(w)
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let v = convert(event.locationInWindow, from: nil)
-        guard let doc = document, let cmd = commands else { return }
+        guard let doc = document, let cmd = commands, let eng = engine else { return }
         let w = toWorld(v)
+        let shift = event.modifierFlags.contains(.shift)
+        eng.shiftDown = shift
+        if event.modifierFlags.contains(.option) { panStart = v; panStartCenter = center; return }
         switch doc.viewState.tool {
         case .alignmentLayout(let id):
             if event.clickCount == 2 { cmd.finishLayout(); return }
-            cmd.addPI(to: id, at: w)
+            cmd.addPI(to: id, at: inputPoint(for: w))
         case .parcelLayout(let sid, let pid):
             if event.clickCount == 2 { cmd.finishLayout(); return }
-            cmd.addParcelVertex(siteID: sid, parcelID: pid, at: w)
+            cmd.addParcelVertex(siteID: sid, parcelID: pid, at: inputPoint(for: w))
         case .featureLineLayout(let sid, let lid, let surf):
-            if event.clickCount == 2 { cmd.finishLayout(close: event.modifierFlags.contains(.shift)); return }
-            cmd.addFeatureLineVertex(siteID: sid, lineID: lid, surfaceID: surf, at: w)
+            if event.clickCount == 2 { cmd.finishLayout(close: shift); return }
+            cmd.addFeatureLineVertex(siteID: sid, lineID: lid, surfaceID: surf, at: inputPoint(for: w))
         case .pipeLayout(let nid):
             if event.clickCount == 2 { cmd.finishLayout(); return }
-            cmd.addStructure(networkID: nid, at: w)
+            cmd.addStructure(networkID: nid, at: inputPoint(for: w))
         case .inquiry:
             var msg = String(format: "Inquiry: E %.3f N %.3f", w.easting, w.northing)
             if let (z, s) = doc.elevation(at: w) { msg += String(format: "  Z %.3f (%@)", z, s.name) }
@@ -632,51 +1018,208 @@ final class PlanNSView: NSView {
             for site in doc.project.sites { for p in site.parcels where p.contains(w) { msg += "  in \(p.name)" } }
             doc.viewState.log(msg)
         case .select:
-            dragStart = v; dragStartCenter = center
+            if let pr = eng.currentPrompt {
+                switch pr.kind {
+                case .point, .distance, .angle:
+                    eng.clickPoint(inputPoint(for: w))
+                case .pick:
+                    eng.clickObject(CommandSupport.hit(at: w, tolerance: pickTolerance, doc), at: w, shift: shift)
+                case .selection:
+                    if let hit = CommandSupport.hit(at: w, tolerance: pickTolerance, doc) { eng.clickObject(hit, at: w, shift: shift) }
+                    else { selectionDragStart = v; selectionDragCurrent = v }
+                default:
+                    break
+                }
+                return
+            }
+            // Idle: grips, object selection, window selection.
+            if let g = grip(at: v, doc) { hotGrip = g; gripCurrent = g.point; return }
+            if let hit = CommandSupport.hit(at: w, tolerance: pickTolerance, doc) {
+                if shift {
+                    if doc.viewState.selectedRefs.contains(hit) { doc.viewState.selectedRefs.removeAll { $0 == hit } } else { doc.viewState.selectedRefs.append(hit) }
+                } else {
+                    doc.viewState.selectedRefs = [hit]
+                }
+                doc.viewState.log(CommandSupport.describe(hit, doc))
+                return
+            }
+            selectionDragStart = v; selectionDragCurrent = v
         }
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        guard let eng = engine, let doc = document else { return }
+        if eng.isActive || !eng.inputText.isEmpty { eng.enter(); return }
+        let menu = NSMenu()
+        if let last = eng.recent.first { menu.addItem(withTitle: "Repeat \(last)", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = last }
+        if !eng.recent.isEmpty {
+            let recent = NSMenu()
+            for n in eng.recent { recent.addItem(withTitle: n, action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = n }
+            let item = NSMenuItem(title: "Recent Input", action: nil, keyEquivalent: "")
+            menu.addItem(item); menu.setSubmenu(recent, for: item)
+        }
+        menu.addItem(.separator())
+        if !doc.viewState.selectedRefs.isEmpty {
+            for n in ["ERASE", "MOVE", "COPY", "ROTATE", "SCALE", "MIRROR", "LIST"] { menu.addItem(withTitle: n.capitalized, action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = n }
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Deselect All", action: #selector(menuDeselect), keyEquivalent: "")
+        } else {
+            for n in ["LINE", "PLINE", "CIRCLE", "ARC", "RECTANG", "TEXT"] { menu.addItem(withTitle: n.capitalized, action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = n }
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Zoom Extents", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = "ZOOM"
+        for item in menu.items { item.target = self }
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    @objc private func menuRun(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        if name == "ZOOM" { document?.viewState.requestZoom(.extents); return }
+        engine?.run(name)
+    }
+
+    @objc private func menuDeselect() { document?.viewState.selectedRefs = [] }
+
+    override func otherMouseDown(with event: NSEvent) { panStart = convert(event.locationInWindow, from: nil); panStartCenter = center }
+    override func otherMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
+    override func otherMouseUp(with event: NSEvent) { panStart = nil }
+
     override func mouseDragged(with event: NSEvent) {
-        guard let start = dragStart else { return }
         let v = convert(event.locationInWindow, from: nil)
-        center = Point2D(x: dragStartCenter.x - (v.x - start.x) / scale, y: dragStartCenter.y - (v.y - start.y) / scale)
-        needsDisplay = true
+        if let start = panStart {
+            center = Point2D(x: panStartCenter.x - (v.x - start.x) / scale, y: panStartCenter.y - (v.y - start.y) / scale)
+            needsDisplay = true
+            return
+        }
+        if selectionDragStart != nil { selectionDragCurrent = v; needsDisplay = true; return }
+        if hotGrip != nil {
+            let w = toWorld(v)
+            updateSnap(at: w, base: hotGrip?.point)
+            gripCurrent = currentSnap?.point ?? (engine?.orthoMode == true ? orthoConstrained(w, base: hotGrip!.point) : w)
+            mouseWorld = w
+            document?.viewState.cursorWorld = gripCurrent
+            needsDisplay = true
+        }
+    }
+
+    private func orthoConstrained(_ p: Point2D, base b: Point2D) -> Point2D {
+        let v = p - b
+        return abs(v.dx) >= abs(v.dy) ? Point2D(x: p.x, y: b.y) : Point2D(x: b.x, y: p.y)
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard let start = dragStart else { return }
-        dragStart = nil
+        guard let doc = document, let eng = engine else { return }
         let v = convert(event.locationInWindow, from: nil)
-        if hypot(v.x - start.x, v.y - start.y) < 3 { select(at: v) }
+        if panStart != nil { panStart = nil; return }
+        if let g = hotGrip {
+            hotGrip = nil
+            if let cur = gripCurrent, cur.distance(to: g.point) > 1e-9 { commitGrip(g, to: cur) }
+            gripCurrent = nil
+            currentSnap = nil
+            needsDisplay = true
+            return
+        }
+        if let start = selectionDragStart {
+            selectionDragStart = nil; selectionDragCurrent = nil
+            let shift = event.modifierFlags.contains(.shift)
+            if hypot(v.x - start.x, v.y - start.y) < 3 {
+                // Plain click on empty space.
+                if eng.currentPrompt == nil {
+                    if !shift {
+                        doc.viewState.selectedRefs = []
+                        select(at: v)  // surfaces, pipes, corridors, gradings
+                    }
+                }
+                needsDisplay = true
+                return
+            }
+            let a = toWorld(start), b = toWorld(v)
+            let rect = Bounds2D(points: [a, b])!
+            let crossing = v.x < start.x
+            let refs = CommandSupport.refs(in: rect, crossing: crossing, doc)
+            eng.lastSelectionWindow = rect
+            if let pr = eng.currentPrompt, case .selection = pr.kind {
+                eng.addToSelection(refs, remove: shift)
+            } else {
+                if shift { for r in refs where !doc.viewState.selectedRefs.contains(r) { doc.viewState.selectedRefs.append(r) } }
+                else { doc.viewState.selectedRefs = refs }
+                doc.viewState.log("\(refs.count) object(s) selected (\(crossing ? "crossing" : "window")).")
+            }
+            needsDisplay = true
+        }
+    }
+
+    private func updateSnap(at w: Point2D, base: Point2D?) {
+        guard let doc = document, let eng = engine, eng.osnapEnabled else { currentSnap = nil; return }
+        currentSnap = CommandSupport.snap(near: w, tolerance: 10 / Double(scale), modes: eng.osnapModes, base: base, doc)
     }
 
     override func mouseMoved(with event: NSEvent) {
         let v = convert(event.locationInWindow, from: nil)
         let w = toWorld(v)
         mouseWorld = w
-        document?.viewState.cursorWorld = w
-        if document?.viewState.tool.isLayout == true { needsDisplay = true }
+        guard let doc = document, let eng = engine else { return }
+        var wantsSnap = doc.viewState.tool.isLayout
+        if let pr = eng.currentPrompt { switch pr.kind { case .point, .distance, .angle: wantsSnap = true; default: wantsSnap = false } }
+        if wantsSnap {
+            updateSnap(at: w, base: eng.currentBase ?? eng.lastPoint)
+            eng.cursor = inputPoint(for: w)
+        } else {
+            currentSnap = nil
+            eng.cursor = w
+        }
+        doc.viewState.cursorWorld = eng.cursor
+        if eng.isActive || wantsSnap || doc.viewState.tool.isLayout { needsDisplay = true }
     }
 
     override func mouseExited(with event: NSEvent) {
         document?.viewState.cursorWorld = nil
         mouseWorld = nil
+        currentSnap = nil
+        needsDisplay = true
     }
 
     override func keyDown(with event: NSEvent) {
-        guard let doc = document, let cmd = commands else { return }
+        guard let doc = document, let cmd = commands, let eng = engine else { return }
+        if doc.viewState.tool.isLayout {
+            switch event.keyCode {
+            case 36, 76: cmd.finishLayout(close: event.modifierFlags.contains(.shift))
+            case 53: cmd.cancelLayout()
+            case 51, 117: cmd.undoLastLayoutStep()
+            default: super.keyDown(with: event)
+            }
+            return
+        }
         switch event.keyCode {
         case 36, 76:  // Return / Enter
-            if doc.viewState.tool.isLayout { cmd.finishLayout(close: event.modifierFlags.contains(.shift)) } else { super.keyDown(with: event) }
+            eng.enter()
         case 53:  // Escape
-            if doc.viewState.tool.isLayout { cmd.cancelLayout() } else { doc.viewState.tool = .select; doc.viewState.selection = nil }
-        case 51, 117:  // Delete
-            if doc.viewState.tool.isLayout { cmd.undoLastLayoutStep() } else if let sel = doc.viewState.selection { cmd.delete(sel) }
+            if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.tool = .select }
+        case 51:  // Backspace
+            if !eng.inputText.isEmpty { eng.inputText.removeLast() }
+            else if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") }
+        case 117:  // Forward delete
+            if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") }
+        case 99:  // F3
+            eng.osnapEnabled.toggle(); eng.log("<Osnap \(eng.osnapEnabled ? "on" : "off")>")
+        case 100:  // F8
+            eng.orthoMode.toggle(); eng.log("<Ortho \(eng.orthoMode ? "on" : "off")>")
+        case 111:  // F12
+            eng.dynamicInput.toggle(); eng.log("<Dynamic input \(eng.dynamicInput ? "on" : "off")>")
+        case 49:  // Space: Enter, except while typing text.
+            if case .text = eng.currentPrompt?.kind { eng.inputText += " " } else if eng.inputText.isEmpty { eng.enter() } else { eng.submit() }
         default:
-            super.keyDown(with: event)
+            if let chars = event.characters, !chars.isEmpty, !event.modifierFlags.contains(.command), chars.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value != 127 }) {
+                eng.inputText += chars
+            } else {
+                super.keyDown(with: event)
+            }
         }
+        needsDisplay = true
     }
 
+    /// Legacy hit testing for objects that are not CAD-selectable (surfaces,
+    /// pipes, corridors, grading groups).
     private func select(at v: CGPoint) {
         guard let doc = document else { return }
         let w = toWorld(v)
@@ -684,47 +1227,29 @@ final class PlanNSView: NSView {
         let vs = doc.viewState
         var best: (Double, Selection)? = nil
         func consider(_ d: Double, _ s: Selection) { if d < tol, best == nil || d < best!.0 { best = (d, s) } }
-        // Points and structures first.
-        for p in doc.project.points { consider(p.location.plan.distance(to: w), .point(p.id)) }
         if vs.showPipeNetworks {
             for n in doc.project.pipeNetworks {
-                for s in n.structures { consider(max(0, s.location.distance(to: w) - s.diameter / 2), .structure(network: n.id, structure: s.id)) }
+                for p in n.pipes {
+                    guard let a = n.structure(id: p.startStructureID), let b = n.structure(id: p.endStructureID) else { continue }
+                    consider(max(0, PolygonGeometry.distance(from: w, toSegment: a.location, b.location) - p.outerDiameter / 2), .pipe(network: n.id, pipe: p.id))
+                }
             }
         }
-        if best == nil {
-            for a in doc.project.alignments {
-                let g = doc.cache.geometry(for: a)
-                if let so = g.stationOffset(of: w), abs(so.offset) < tol, so.station >= g.startingStation - tol, so.station <= g.endStation + tol {
-                    consider(abs(so.offset), .alignment(a.id))
-                }
-                for pi in a.pis where pi.location.distance(to: w) < tol { best = (0, .alignment(a.id)) }
-            }
-            if vs.showPipeNetworks {
-                for n in doc.project.pipeNetworks {
-                    for p in n.pipes {
-                        guard let a = n.structure(id: p.startStructureID), let b = n.structure(id: p.endStructureID) else { continue }
-                        consider(max(0, PolygonGeometry.distance(from: w, toSegment: a.location, b.location) - p.outerDiameter / 2), .pipe(network: n.id, pipe: p.id))
-                    }
+        if best == nil, vs.showFeatureLines {
+            for site in doc.project.sites {
+                for g in site.gradingGroups {
+                    let m = doc.cache.gradingModel(for: g, site: site, project: doc.project)
+                    for gm in m.gradings { consider(PolygonGeometry.distance(from: w, toPolyline: gm.daylight.map(\.plan), closed: gm.closed), .gradingGroup(site: site.id, group: g.id)) }
                 }
             }
-            if vs.showFeatureLines {
-                for site in doc.project.sites {
-                    for fl in site.featureLines { consider(PolygonGeometry.distance(from: w, toPolyline: fl.points.map(\.plan), closed: fl.closed), .featureLine(site: site.id, line: fl.id)) }
-                    for g in site.gradingGroups {
-                        let m = doc.cache.gradingModel(for: g, site: site, project: doc.project)
-                        for gm in m.gradings { consider(PolygonGeometry.distance(from: w, toPolyline: gm.daylight.map(\.plan), closed: gm.closed), .gradingGroup(site: site.id, group: g.id)) }
-                    }
-                }
-            }
-            if vs.showCorridors {
-                for c in doc.project.corridors {
-                    let m = doc.cache.corridorModel(for: c, project: doc.project)
-                    for fl in m.featureLines where fl.code != "Crown" { consider(PolygonGeometry.distance(from: w, toPolyline: fl.points.map(\.plan), closed: false), .corridor(c.id)) }
-                }
+        }
+        if best == nil, vs.showCorridors {
+            for c in doc.project.corridors {
+                let m = doc.cache.corridorModel(for: c, project: doc.project)
+                for fl in m.featureLines where fl.code != "Crown" { consider(PolygonGeometry.distance(from: w, toPolyline: fl.points.map(\.plan), closed: false), .corridor(c.id)) }
             }
         }
         if best == nil, vs.showParcels {
-            // Smallest parcel containing the point.
             var smallest: (Double, Selection)? = nil
             for site in doc.project.sites {
                 for p in site.parcels where p.contains(w) {
@@ -739,28 +1264,14 @@ final class PlanNSView: NSView {
             }
         }
         vs.selection = best?.1
-        if let b = best { vs.log(describe(b.1, in: doc)) }
+        if let b = best, let r = EntityRef(b.1) { vs.log(CommandSupport.describe(r, doc)) }
+        else if let b = best { vs.log(describe(b.1, in: doc)) }
     }
 
     private func describe(_ sel: Selection, in doc: ProjectDocument) -> String {
         switch sel {
-        case .point(let id):
-            guard let p = doc.project.points.first(where: { $0.id == id }) else { return "" }
-            return String(format: "COGO Point %d  E %.3f N %.3f Z %.3f  %@", p.number, p.easting, p.northing, p.elevation, p.rawDescription)
         case .surface(let id): return "Surface \(doc.surface(id)?.name ?? "")"
-        case .alignment(let id):
-            guard let a = doc.alignment(id) else { return "" }
-            return String(format: "Alignment %@  length %.3f", a.name, doc.cache.geometry(for: a).length)
-        case .parcel(let sid, let pid):
-            guard let p = doc.site(sid)?.parcels.first(where: { $0.id == pid }) else { return "" }
-            return String(format: "Parcel %@  area %.2f  perimeter %.2f", p.name, p.area, p.perimeter)
-        case .featureLine(let sid, let lid):
-            guard let f = doc.site(sid)?.featureLine(id: lid) else { return "" }
-            return String(format: "Feature line %@  %d points  length %.2f", f.name, f.points.count, f.length)
         case .corridor(let id): return "Corridor \(doc.corridor(id)?.name ?? "")"
-        case .structure(let nid, let sid):
-            guard let s = doc.pipeNetwork(nid)?.structure(id: sid) else { return "" }
-            return String(format: "Structure %@  rim %.3f  sump %.3f", s.name, s.rimElevation, s.sumpElevation)
         case .pipe(let nid, let pid):
             guard let n = doc.pipeNetwork(nid), let p = n.pipe(id: pid) else { return "" }
             return String(format: "Pipe %@  Ø%.3f  L %.2f  slope %.2f%%", p.name, p.innerDiameter, PipeGeometry.length(p, in: n) ?? 0, PipeGeometry.slopePercent(p, in: n) ?? 0)

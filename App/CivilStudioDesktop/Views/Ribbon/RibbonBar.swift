@@ -95,16 +95,121 @@ struct RibbonBar: View {
             RibbonButton("3D Model", system: "cube", large: true) { viewState.modelLayout = viewState.modelLayout == .plan ? .planAndModel : .plan }
             RibbonButton("Zoom Extents", system: "arrow.up.left.and.down.right.magnifyingglass", large: true) { commands.zoomExtents() }
         }
+        drawPanel
+        modifyPanel
+        layersPanel
+    }
+
+    /// Home ▸ Draw (AutoCAD draw commands plus the Civil 3D Lines/Curves and Points entries).
+    @ViewBuilder private var drawPanel: some View {
+        RibbonPanel("Draw") {
+            RibbonButton("Line", system: "line.diagonal", large: true) { commands.run("LINE") }
+            RibbonButton("Polyline", system: "scribble.variable", large: true) { commands.run("PLINE") }
+            RibbonButton("Circle", system: "circle", large: true) { commands.run("CIRCLE") }
+            RibbonButton("Arc", system: "circle.lefthalf.filled", large: true) { commands.run("ARC") }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Rectangle", system: "rectangle") { commands.run("RECTANG") }
+                RibbonButton("Polygon", system: "pentagon") { commands.run("POLYGON") }
+                RibbonButton("Text", system: "textformat") { commands.run("TEXT") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Point", system: "plus.circle") { commands.run("POINT") }
+                RibbonButton("Construction Line", system: "line.horizontal.3") { commands.run("XLINE") }
+                RibbonButton("Divide / Measure", system: "ruler") { commands.run("DIVIDE") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Create Points", system: "smallcircle.filled.circle") { commands.run("CREATEPOINT") }
+                RibbonButton("Curve Between Two Lines", system: "point.topleft.down.to.point.bottomright.curvepath") { commands.run("FILLET") }
+                RibbonButton("Line by Bearing ('BD)", system: "location.north.line") { commands.run("LINE"); document.engine.inputText = "'BD"; document.engine.submit() }
+            }
+        }
+    }
+
+    /// Home ▸ Modify (AutoCAD modify commands).
+    @ViewBuilder private var modifyPanel: some View {
+        RibbonPanel("Modify") {
+            RibbonButton("Move", system: "arrow.up.and.down.and.arrow.left.and.right", large: true) { commands.run("MOVE") }
+            RibbonButton("Copy", system: "doc.on.doc", large: true) { commands.run("COPY") }
+            RibbonButton("Rotate", system: "rotate.right", large: true) { commands.run("ROTATE") }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Stretch", system: "arrow.left.and.right") { commands.run("STRETCH") }
+                RibbonButton("Mirror", system: "arrow.left.and.right.righttriangle.left.righttriangle.right") { commands.run("MIRROR") }
+                RibbonButton("Scale", system: "arrow.up.left.and.arrow.down.right") { commands.run("SCALE") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Trim", system: "scissors") { commands.run("TRIM") }
+                RibbonButton("Extend", system: "arrow.right.to.line") { commands.run("EXTEND") }
+                RibbonButton("Offset", system: "square.on.square") { commands.run("OFFSET") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Fillet", system: "point.topleft.down.to.point.bottomright.curvepath.fill") { commands.run("FILLET") }
+                RibbonButton("Chamfer", system: "triangle.lefthalf.filled") { commands.run("CHAMFER") }
+                RibbonButton("Array", system: "square.grid.3x3") { commands.run("ARRAY") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Erase", system: "eraser") { commands.run("ERASE") }
+                RibbonButton("Explode", system: "burst") { commands.run("EXPLODE") }
+                RibbonButton("Join", system: "link") { commands.run("JOIN") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Break", system: "scissors.badge.ellipsis") { commands.run("BREAK") }
+                RibbonButton("Lengthen", system: "arrow.left.and.line.vertical.and.arrow.right") { commands.run("LENGTHEN") }
+                RibbonButton("Edit Polyline", system: "pencil.and.outline") { commands.run("PEDIT") }
+            }
+        }
+    }
+
+    /// Home ▸ Layers.
+    @ViewBuilder private var layersPanel: some View {
+        RibbonPanel("Layers") {
+            VStack(alignment: .leading, spacing: 4) {
+                Picker("", selection: Binding(get: { document.project.currentLayer }, set: { v in document.mutate("Set Current Layer") { $0.currentLayer = v } })) {
+                    ForEach(document.project.layers.filter { !$0.isFrozen }) { l in
+                        HStack { RoundedRectangle(cornerRadius: 2).fill(Color(nsColor: CodeColors.aci(l.color))).frame(width: 10, height: 10); Text(l.name) }.tag(l.name)
+                    }
+                }.labelsHidden().frame(width: 150)
+                RibbonButton("Layer Properties", system: "square.3.layers.3d.down.right") { commands.present(.layerProperties) }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Off", system: "lightbulb.slash") { commands.run("LAYOFF") }
+                RibbonButton("Isolate", system: "square.stack.3d.up") { commands.run("LAYISO") }
+                RibbonButton("Freeze", system: "snowflake") { commands.run("LAYFRZ") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Make Current", system: "checkmark.circle") { commands.run("LAYMCUR") }
+                RibbonButton("Turn All On", system: "lightbulb") { commands.run("LAYON") }
+                RibbonButton("Unisolate / Thaw", system: "square.stack.3d.down.right") { commands.run("LAYUNISO"); commands.run("LAYTHW") }
+            }
+        }
     }
 
     @ViewBuilder private var insertPanels: some View {
         RibbonPanel("Import") {
             RibbonButton("LandXML", system: "doc.badge.arrow.up", large: true) { commands.importLandXML() }
             RibbonButton("Points from File", system: "square.and.arrow.down", large: true) { commands.importPoints() }
+            RibbonButton("DXF", system: "doc.richtext", large: true) { commands.importDXF() }
         }
     }
 
     @ViewBuilder private var modifyPanels: some View {
+        modifyPanel
+        RibbonPanel("Edit Geometry") {
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Insert PI", system: "plus.diamond") { commands.run("INSERTPI") }
+                RibbonButton("Delete PI", system: "minus.diamond") { commands.run("DELETEPI") }
+                RibbonButton("Reverse", system: "arrow.uturn.backward") { commands.run("REVERSE") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Break", system: "scissors.badge.ellipsis") { commands.run("BREAK") }
+                RibbonButton("Join", system: "link") { commands.run("JOIN") }
+                RibbonButton("Stepped Offset", system: "square.on.square") { commands.run("OFFSET") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Feature Lines from Objects", system: "scribble") { commands.run("FEATURELINEFROMOBJECTS") }
+                RibbonButton("Parcel from Objects", system: "square.dashed") { commands.run("PARCELFROMOBJECTS") }
+                RibbonButton("Alignment from Objects", system: "point.topleft.down.to.point.bottomright.curvepath") { commands.run("ALIGNMENTFROMOBJECTS") }
+            }
+        }
         RibbonPanel("Ground Data") {
             RibbonButton("Rebuild Surface", system: "arrow.triangle.2.circlepath", large: true) {
                 if let id = viewState.selection?.surfaceID { commands.rebuildSurface(id) }
@@ -189,6 +294,7 @@ struct RibbonBar: View {
     @ViewBuilder private var outputPanels: some View {
         RibbonPanel("Export") {
             RibbonButton("Export to LandXML", system: "square.and.arrow.up", large: true) { commands.exportLandXML() }
+            RibbonButton("Export to DXF", system: "doc.richtext", large: true) { commands.exportDXF() }
             RibbonButton("Export Points", system: "list.number", large: true) { commands.exportPoints() }.disabled(!hasPoints)
         }
     }

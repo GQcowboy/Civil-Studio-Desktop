@@ -8,6 +8,8 @@ import CivilCore
 ///   civilstudio import <file.xml|points.txt> [more inputs…] -o out.civilstudio [--surface NAME] [--metric|--imperial]
 ///   civilstudio info <file.civilstudio|file.xml>
 ///   civilstudio export-landxml <file.civilstudio> -o out.xml
+///   civilstudio export-dxf <file.civilstudio> -o out.dxf [--surfaces]
+///   civilstudio import-dxf <file.dxf> [-o out.civilstudio]
 ///   civilstudio build-sample <file.civilstudio> -o out.civilstudio
 ///       adds an assembly, corridor, parcels, graded pad and pipe network to a
 ///       drawing that already has a surface and an alignment (demo/verification)
@@ -18,7 +20,7 @@ func fail(_ msg: String) -> Never {
 }
 
 var args = Array(CommandLine.arguments.dropFirst())
-guard let command = args.first else { fail("usage: civilstudio import|info|export-landxml|build-sample …") }
+guard let command = args.first else { fail("usage: civilstudio import|info|export-landxml|export-dxf|import-dxf|build-sample …") }
 args.removeFirst()
 
 func option(_ name: String) -> String? {
@@ -48,6 +50,14 @@ func load(into project: inout Project, url: URL) {
         } catch { fail("LandXML read failed: \(error.localizedDescription)") }
     } else if ext == "civilstudio" {
         do { project = try ProjectCodec.decode(Data(contentsOf: url)) } catch { fail("Cannot read project: \(error.localizedDescription)") }
+    } else if ext == "dxf" {
+        do {
+            let r = try DXFReader.read(url: url)
+            if let u = r.unit, project.bounds == nil { project.linearUnit = u }
+            for l in r.layers where project.layer(named: l.name) == nil { project.layers.append(l) }
+            for e in r.entities { project.ensureLayer(e.layer); project.entities.append(e) }
+            print("\(url.lastPathComponent): \(r.entities.count) entities, \(r.layers.count) layers" + (r.warnings.isEmpty ? "" : "\n  " + r.warnings.joined(separator: "\n  ")))
+        } catch { fail("DXF read failed: \(error)") }
     } else {
         guard let data = try? Data(contentsOf: url) else { fail("Cannot read \(url.path)") }
         let text = String(decoding: data, as: UTF8.self)
@@ -88,6 +98,9 @@ case "info":
     load(into: &project, url: URL(fileURLWithPath: path))
     print("Units: \(project.linearUnit.rawValue)")
     print("Points: \(project.points.count)")
+    print("Layers: \(project.layers.count) (current \(project.currentLayer)); entities: \(project.entities.count)")
+    let byType = Dictionary(grouping: project.entities, by: \.typeName).mapValues(\.count)
+    for (t, n) in byType.sorted(by: { $0.key < $1.key }) { print("  \(t): \(n)") }
     for s in project.surfaces {
         if let st = s.statistics() {
             print(String(format: "Surface %@: %d pts, %d tris, z %.3f–%.3f, 2D area %.1f", s.name, st.pointCount, st.triangleCount, st.minimumElevation, st.maximumElevation, st.area2D))
@@ -126,6 +139,24 @@ case "export-landxml":
     load(into: &project, url: URL(fileURLWithPath: path))
     do { try LandXMLWriter.write(project: project).write(to: URL(fileURLWithPath: output)) } catch { fail("Write failed: \(error.localizedDescription)") }
     print("Wrote \(output)")
+
+case "export-dxf":
+    guard let input = args.first, let output = option("-o") else { fail("usage: civilstudio export-dxf <file.civilstudio> -o out.dxf [--surfaces]") }
+    var project = Project()
+    load(into: &project, url: URL(fileURLWithPath: input))
+    var opts = DXFWriter.Options()
+    opts.includeSurfaces = flag("--surfaces")
+    do { try DXFWriter.write(project: project, options: opts).write(toFile: output, atomically: true, encoding: .utf8) } catch { fail("Write failed: \(error.localizedDescription)") }
+    print("Wrote \(output)")
+
+case "import-dxf":
+    guard let input = args.first else { fail("usage: civilstudio import-dxf <file.dxf> [-o out.civilstudio]") }
+    var project = Project(name: URL(fileURLWithPath: input).deletingPathExtension().lastPathComponent)
+    load(into: &project, url: URL(fileURLWithPath: input))
+    if let output = option("-o") {
+        do { try ProjectCodec.encode(project).write(to: URL(fileURLWithPath: output)) } catch { fail("Write failed: \(error.localizedDescription)") }
+        print("Wrote \(output)")
+    }
 
 case "build-sample":
     guard let path = args.first else { fail("build-sample: missing project") }
@@ -191,8 +222,21 @@ case "build-sample":
         net.appendStructure(at: loc, rim: rim)
     }
     project.pipeNetworks.append(net)
+    // Plain AutoCAD entities: a lot-line layer with a rectangle, a circle, text and an arc.
+    project.ensureLayer("C-PROP-LINE", color: 2)
+    project.ensureLayer("C-ANNO-TEXT", color: 7)
+    if let b = project.bounds {
+        let o = Point2D(x: b.minX + b.width * 0.1, y: b.minY + b.height * 0.1)
+        let w = b.width * 0.12, h = b.height * 0.08
+        let rect = [o, Point2D(x: o.x + w, y: o.y), Point2D(x: o.x + w, y: o.y + h), Point2D(x: o.x, y: o.y + h)]
+        project.addEntity(.polyline(vertices: rect.map { PolylineVertex($0) }, closed: true), layer: "C-PROP-LINE")
+        project.addEntity(.circle(center: Point2D(x: o.x + w / 2, y: o.y + h / 2), radius: min(w, h) * 0.3), layer: "C-PROP-LINE")
+        project.addEntity(.line(start: o, end: Point2D(x: o.x + w, y: o.y + h)), layer: "C-PROP-LINE", color: 1)
+        project.addEntity(.arc(center: Point2D(x: o.x + w * 1.4, y: o.y + h / 2), radius: h * 0.4, startAngle: 0, endAngle: .pi), layer: "C-PROP-LINE")
+        project.addEntity(.text(insertion: Point2D(x: o.x, y: o.y - h * 0.3), height: h * 0.12, rotation: 0, value: "LOT 1  (drawn with LINE/PLINE/CIRCLE)"), layer: "C-ANNO-TEXT")
+    }
     do { try ProjectCodec.encode(project).write(to: URL(fileURLWithPath: output)) } catch { fail("Write failed: \(error.localizedDescription)") }
-    print("Wrote \(output): corridor, \(project.sites[si].parcels.count) parcels, graded pad, \(net.structures.count) structures")
+    print("Wrote \(output): corridor, \(project.sites[si].parcels.count) parcels, graded pad, \(net.structures.count) structures, \(project.entities.count) entities")
 
 default:
     fail("unknown command \(command)")

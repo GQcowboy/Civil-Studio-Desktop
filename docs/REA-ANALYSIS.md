@@ -140,6 +140,38 @@ the stock .NET ones, parcels are stored as closed figures rather than a
 segment topology, pipe parts are circular only, and gradings grade the whole
 feature line on one side.
 
+### Third slice: AutoCAD drawing and editing commands
+
+Civil 3D is AutoCAD underneath, so its users spend much of their time in
+plain CAD commands. The CUIx evidence (`docs/evidence/ribbon-map.json`) lists
+the Home ▸ **Draw**, **Modify** and **Layers** panels with 70+ buttons, the
+Modify ▸ **Edit Geometry** / **Edit Elevations** panels for feature lines, and
+3,187 command macros with their help strings (`^C^C_line` "Creates straight
+line segments", `^C^C_trim` "Trims objects to meet the edges of other
+objects", `^C^C_AeccInsertFeaturePI`, `'BD`/`'AD`/`'ZD`/`'DD`/`'NE`/`'SO`
+transparent commands…). The third slice recreates that command layer:
+
+| Civil 3D / AutoCAD | Civil Studio Desktop (third slice) |
+| --- | --- |
+| Command line (`AeccCommandLineCommandToggleButton`), command history, `acad.pgp` aliases, dynamic prompts with `[Options]` and `<defaults>`, right-click = Enter, autocomplete | `CommandEngine` + `CommandLineView`: prompt state machine (`Prompt` kinds point/distance/angle/integer/real/text/selection/pick/keyword), keyword matching, aliases (`L`, `PL`, `C`, `A`, `REC`, `POL`, `M`, `CO`, `RO`, `SC`, `MI`, `O`, `TR`, `EX`, `F`, `CHA`, `BR`, `J`, `X`, `LEN`, `S`, `AR`, `AL`, `PE`, `MA`, `DI`, `AA`, `LI`, `LA`, `Z`, `P`, `U`…), history pane, recent-commands menu, `?`/HELP |
+| Coordinate entry: `x,y`, `@dx,dy`, `@d<ang`, direct distance entry, ORTHO (F8), object snaps (F3), dynamic input (F12) | Same syntax in `CommandEngine.parse`; `CommandSupport.snap` with END/MID/CEN/NOD/QUA/INT/PER/TAN/NEA markers (AutoSnap glyphs), Drafting Settings sheet, status-bar toggles |
+| Civil 3D transparent commands `'BD 'AD 'ZD 'DD 'NE 'SO 'PN 'PA 'PO` (point filters inside any point prompt) | `TransparentPointEntry`: nested prompts that resolve to a point for the running command (quadrant bearings in DDD.MMSS, azimuths, deflections from the previous direction, station/offset along the context alignment, COGO point number/name/object) |
+| `AcDbLine`, `AcDbPolyline` (bulges), `AcDbCircle`, `AcDbArc`, `AcDbPoint`, `AcDbText`, `AcDbXline`, `AcDbRay`; `AcDbLayerTableRecord` (on/freeze/lock, ACI colour, linetype) | `DrawingEntity`/`EntityGeometry`, `Layer`, `ACIPalette`, `Project.entities`/`layers`/`currentLayer` (format 3) |
+| Draw: LINE, PLINE (Arc/Line/Close/Undo), CIRCLE (3P/2P/Ttr/Diameter), ARC (3P, Center, End/Radius, Angle), RECTANG (Fillet, Dimensions), POLYGON (Inscribed/Circumscribed/Edge), POINT, TEXT/DTEXT, XLINE, RAY, DIVIDE, MEASURE; `AeccCreatePointManual` | `CadCommandsDraw.swift` with live previews (rubber band, ghost entity, distance/bearing label) |
+| Modify: ERASE, MOVE, COPY (multiple), ROTATE (Copy/Reference), SCALE (Copy/Reference), MIRROR, OFFSET (Through), TRIM / EXTEND (Return = all edges, Shift swaps), FILLET (Radius/Polyline/Trim/Multiple, `AeccCurveBetweenTwoLines`), CHAMFER, BREAK, BREAKATPOINT, JOIN, EXPLODE, LENGTHEN (DElta/Percent/Total/DYnamic, `AeccLineExtension`), STRETCH (crossing window), ARRAY (rectangular/polar), ALIGN, REVERSE, PEDIT (Close/Open/Join/Decurve/Reverse/Fillet), MATCHPROP; Edit Geometry: `AeccInsertFeaturePI`, `AeccDeleteFeaturePI`, `AeccBreakFeatures`, `AeccJoinFeatures`, `AeccReverseFeature`, `AeccOffsetFeature` (Stepped Offset), `AeccReverseAlignDirection`; Create Offset Alignment | `EntityEditing` (CivilCore: offset, trim, extend, fillet, chamfer, break, join, explode, lengthen, divide/measure, PEDIT) on `CurveSegment` chains so lines, arcs, circles and polylines behave alike; `CadCommandsModify.swift` applies them to selections mixing entities and Civil 3D objects (COGO points, parcels, feature lines, alignments and structures move/copy/rotate/scale/mirror/stretch/array; feature lines break/join/offset/reverse; alignments offset into `Offset` alignments and reverse; Insert/Delete PI on polylines, parcels, feature lines and alignments) |
+| Noun-verb selection (PICKFIRST), window/crossing, ALL/Last/Previous, Shift to remove, grips (vertex, move, radius, arc end/mid) | `ViewState.selectedRefs`, `CommandSupport.hit`/`refs(in:)`, `PlanNSView` grip editing with snap and ortho |
+| Inquiry: DIST, AREA (Object), ID, LIST | `CadCommandsUtility.swift`; DIST and ID also report surface elevation, grade and station/offset |
+| Layers: LAYER (Layer Properties Manager), `-LAYER`, LAYMCUR, LAYOFF, LAYISO, LAYUNISO, LAYFRZ, LAYTHW, LAYON, LAYLCK, LAYULK, LAYCUR, LAYMCH, LAYDEL; Home ▸ Layers panel | `LayerPropertiesSheet`, layer commands, current-layer picker, locked layers excluded from picking and drawn faded |
+| View: ZOOM (All/Center/Extents/Previous/Window/Object/scale), PAN, REGEN, U/UNDO/REDO, SELECT, PROPERTIES, OSNAP/DSETTINGS, ORTHO | `ZoomRequest` handled by the plan canvas; one undo step per command (`ProjectDocument` transactions) |
+| `Create Feature Lines from Objects`, `Create Parcel from Objects`, `Create Alignment from Objects` (ribbon split buttons) | `FEATURELINEFROMOBJECTS`, `PARCELFROMOBJECTS`, `ALIGNMENTFROMOBJECTS` (polyline arcs become alignment curves with their PI and radius) |
+| DXFIN / DXFOUT (`AcDgnIO`-style interchange) | `DXFWriter` (R12 AC1009: LAYER/LTYPE tables, LINE, POLYLINE/VERTEX with bulges, CIRCLE, ARC, POINT, TEXT, XLINE, RAY; COGO points, parcels, feature lines (3D polylines), alignments and optionally surfaces as 3DFACE) and `DXFReader` (R12–2018 codes: LINE, LWPOLYLINE, POLYLINE, CIRCLE, ARC, POINT, TEXT, MTEXT, XLINE, RAY, SPLINE/ELLIPSE approximated, `$INSUNITS`) |
+
+Simplifications relative to AutoCAD: no blocks, hatches, dimensions, splines
+or MTEXT formatting; one text style; linetypes are five fixed patterns; FILLET
+of a polyline rounds every corner (no per-vertex pick); TRIM/EXTEND of Civil 3D
+objects is limited to the feature-line commands; undo is one step per command
+(no partial UNDO inside a command).
+
 Still deferred: pressure networks, survey database, labels/styles system,
 plan production (sheets, view frames), intersections and superelevation,
-DWG I/O.
+DWG I/O, blocks, hatches and dimensions.

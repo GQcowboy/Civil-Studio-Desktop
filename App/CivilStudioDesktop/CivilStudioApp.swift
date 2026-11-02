@@ -13,6 +13,8 @@ struct CivilStudioApp: App {
             CommandGroup(after: .importExport) {
                 ImportExportMenu()
             }
+            CommandMenu("Draw") { DrawMenu() }
+            CommandMenu("Modify") { ModifyMenu() }
             CommandMenu("Civil") {
                 CivilMenu()
             }
@@ -29,8 +31,12 @@ struct ImportExportMenu: View {
             .disabled(document == nil)
         Button("Import LandXML…") { document?.commands.importLandXML() }
             .disabled(document == nil)
+        Button("Import DXF…") { document?.commands.importDXF() }
+            .disabled(document == nil)
         Divider()
         Button("Export to LandXML…") { document?.commands.exportLandXML() }
+            .disabled(document == nil)
+        Button("Export to DXF…") { document?.commands.exportDXF() }
             .disabled(document == nil)
         Button("Export Points…") { document?.commands.exportPoints() }
             .disabled(document == nil || (document?.project.points.isEmpty ?? true))
@@ -63,5 +69,58 @@ struct CivilMenu: View {
         Picker("Model Viewports", selection: Binding(get: { document?.viewState.modelLayout ?? .plan }, set: { document?.viewState.modelLayout = $0 })) {
             ForEach(ModelLayout.allCases) { Text($0.rawValue).tag($0) }
         }.disabled(document == nil)
+    }
+}
+
+/// AutoCAD Draw menu.
+struct DrawMenu: View {
+    @FocusedObject private var document: ProjectDocument?
+
+    private func item(_ title: String, _ command: String, _ key: KeyEquivalent? = nil) -> some View {
+        let b = Button(title) { document?.engine.run(command) }.disabled(document == nil)
+        return Group { if let k = key { b.keyboardShortcut(k, modifiers: [.command, .option]) } else { b } }
+    }
+
+    var body: some View {
+        item("Line", "LINE", "l")
+        item("Polyline", "PLINE", "p")
+        item("Circle", "CIRCLE", "c")
+        item("Arc", "ARC", "a")
+        item("Rectangle", "RECTANG", "r")
+        item("Polygon", "POLYGON")
+        item("Point", "POINT")
+        item("Text", "TEXT", "t")
+        item("Construction Line", "XLINE")
+        item("Ray", "RAY")
+        Divider()
+        item("Divide", "DIVIDE")
+        item("Measure", "MEASURE")
+        Divider()
+        item("Create COGO Points (manual)", "CREATEPOINT")
+        item("Feature Lines from Objects", "FEATURELINEFROMOBJECTS")
+        item("Parcel from Objects", "PARCELFROMOBJECTS")
+        item("Alignment from Objects", "ALIGNMENTFROMOBJECTS")
+        Divider()
+        Button("Layer Properties…") { document?.commands.present(.layerProperties) }.disabled(document == nil)
+        Button("Drafting Settings…") { document?.commands.present(.draftingSettings) }.disabled(document == nil)
+    }
+}
+
+/// AutoCAD Modify menu.
+struct ModifyMenu: View {
+    @FocusedObject private var document: ProjectDocument?
+
+    private func item(_ title: String, _ command: String) -> some View {
+        Button(title) { document?.engine.run(command) }.disabled(document == nil)
+    }
+
+    var body: some View {
+        item("Erase", "ERASE"); item("Move", "MOVE"); item("Copy", "COPY"); item("Rotate", "ROTATE"); item("Scale", "SCALE"); item("Mirror", "MIRROR"); item("Stretch", "STRETCH"); item("Align", "ALIGN"); item("Array…", "ARRAY")
+        Divider()
+        item("Offset", "OFFSET"); item("Trim", "TRIM"); item("Extend", "EXTEND"); item("Fillet", "FILLET"); item("Chamfer", "CHAMFER"); item("Break", "BREAK"); item("Break at Point", "BREAKATPOINT"); item("Join", "JOIN"); item("Explode", "EXPLODE"); item("Lengthen", "LENGTHEN"); item("Reverse", "REVERSE"); item("Edit Polyline", "PEDIT")
+        Divider()
+        item("Insert PI", "INSERTPI"); item("Delete PI", "DELETEPI")
+        Divider()
+        item("Match Properties", "MATCHPROP"); item("List", "LIST"); item("Distance", "DIST"); item("Area", "AREA"); item("ID Point", "ID")
     }
 }
