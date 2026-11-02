@@ -21,6 +21,11 @@ public struct Project: Codable, Hashable, Sendable {
     public var structureCatalog: StructureCatalog
     /// Description keys (feature code management) applied to survey points.
     public var descriptionKeys: [DescriptionKey]
+    /// Where the drawing is on the Earth (Set Location), for background maps.
+    public var geoLocation: GeoLocation?
+    /// Background map source name and opacity (see the app's MapSource).
+    public var backgroundMap: String
+    public var mapOpacity: Double
     /// AutoCAD layers (layer "0" always exists).
     public var layers: [Layer]
     public var currentLayer: String
@@ -42,13 +47,16 @@ public struct Project: Codable, Hashable, Sendable {
         self.pipeCatalog = .stock(metric: linearUnit.isMetric)
         self.structureCatalog = .stock(metric: linearUnit.isMetric)
         self.descriptionKeys = DescriptionKey.stock()
+        self.geoLocation = nil
+        self.backgroundMap = "None"
+        self.mapOpacity = 0.8
         self.layers = [Layer.zero()]
         self.currentLayer = "0"
         self.entities = []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, layers, currentLayer, entities
+        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -68,6 +76,9 @@ public struct Project: Codable, Hashable, Sendable {
         pipeCatalog = try c.decodeIfPresent(PipeCatalog.self, forKey: .pipeCatalog) ?? .stock(metric: linearUnit.isMetric)
         structureCatalog = try c.decodeIfPresent(StructureCatalog.self, forKey: .structureCatalog) ?? .stock(metric: linearUnit.isMetric)
         descriptionKeys = try c.decodeIfPresent([DescriptionKey].self, forKey: .descriptionKeys) ?? DescriptionKey.stock()
+        geoLocation = try c.decodeIfPresent(GeoLocation.self, forKey: .geoLocation)
+        backgroundMap = try c.decodeIfPresent(String.self, forKey: .backgroundMap) ?? "None"
+        mapOpacity = try c.decodeIfPresent(Double.self, forKey: .mapOpacity) ?? 0.8
         layers = try c.decodeIfPresent([Layer].self, forKey: .layers) ?? [Layer.zero()]
         if !layers.contains(where: { $0.name == "0" }) { layers.insert(Layer.zero(), at: 0) }
         currentLayer = try c.decodeIfPresent(String.self, forKey: .currentLayer) ?? "0"

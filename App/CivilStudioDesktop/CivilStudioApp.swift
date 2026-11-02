@@ -74,6 +74,8 @@ struct CivilMenu: View {
         Button("Description Keys…") { document?.commands.present(.descriptionKeys) }.disabled(document == nil)
         Button("COGO Inverse") { document?.commands.run("COGOINVERSE") }.disabled(document == nil)
         Divider()
+        Button("Set Location (Background Map)…") { document?.commands.present(.setLocation) }.disabled(document == nil)
+        Divider()
         Button("Create Alignment…") { document?.commands.present(.createAlignment) }.disabled(document == nil)
         Button("Create Surface Profile…") { document?.commands.present(.createSurfaceProfile) }.disabled(document == nil)
         Button("Profile Creation Tools…") { document?.commands.present(.createLayoutProfile) }.disabled(document == nil)

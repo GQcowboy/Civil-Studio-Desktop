@@ -10,7 +10,7 @@ enum SheetKind: Identifiable {
     case layerProperties, draftingSettings
     case elevationEditor(site: UUID, line: UUID), superlinesFromObjects
     case pipeRunElevations(network: UUID, run: UUID), pipeCatalog, structureCatalog, takeoff
-    case createPointGroup, descriptionKeys
+    case createPointGroup, descriptionKeys, setLocation
 
     var id: String {
         switch self {
@@ -42,6 +42,7 @@ enum SheetKind: Identifiable {
         case .takeoff: return "takeoff"
         case .createPointGroup: return "createPointGroup"
         case .descriptionKeys: return "descriptionKeys"
+        case .setLocation: return "setLocation"
         }
     }
 }
@@ -241,6 +242,23 @@ final class AppCommands: ObservableObject {
             vs.log("Exported IFC4 to \(url.lastPathComponent): \(project.pipeNetworks.reduce(0) { $0 + $1.runs.count }) pipe runs and \(project.pipeNetworks.reduce(0) { $0 + $1.structures.count }) structures in metres.")
         } catch { vs.log("Export failed: \(error.localizedDescription)") }
     }
+
+    /// Set Location: stores the coordinate system and background map choice.
+    func setLocation(_ geo: GeoLocation, map: MapSource, opacity: Double) {
+        document.mutate("Set Location") { p in p.geoLocation = geo; p.backgroundMap = map.rawValue; p.mapOpacity = opacity }
+        let c = project.bounds?.center
+        let ll = c.map { geo.toLatLon($0, unit: project.linearUnit) }
+        vs.log("Location set: \(geo.summary)\(ll.map { String(format: "; drawing centre at %.6f, %.6f", $0.lat, $0.lon) } ?? ""). Background map: \(map.rawValue).")
+        vs.redrawTick += 1
+    }
+
+    func setBackgroundMap(_ map: MapSource) {
+        document.mutate("Background Map") { $0.backgroundMap = map.rawValue }
+        if map != .none, project.geoLocation == nil { vs.log("Set the drawing's location first (Set Location) so the map can be placed."); present(.setLocation) }
+        vs.redrawTick += 1
+    }
+
+    func setMapOpacity(_ v: Double) { document.mutate("Map Opacity") { $0.mapOpacity = max(0.05, min(1, v)) }; vs.redrawTick += 1 }
 
     func exportDXF() {
         let panel = NSSavePanel()

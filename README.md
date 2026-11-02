@@ -173,6 +173,32 @@ group as points are created or imported, and Apply Keys (`APPLYDESCKEYS`) for
 existing points. Points draw in their layer's colour and label with the full
 description. The Civil menu lists the same commands.
 
+## Background maps
+
+Set Location (Insert ▸ Location, View ▸ Background Map, Civil ▸ Set Location)
+tells the drawing where it is: a **local** system (a drawing point with its
+latitude/longitude and the drawing's north rotation, for site drawings in
+assumed coordinates), **UTM** (zone and hemisphere), **Transverse Mercator** or
+**Lambert Conformal Conic** with the zone's parameters (state plane zones; false
+easting/northing in the drawing's unit, WGS84/NAD83). The plan view then streams
+**Web Mercator tiles** under the drawing: Esri World Imagery, Esri Streets or
+Topographic, OpenStreetMap, USGS Imagery or USGS Topo, at the zoom matching the
+view scale, warped through the coordinate system, with an opacity slider,
+attribution, and a disk cache in ~/Library/Caches. The location and map choice
+save with the drawing.
+
+## Multifunctional grips
+
+Grips work like AutoCAD's: hover one to see its modes, drag for the default,
+press ⌃ while dragging to switch, or right-click the grip for the menu. Line
+and arc endpoints offer **Stretch** and **Lengthen** (the end moves along the
+line's direction; the dynamic readout shows the new length and the change).
+Polyline vertices offer Stretch Vertex, Add Vertex and Remove Vertex; the
+new diamond grips at segment midpoints offer Stretch Segment, Add Vertex and
+Convert to Arc (drag the midpoint to set the bulge) or Convert to Line.
+Superlines and pipe runs get the same vertex and midpoint grips (Add Vertex
+interpolates the elevation). Esc cancels a grip picked from the menu.
+
 ## Pipe networks
 
 Pipe networks work the way you draw them, not the way Civil 3D's structure-to-
@@ -246,7 +272,8 @@ PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
 first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
 `@wheel3d` does the same in the 3D model view; `@surface name` creates a surface from the
-selection; `@wait` lets the UI render before the
+selection; `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
+(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load); `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a
 value, `@describe` logs the selected object)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so
@@ -276,7 +303,8 @@ Fourth slice: pipe networks redone as pipe runs with a Pipe Catalog, a
 Structure Catalog with a parts builder, structure inverts, takeoff, and IFC4
 in/out; surfaces built from definitions with breaklines (constrained
 Delaunay) and add-to-surface menus; Design and Survey ribbon tabs with COGO
-commands and description keys.
+commands and description keys; background map tiles through a drawing
+coordinate system (local, UTM, TM, LCC); multifunctional grips.
 
 Third slice: the AutoCAD command layer. Command line with prompts, options,
 aliases and autocomplete; drawing commands (LINE, PLINE with arcs, CIRCLE,

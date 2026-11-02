@@ -198,6 +198,7 @@ struct SheetRouter: View {
         case .takeoff: TakeoffSheet(document: document)
         case .createPointGroup: CreatePointGroupSheet(document: document, viewState: viewState)
         case .descriptionKeys: DescriptionKeysSheet(document: document, commands: commands)
+        case .setLocation: SetLocationSheet(document: document, viewState: viewState, commands: commands)
         case .superlinesFromObjects: CreateSuperlinesFromObjectsSheet(document: document, viewState: viewState, commands: commands)
         }
     }

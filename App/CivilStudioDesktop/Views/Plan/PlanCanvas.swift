@@ -61,10 +61,33 @@ enum CodeColors {
 
 /// A grip on a selected object.
 struct Grip: Equatable {
-    enum Kind: Equatable { case vertex(Int), move, radius, arcEnd(Int), arcMid }
+    /// `vertex`, `move`, `radius`, `arcEnd`, `arcMid` and `segmentMid` are the
+    /// grips drawn; the others are the multifunctional modes a grip can be in
+    /// (AutoCAD's hover menu: Stretch, Lengthen, Add Vertex, Remove Vertex,
+    /// Convert to Arc/Line).
+    enum Kind: Equatable { case vertex(Int), move, radius, arcEnd(Int), arcMid, segmentMid(Int), lengthen(Int), addVertex(Int), removeVertex(Int), toArc(Int), toLine(Int) }
     var ref: EntityRef
     var kind: Kind
     var point: Point2D
+
+    /// Whether the mode completes without a drag.
+    var isImmediate: Bool { if case .removeVertex = kind { return true }; if case .toLine = kind { return true }; return false }
+
+    static func label(_ k: Kind) -> String {
+        switch k {
+        case .vertex: return "Stretch Vertex"
+        case .move: return "Move"
+        case .radius: return "Radius"
+        case .arcEnd: return "Stretch"
+        case .arcMid: return "Stretch"
+        case .segmentMid: return "Stretch Segment"
+        case .lengthen: return "Lengthen"
+        case .addVertex: return "Add Vertex"
+        case .removeVertex: return "Remove Vertex"
+        case .toArc: return "Convert to Arc"
+        case .toLine: return "Convert to Line"
+        }
+    }
 }
 
 final class PlanNSView: NSView {
@@ -84,6 +107,11 @@ final class PlanNSView: NSView {
     private var selectionDragStart: NSPoint?
     private var selectionDragCurrent: NSPoint?
     private var hotGrip: Grip?
+    /// The multifunctional mode of the hot grip (defaults to the grip's own kind).
+    private var hotKind: Grip.Kind = .move
+    /// A grip armed from the right-click menu: it follows the cursor until a click.
+    private var gripSticky = false
+    private var hoverGrip: Grip?
     private var gripCurrent: Point2D?
     private var trackingArea: NSTrackingArea?
     private var mouseWorld: Point2D?
@@ -209,6 +237,7 @@ final class PlanNSView: NSView {
         ctx.fill(bounds)
         if !didInitialZoom, project.bounds != nil { zoomExtents() }
 
+        drawBackgroundMap(ctx, project)
         drawGrid(ctx)
 
         for s in project.surfaces {
@@ -262,6 +291,58 @@ final class PlanNSView: NSView {
         let s = NSAttributedString(string: text, attributes: attrs)
         let size = s.size()
         s.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
+    }
+
+    /// Streams Web Mercator tiles under the drawing: the visible area is
+    /// taken to latitude/longitude through the drawing's location, the zoom
+    /// matching the view scale is chosen, and each tile is drawn through an
+    /// affine fit of its corners (exact for a local/rotated system, within a
+    /// pixel for projected ones at site scale).
+    private func drawBackgroundMap(_ ctx: CGContext, _ project: Project) {
+        guard let geo = project.geoLocation, let source = MapSource(rawValue: project.backgroundMap), source != .none, bounds.width > 0 else { return }
+        let unit = project.linearUnit
+        let corners = [CGPoint(x: 0, y: 0), CGPoint(x: bounds.width, y: 0), CGPoint(x: bounds.width, y: bounds.height), CGPoint(x: 0, y: bounds.height)].map { geo.toLatLon(toWorld($0), unit: unit) }
+        let midLat = corners.map(\.lat).reduce(0, +) / 4
+        let metersPerPixel = unit.metersPerUnit / Double(scale) * Double(window?.backingScaleFactor ?? 1)
+        var zoom = WebMercator.zoom(forMetersPerPixel: metersPerPixel, lat: midLat, maxZoom: source.maxZoom)
+        var tiles = corners.map { WebMercator.tile(lat: $0.lat, lon: $0.lon, zoom: zoom) }
+        var x0 = Int(floor(tiles.map(\.x).min()!)), x1 = Int(floor(tiles.map(\.x).max()!))
+        var y0 = Int(floor(tiles.map(\.y).min()!)), y1 = Int(floor(tiles.map(\.y).max()!))
+        while (x1 - x0 + 1) * (y1 - y0 + 1) > 300, zoom > 1 {
+            zoom -= 1
+            tiles = corners.map { WebMercator.tile(lat: $0.lat, lon: $0.lon, zoom: zoom) }
+            x0 = Int(floor(tiles.map(\.x).min()!)); x1 = Int(floor(tiles.map(\.x).max()!))
+            y0 = Int(floor(tiles.map(\.y).min()!)); y1 = Int(floor(tiles.map(\.y).max()!))
+        }
+        let n = Int(pow(2.0, Double(zoom)))
+        TileCache.shared.onTileLoaded = { [weak self] in self?.needsDisplay = true }
+        ctx.saveGState()
+        ctx.setAlpha(CGFloat(project.mapOpacity))
+        ctx.interpolationQuality = .high
+        for ty in max(0, y0)...min(n - 1, y1) {
+            for tx in x0...x1 {
+                let wrapped = ((tx % n) + n) % n
+                guard let img = TileCache.shared.image(for: TileCache.Key(source: source, z: zoom, x: wrapped, y: ty)) else { continue }
+                // Tile corners NW, NE, SW in view space.
+                let nw = WebMercator.latLon(x: Double(tx), y: Double(ty), zoom: zoom)
+                let ne = WebMercator.latLon(x: Double(tx + 1), y: Double(ty), zoom: zoom)
+                let sw = WebMercator.latLon(x: Double(tx), y: Double(ty + 1), zoom: zoom)
+                let vNW = toView(geo.fromLatLon(lat: nw.lat, lon: nw.lon, unit: unit))
+                let vNE = toView(geo.fromLatLon(lat: ne.lat, lon: ne.lon, unit: unit))
+                let vSW = toView(geo.fromLatLon(lat: sw.lat, lon: sw.lon, unit: unit))
+                // Image space: (0,0) bottom-left = SW, (256,0) = SE, (0,256) = NW.
+                let ex = CGPoint(x: (vNE.x - vNW.x) / 256, y: (vNE.y - vNW.y) / 256)      // image +x
+                let ey = CGPoint(x: (vNW.x - vSW.x) / 256, y: (vNW.y - vSW.y) / 256)      // image +y (south→north)
+                let t = CGAffineTransform(a: ex.x, b: ex.y, c: ey.x, d: ey.y, tx: vSW.x, ty: vSW.y)
+                ctx.saveGState()
+                ctx.concatenate(t)
+                ctx.draw(img, in: CGRect(x: 0, y: 0, width: 256, height: 256))
+                ctx.restoreGState()
+            }
+        }
+        ctx.restoreGState()
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: theme.foreground.withAlphaComponent(0.8), .backgroundColor: theme.background.withAlphaComponent(0.6)]
+        NSAttributedString(string: " \(source.attribution)  z\(zoom) ", attributes: attrs).draw(at: CGPoint(x: 6, y: 4))
     }
 
     private func drawGrid(_ ctx: CGContext) {
@@ -418,11 +499,28 @@ final class PlanNSView: NSView {
         }
         // Live grip stretch preview.
         if let g = hotGrip, let cur = gripCurrent {
+            var mode = g; mode.kind = hotKind
             ctx.setStrokeColor(ghost.cgColor); ctx.setLineWidth(1)
-            if let e = CommandSupport.ghost(g.ref, doc), case .drawing = g.ref, let moved = PlanNSView.applyGrip(g, to: cur, entity: e) {
+            if let e = CommandSupport.ghost(g.ref, doc), let moved = PlanNSView.applyGrip(mode, to: cur, entity: e) {
                 addEntityPath(ctx, moved); ctx.strokePath()
             } else {
                 ctx.setLineDash(phase: 0, lengths: [4, 3]); ctx.move(to: toView(g.point)); ctx.addLine(to: toView(cur)); ctx.strokePath(); ctx.setLineDash(phase: 0, lengths: [])
+            }
+            let v = toView(cur)
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: theme.foreground]
+            var info = ""
+            if case .lengthen = hotKind, let e = CommandSupport.ghost(g.ref, doc), let moved = PlanNSView.applyGrip(mode, to: cur, entity: e) {
+                info = String(format: "L %.3f  ΔL %+.3f", moved.length, moved.length - e.length)
+            }
+            if let label = gripModeLabel {
+                NSAttributedString(string: label + (info.isEmpty ? "" : "\n" + info), attributes: attrs).draw(at: CGPoint(x: v.x + 14, y: v.y + 14))
+            } else if !info.isEmpty { NSAttributedString(string: info, attributes: attrs).draw(at: CGPoint(x: v.x + 14, y: v.y + 14)) }
+        } else if let h = hoverGrip, engine?.isActive != true {
+            let opts = gripOptions(h, doc)
+            if opts.count > 1 {
+                let v = toView(h.point)
+                let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: theme.foreground]
+                NSAttributedString(string: opts.map { Grip.label($0) }.joined(separator: " · ") + "  (drag, ⌃ switches, right-click)", attributes: attrs).draw(at: CGPoint(x: v.x + 12, y: v.y + 10))
             }
         }
     }
@@ -442,6 +540,7 @@ final class PlanNSView: NSView {
                     out += [Grip(ref: r, kind: .vertex(0), point: a), Grip(ref: r, kind: .vertex(1), point: b), Grip(ref: r, kind: .move, point: a.interpolated(to: b, t: 0.5))]
                 case .polyline(let v, _):
                     for (i, vx) in v.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: vx.point)) }
+                    for (i, m) in e.midpoints.enumerated() { out.append(Grip(ref: r, kind: .segmentMid(i), point: m)) }
                 case .circle(let c, _):
                     out.append(Grip(ref: r, kind: .move, point: c))
                     for q in e.quadrants { out.append(Grip(ref: r, kind: .radius, point: q)) }
@@ -456,16 +555,68 @@ final class PlanNSView: NSView {
             case .parcel(let sid, let pid):
                 if let pc = p.site(id: sid)?.parcels.first(where: { $0.id == pid }) { for (i, v) in pc.vertices.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: v)) } }
             case .featureLine(let sid, let lid):
-                if let fl = p.site(id: sid)?.featureLine(id: lid) { for (i, v) in fl.points.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: v.plan)) } }
+                if let fl = p.site(id: sid)?.featureLine(id: lid) {
+                    for (i, v) in fl.points.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: v.plan)) }
+                    let n = fl.closed ? fl.points.count : fl.points.count - 1
+                    if n > 0 { for i in 0..<n { out.append(Grip(ref: r, kind: .segmentMid(i), point: fl.points[i].plan.interpolated(to: fl.points[(i + 1) % fl.points.count].plan, t: 0.5))) } }
+                }
             case .alignment(let id):
                 if let a = p.alignment(id: id), a.importedEntities == nil { for (i, pi) in a.pis.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: pi.location)) } }
             case .structure(let nid, let sid):
                 if let s = p.pipeNetwork(id: nid)?.structure(id: sid) { out.append(Grip(ref: r, kind: .move, point: s.location)) }
             case .pipeRun(let nid, let rid):
-                if let run = p.pipeNetwork(id: nid)?.run(id: rid) { for (i, v) in run.points.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: v.plan)) } }
+                if let run = p.pipeNetwork(id: nid)?.run(id: rid) {
+                    for (i, v) in run.points.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: v.plan)) }
+                    if run.points.count > 1 { for i in 0..<(run.points.count - 1) { out.append(Grip(ref: r, kind: .segmentMid(i), point: run.points[i].plan.interpolated(to: run.points[i + 1].plan, t: 0.5))) } }
+                }
             }
         }
         return out
+    }
+
+    /// Headless check of a grip mode: finds the selection's grip nearest `at`,
+    /// picks the mode by label and commits the drop point.
+    func scriptGrip(at p: Point2D, mode: String, to target: Point2D) -> String {
+        guard let doc = document else { return "no document" }
+        let all = grips(doc)
+        guard let g = all.min(by: { $0.point.distance(to: p) < $1.point.distance(to: p) }), g.point.distance(to: p) < 1 else { return "no grip near \(p.x),\(p.y) (\(all.count) grips)" }
+        let opts = gripOptions(g, doc)
+        guard let k = opts.first(where: { Grip.label($0).caseInsensitiveCompare(mode) == .orderedSame }) else { return "mode \(mode) not offered; options: \(opts.map { Grip.label($0) })" }
+        var m = g; m.kind = k
+        commitGrip(m, to: target)
+        needsDisplay = true
+        return "ok (\(opts.map { Grip.label($0) }.joined(separator: "/")))"
+    }
+
+    /// The modes a grip offers (first = default stretch).
+    private func gripOptions(_ g: Grip, _ doc: ProjectDocument) -> [Grip.Kind] {
+        switch g.ref {
+        case .drawing(let id):
+            guard let e = doc.project.entity(id: id) else { return [g.kind] }
+            switch (e.geometry, g.kind) {
+            case (.line, .vertex(let i)): return [.vertex(i), .lengthen(i)]
+            case (.arc, .arcEnd(let i)): return [.arcEnd(i), .lengthen(i)]
+            case (.polyline(let v, _), .vertex(let i)): return v.count > 2 ? [.vertex(i), .addVertex(i), .removeVertex(i)] : [.vertex(i), .addVertex(i)]
+            case (.polyline(let v, _), .segmentMid(let i)):
+                let bulge = i < v.count ? v[i].bulge : 0
+                return [.segmentMid(i), .addVertex(i), abs(bulge) > 1e-12 ? .toLine(i) : .toArc(i)]
+            default: return [g.kind]
+            }
+        case .featureLine, .pipeRun:
+            switch g.kind {
+            case .vertex(let i): return [.vertex(i), .addVertex(i), .removeVertex(i)]
+            case .segmentMid(let i): return [.segmentMid(i), .addVertex(i)]
+            default: return [g.kind]
+            }
+        default: return [g.kind]
+        }
+    }
+
+    private var gripModeLabel: String? {
+        guard let g = hotGrip, let doc = document else { return nil }
+        let opts = gripOptions(g, doc)
+        guard opts.count > 1 else { return nil }
+        return opts.map { $0 == hotKind ? "[\(Grip.label($0))]" : Grip.label($0) }.joined(separator: "  ") + "   ⌃ switches · right-click for menu"
     }
 
     private func drawGrips(_ ctx: CGContext, _ doc: ProjectDocument) {
@@ -478,6 +629,9 @@ final class PlanNSView: NSView {
             let rect = CGRect(x: v.x - 4, y: v.y - 4, width: 8, height: 8)
             switch g.kind {
             case .move, .arcMid: ctx.fillEllipse(in: rect); ctx.strokeEllipse(in: rect)
+            case .segmentMid:
+                ctx.move(to: CGPoint(x: v.x, y: v.y + 5)); ctx.addLine(to: CGPoint(x: v.x + 5, y: v.y)); ctx.addLine(to: CGPoint(x: v.x, y: v.y - 5)); ctx.addLine(to: CGPoint(x: v.x - 5, y: v.y)); ctx.closePath()
+                ctx.drawPath(using: .fillStroke)
             default: ctx.fill(rect); ctx.stroke(rect)
             }
         }
@@ -500,6 +654,44 @@ final class PlanNSView: NSView {
         case (.arc, .arcMid):
             let ends = e.endpoints
             if let ng = CadGeometry.arcThroughPoints(ends[0], p, ends[1]) { out.geometry = .arc(center: ng.center, radius: ng.radius, startAngle: ng.startAngle, endAngle: ng.endAngle) }
+        case (.line(let a, let b), .lengthen(let i)):
+            // Keep the direction: project the cursor onto the line from the other end.
+            let anchor = i == 0 ? b : a, moving = i == 0 ? a : b
+            let d = (moving - anchor).normalized
+            guard d.length > 0 else { return nil }
+            let t = (p - anchor).dot(d)
+            let q = anchor + d * t
+            out.geometry = .line(start: i == 0 ? q : a, end: i == 1 ? q : b)
+        case (.arc(let c, let r, let a0, let a1), .lengthen(let i)):
+            let a = (p - c).angle
+            out.geometry = .arc(center: c, radius: r, startAngle: i == 0 ? a : a0, endAngle: i == 1 ? a : a1)
+        case (.polyline(var v, let closed), .segmentMid(let i)) where i < v.count:
+            let j = (i + 1) % v.count
+            let delta = p - g.point
+            v[i].point = v[i].point + delta; v[j].point = v[j].point + delta
+            out.geometry = .polyline(vertices: v, closed: closed)
+        case (.polyline(var v, let closed), .addVertex(let i)) where i < v.count:
+            let bulge = v[i].bulge
+            v[i].bulge = 0
+            v.insert(PolylineVertex(p, bulge: bulge), at: min(i + 1, v.count))
+            out.geometry = .polyline(vertices: v, closed: closed)
+        case (.polyline(var v, let closed), .toArc(let i)) where i < v.count:
+            let j = (i + 1) % v.count
+            let a = v[i].point, b = v[j].point
+            if let ng = CadGeometry.arcThroughPoints(a, p, b) {
+                let chord = a.distance(to: b)
+                guard chord > 1e-9, ng.radius > 1e-9 else { return nil }
+                var sweep = 2 * asin(max(-1, min(1, chord / (2 * ng.radius))))
+                // Centre on the cursor's side of the chord means the long way round.
+                let side = (b - a).cross(p - a)
+                if (b - a).cross(ng.center - a) * side > 0 { sweep = 2 * .pi - sweep }
+                v[i].bulge = tan(sweep / 4) * (side >= 0 ? 1 : -1)
+                out.geometry = .polyline(vertices: v, closed: closed)
+            }
+        case (.polyline(var v, let closed), .toLine(let i)) where i < v.count:
+            v[i].bulge = 0; out.geometry = .polyline(vertices: v, closed: closed)
+        case (.polyline(var v, let closed), .removeVertex(let i)) where i < v.count && v.count > 2:
+            v.remove(at: i); out.geometry = .polyline(vertices: v, closed: closed)
         case (_, .move):
             out = Transform2D.translation(p - g.point).apply(e)
         default: return nil
@@ -518,14 +710,38 @@ final class PlanNSView: NSView {
             case .parcel(let sid, let pid):
                 if case .vertex(let k) = g.kind, let si = proj.sites.firstIndex(where: { $0.id == sid }), let pi = proj.sites[si].parcels.firstIndex(where: { $0.id == pid }), k < proj.sites[si].parcels[pi].vertices.count { proj.sites[si].parcels[pi].vertices[k] = p }
             case .featureLine(let sid, let lid):
-                if case .vertex(let k) = g.kind, let si = proj.sites.firstIndex(where: { $0.id == sid }), let li = proj.sites[si].featureLines.firstIndex(where: { $0.id == lid }), k < proj.sites[si].featureLines[li].points.count { proj.sites[si].featureLines[li].points[k].x = p.x; proj.sites[si].featureLines[li].points[k].y = p.y }
+                guard let si = proj.sites.firstIndex(where: { $0.id == sid }), let li = proj.sites[si].featureLines.firstIndex(where: { $0.id == lid }) else { return }
+                var pts = proj.sites[si].featureLines[li].points
+                PlanNSView.applyVertexGrip(g, to: p, points: &pts)
+                proj.sites[si].featureLines[li].points = pts
             case .alignment(let id):
                 if case .vertex(let k) = g.kind, let i = proj.alignments.firstIndex(where: { $0.id == id }), k < proj.alignments[i].pis.count { proj.alignments[i].editPIs { $0[k].location = p } }
             case .structure(let nid, let sid):
                 if let ni = proj.pipeNetworks.firstIndex(where: { $0.id == nid }) { proj.pipeNetworks[ni].moveStructure(sid, to: p) }
             case .pipeRun(let nid, let rid):
-                if case .vertex(let k) = g.kind, let ni = proj.pipeNetworks.firstIndex(where: { $0.id == nid }) { proj.pipeNetworks[ni].moveVertex(run: rid, index: k, to: p) }
+                guard let ni = proj.pipeNetworks.firstIndex(where: { $0.id == nid }), let ri = proj.pipeNetworks[ni].runs.firstIndex(where: { $0.id == rid }) else { return }
+                if case .vertex(let k) = g.kind { proj.pipeNetworks[ni].moveVertex(run: rid, index: k, to: p); return }
+                var pts = proj.pipeNetworks[ni].runs[ri].points
+                PlanNSView.applyVertexGrip(g, to: p, points: &pts)
+                proj.pipeNetworks[ni].runs[ri].points = pts
             }
+        }
+    }
+
+    /// Vertex-list edits shared by superlines and pipe runs (elevations interpolate).
+    static func applyVertexGrip(_ g: Grip, to p: Point2D, points: inout [Point3D]) {
+        switch g.kind {
+        case .vertex(let k) where k < points.count: points[k].x = p.x; points[k].y = p.y
+        case .segmentMid(let i) where i < points.count:
+            let j = (i + 1) % points.count
+            let d = p - g.point
+            points[i].x += d.dx; points[i].y += d.dy; points[j].x += d.dx; points[j].y += d.dy
+        case .addVertex(let i) where i < points.count:
+            let j = min(i + 1, points.count - 1)
+            let z = (points[i].z + points[j].z) / 2
+            points.insert(Point3D(x: p.x, y: p.y, z: z), at: min(i + 1, points.count))
+        case .removeVertex(let i) where i < points.count && points.count > 2: points.remove(at: i)
+        default: break
         }
     }
 
@@ -1106,8 +1322,17 @@ final class PlanNSView: NSView {
                 }
                 return
             }
+            // A grip armed from its menu completes on this click.
+            if gripSticky, let g = hotGrip {
+                var mode = g; mode.kind = hotKind
+                let target = gripCurrent ?? w
+                gripSticky = false; hotGrip = nil; gripCurrent = nil; currentSnap = nil
+                commitGrip(mode, to: target)
+                needsDisplay = true
+                return
+            }
             // Idle: grips, object selection, window selection.
-            if let g = grip(at: v, doc) { hotGrip = g; gripCurrent = g.point; return }
+            if let g = grip(at: v, doc) { hotGrip = g; hotKind = g.kind; gripCurrent = g.point; return }
             if let hit = CommandSupport.hit(at: w, tolerance: pickTolerance, doc) {
                 if shift {
                     if doc.viewState.selectedRefs.contains(hit) { doc.viewState.selectedRefs.removeAll { $0 == hit } } else { doc.viewState.selectedRefs.append(hit) }
@@ -1140,6 +1365,17 @@ final class PlanNSView: NSView {
             return
         }
         if eng.isActive || !eng.inputText.isEmpty { eng.enter(); return }
+        let v = convert(event.locationInWindow, from: nil)
+        if let g = grip(at: v, doc) {
+            let menu = NSMenu(title: "Grip")
+            for (i, k) in gripOptions(g, doc).enumerated() {
+                let item = menu.addItem(withTitle: Grip.label(k), action: #selector(menuGripMode(_:)), keyEquivalent: "")
+                item.representedObject = i; item.target = self
+            }
+            pendingMenuGrip = g
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+            return
+        }
         let menu = NSMenu()
         if let last = eng.recent.first { menu.addItem(withTitle: "Repeat \(last)", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = last }
         if !eng.recent.isEmpty {
@@ -1180,6 +1416,18 @@ final class PlanNSView: NSView {
     }
 
     @objc private func menuDeselect() { document?.viewState.selectedRefs = [] }
+
+    private var pendingMenuGrip: Grip?
+    @objc private func menuGripMode(_ sender: NSMenuItem) {
+        guard let g = pendingMenuGrip, let doc = document, let i = sender.representedObject as? Int else { return }
+        let opts = gripOptions(g, doc)
+        guard i < opts.count else { return }
+        var mode = g; mode.kind = opts[i]
+        if mode.isImmediate { commitGrip(mode, to: g.point); needsDisplay = true; return }
+        hotGrip = g; hotKind = opts[i]; gripCurrent = g.point; gripSticky = true
+        engine?.log("<Grip: \(Grip.label(opts[i])) — move the cursor and click, Esc cancels>")
+        needsDisplay = true
+    }
     @objc private func menuCreateSurface() { commands?.present(.createSurface) }
     @objc private func menuAddToSurface(_ sender: NSMenuItem) {
         guard let cmd = commands, let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
@@ -1228,9 +1476,11 @@ final class PlanNSView: NSView {
         guard let doc = document, let eng = engine else { return }
         let v = convert(event.locationInWindow, from: nil)
         if panStart != nil { panStart = nil; return }
+        if gripSticky { return }
         if let g = hotGrip {
             hotGrip = nil
-            if let cur = gripCurrent, cur.distance(to: g.point) > 1e-9 { commitGrip(g, to: cur) }
+            var mode = g; mode.kind = hotKind
+            if let cur = gripCurrent, cur.distance(to: g.point) > 1e-9 || mode.isImmediate { commitGrip(mode, to: cur) }
             gripCurrent = nil
             currentSnap = nil
             needsDisplay = true
@@ -1278,6 +1528,20 @@ final class PlanNSView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        if let doc = document {
+            let v0 = convert(event.locationInWindow, from: nil)
+            if gripSticky, hotGrip != nil {
+                let w0 = toWorld(v0)
+                updateSnap(at: w0, base: hotGrip?.point)
+                gripCurrent = currentSnap?.point ?? (engine?.orthoMode == true ? orthoConstrained(w0, base: hotGrip!.point) : w0)
+                mouseWorld = w0
+                doc.viewState.cursorWorld = gripCurrent
+                needsDisplay = true
+                return
+            }
+            let h = engine?.isActive == true ? nil : grip(at: v0, doc)
+            if h != hoverGrip { hoverGrip = h; needsDisplay = true }
+        }
         let v = convert(event.locationInWindow, from: nil)
         let w = toWorld(v)
         mouseWorld = w
@@ -1302,6 +1566,21 @@ final class PlanNSView: NSView {
         needsDisplay = true
     }
 
+    private var controlWasDown = false
+    override func flagsChanged(with event: NSEvent) {
+        let down = event.modifierFlags.contains(.control)
+        if down, !controlWasDown, let g = hotGrip, let doc = document {
+            let opts = gripOptions(g, doc)
+            if opts.count > 1, let i = opts.firstIndex(of: hotKind) {
+                hotKind = opts[(i + 1) % opts.count]
+                engine?.log("<Grip: \(Grip.label(hotKind))>")
+                needsDisplay = true
+            }
+        }
+        controlWasDown = down
+        super.flagsChanged(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
         guard let doc = document, let cmd = commands, let eng = engine else { return }
         if doc.viewState.tool.isLayout {
@@ -1317,7 +1596,8 @@ final class PlanNSView: NSView {
         case 36, 76:  // Return / Enter
             eng.enter()
         case 53:  // Escape
-            if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.tool = .select }
+            if hotGrip != nil { hotGrip = nil; gripSticky = false; gripCurrent = nil; currentSnap = nil }
+            else if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.tool = .select }
         case 51:  // Backspace
             if !eng.inputText.isEmpty { eng.inputText.removeLast() }
             else if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") }

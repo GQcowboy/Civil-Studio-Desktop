@@ -357,6 +357,15 @@ struct RibbonBar: View {
             RibbonButton("DXF", system: "doc.richtext", large: true) { commands.importDXF() }
             RibbonButton("IFC", system: "cube.transparent", large: true) { commands.importIFC() }
         }
+        RibbonPanel("Location") {
+            RibbonButton("Set Location", system: "mappin.and.ellipse", large: true) { commands.present(.setLocation) }
+            VStack(alignment: .leading, spacing: 4) {
+                Picker("Map", selection: Binding(get: { MapSource(rawValue: document.project.backgroundMap) ?? .none }, set: { commands.setBackgroundMap($0) })) {
+                    ForEach(MapSource.allCases) { Text($0.rawValue).tag($0) }
+                }.frame(width: 190)
+                Text(document.project.geoLocation?.summary ?? "No location set").font(.caption).foregroundStyle(.secondary).lineLimit(1).frame(width: 190, alignment: .leading)
+            }
+        }
     }
 
     @ViewBuilder private var modifyPanels: some View {
@@ -488,6 +497,15 @@ struct RibbonBar: View {
                     ForEach(ModelBackground.allCases) { Text($0.rawValue).tag($0) }
                 }.frame(width: 200)
             }.font(.caption)
+        }
+        RibbonPanel("Background Map") {
+            RibbonButton("Set Location", system: "mappin.and.ellipse", large: true) { commands.present(.setLocation) }
+            VStack(alignment: .leading, spacing: 4) {
+                Picker("Map", selection: Binding(get: { MapSource(rawValue: document.project.backgroundMap) ?? .none }, set: { commands.setBackgroundMap($0) })) {
+                    ForEach(MapSource.allCases) { Text($0.rawValue).tag($0) }
+                }.frame(width: 190)
+                HStack { Text("Opacity").font(.caption); Slider(value: Binding(get: { document.project.mapOpacity }, set: { commands.setMapOpacity($0) }), in: 0.1...1).frame(width: 110) }
+            }
         }
         RibbonPanel("Navigation") {
             VStack(alignment: .leading, spacing: 4) {

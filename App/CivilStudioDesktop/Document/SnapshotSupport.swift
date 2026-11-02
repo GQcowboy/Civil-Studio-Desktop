@@ -119,6 +119,32 @@ enum SnapshotSupport {
                         document.commands.createSurface(name: name.isEmpty ? "EG" : name, definition: def, maximumTriangleLength: nil)
                         continue
                     }
+                    if line.hasPrefix("@location ") {
+                        // "@location lat,lon[,rotation]" anchors a local coordinate system at the drawing centre.
+                        let v = line.dropFirst(10).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                        if v.count >= 2 {
+                            let c = document.project.bounds?.center ?? .zero
+                            let map = MapSource(rawValue: ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_MAP"] ?? "") ?? .esriImagery
+                            document.commands.setLocation(GeoLocation(projection: .local(anchorX: c.x, anchorY: c.y, latitude: v[0], longitude: v[1], rotation: v.count > 2 ? v[2] : 0)), map: map, opacity: 0.85)
+                        }
+                        continue
+                    }
+                    if line.hasPrefix("@grip ") {
+                        // "@grip x,y Mode Name x2,y2": picks the selected object's grip nearest x,y,
+                        // chooses the multifunctional mode by its label and drops it at x2,y2.
+                        let parts = line.dropFirst(6).split(separator: " ").map(String.init)
+                        if parts.count >= 3, let a = parts.first?.split(separator: ",").compactMap({ Double($0) }), a.count == 2,
+                           let b = parts.last?.split(separator: ",").compactMap({ Double($0) }), b.count == 2,
+                           let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.first(where: { $0.isVisible }) {
+                            func canvas(in v: NSView?) -> PlanNSView? { guard let v else { return nil }; if let c = v as? PlanNSView { return c }; for s in v.subviews { if let c = canvas(in: s) { return c } }; return nil }
+                            let mode = parts[1..<(parts.count - 1)].joined(separator: " ")
+                            if let c = canvas(in: w.contentView) {
+                                let result = c.scriptGrip(at: Point2D(x: a[0], y: a[1]), mode: mode, to: Point2D(x: b[0], y: b[1]))
+                                document.engine.log("script: grip \(mode) at \(parts[0]) → \(parts.last!): \(result)")
+                            }
+                        }
+                        continue
+                    }
                     if line == "@describe" {
                         if let r = document.viewState.selectedRefs.first { document.engine.log("script: model: " + CommandSupport.describe(r, document)) }
                         continue
@@ -206,7 +232,9 @@ enum SnapshotSupport {
             if let tab = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_TAB"], let t = RibbonTab.allCases.first(where: { $0.rawValue.lowercased() == tab.lowercased() }) { document.viewState.ribbonTab = t }
             document.viewState.zoomExtentsRequested += 1
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+        // CIVILSTUDIO_SNAPSHOT_DELAY adds seconds before the capture (map tiles need to arrive).
+        let extra = Double(ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_DELAY"] ?? "") ?? 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5 + extra) {
             // The largest visible window is the document window (not a crash-restore alert or panel).
             let candidates = NSApp.windows.filter { $0.isVisible && $0.contentView != nil }
             let sheet = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SHEET"] != nil ? candidates.first { $0.sheetParent != nil } : nil
