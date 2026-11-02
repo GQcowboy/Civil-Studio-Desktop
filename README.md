@@ -49,8 +49,9 @@ the cursor, pick options with their capital letters, and press Return
 command and `?` lists everything. Inside any point prompt the Civil 3D
 transparent commands `'BD`, `'AD`, `'ZD`, `'DD`, `'NE`, `'SO`, `'PN`, `'PA` and
 `'PO` enter points by bearing/azimuth/deflection and distance, northing and
-easting, station and offset, or COGO point. Home ▸ Draw, Modify and Layers,
-the Modify tab and the Draw/Modify menus run the same commands. Click objects
+easting, station and offset, or COGO point. The CAD ribbon tab (Draw, Modify,
+Layers, Inquiry, Utilities panels) and the Draw/Modify menus run the same
+commands; the Modify tab keeps the Civil 3D Edit Geometry tools. Click objects
 (Shift adds), drag a window (left→right inside, right→left crossing) and use
 the grips; F3 toggles object snaps, F8 ortho, F12 dynamic input; ⌥-drag or
 middle-drag pans. Modify commands accept Civil 3D objects as well as plain
@@ -132,7 +133,7 @@ objects; inquiry (DIST, AREA, ID, LIST); layers with a Layer Properties
 Manager and the LAY* commands; ZOOM/PAN/UNDO/REDO; object snaps, ortho,
 dynamic input, grips, window/crossing selection; Civil 3D transparent
 coordinate commands; DXF import/export. Verified by running
-`docs/scripts/cad-demo.txt` headlessly (`docs/screenshots/cad-commands.png`,
+`docs/scripts/cad-demo.txt` headlessly (`docs/screenshots/cad-tab.png`, `cad-commands.png`,
 `entity-grips.png`).
 
 Not implemented yet: pressure networks, survey database, styles and label

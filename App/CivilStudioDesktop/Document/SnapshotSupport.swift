@@ -17,7 +17,11 @@ enum SnapshotSupport {
 
     static func armIfRequested(document: ProjectDocument) {
         guard !armed, let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT"], !path.isEmpty else { return }
+        // An untitled "Drawing1" restored from autosave can appear next to the
+        // document given on the command line; only the named document is driven.
+        if document.project.name == "Drawing1", document.project.bounds == nil, CommandLine.arguments.count > 1 { return }
         armed = true
+        let title = document.project.name
         let select = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SELECT"]
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             let p = document.project
@@ -39,7 +43,7 @@ enum SnapshotSupport {
             // CIVILSTUDIO_SNAPSHOT_SIZE=WxH resizes the document window first.
             if let size = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SIZE"] {
                 let parts = size.lowercased().split(separator: "x").compactMap { Double($0) }
-                if parts.count == 2, let w = NSApp.windows.filter({ $0.isVisible }).max(by: { $0.frame.width < $1.frame.width }) {
+                if parts.count == 2, let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.filter({ $0.isVisible }).max(by: { $0.frame.width < $1.frame.width }) {
                     w.setFrame(NSRect(x: 40, y: 40, width: parts[0], height: parts[1]), display: true)
                 }
             }
@@ -85,7 +89,8 @@ enum SnapshotSupport {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
             // The largest visible window is the document window (not a crash-restore alert or panel).
             let candidates = NSApp.windows.filter { $0.isVisible && $0.contentView != nil }
-            guard let window = candidates.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }), let view = window.contentView else {
+            let preferred = candidates.first { $0.title.contains(title) }
+            guard let window = preferred ?? candidates.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }), let view = window.contentView else {
                 FileHandle.standardError.write(Data("snapshot: no window\n".utf8)); exit(2)
             }
             view.displayIfNeeded()

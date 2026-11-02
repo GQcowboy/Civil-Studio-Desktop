@@ -3,8 +3,10 @@ import CivilCore
 
 /// A ribbon with the Civil 3D tab/panel structure recovered from `c3d.cuix`:
 /// Home (Palettes, Create Ground Data, Create Design, Profile & Section Views),
-/// Insert (Import), Modify (object editing), Analyze (Ground Data, Volumes and
-/// Materials, Inquiry), View, Output (Export).
+/// CAD (the AutoCAD Draw, Modify, Layers and Inquiry panels that Civil 3D
+/// spreads over its Home and Modify tabs), Insert (Import), Modify (civil
+/// object editing), Analyze (Ground Data, Volumes and Materials, Inquiry),
+/// View, Output (Export).
 struct RibbonBar: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
@@ -40,6 +42,7 @@ struct RibbonBar: View {
                 HStack(alignment: .top, spacing: 0) {
                     switch viewState.ribbonTab {
                     case .home: homePanels
+                    case .cad: cadPanels
                     case .insert: insertPanels
                     case .modify: modifyPanels
                     case .analyze: analyzePanels
@@ -95,12 +98,49 @@ struct RibbonBar: View {
             RibbonButton("3D Model", system: "cube", large: true) { viewState.modelLayout = viewState.modelLayout == .plan ? .planAndModel : .plan }
             RibbonButton("Zoom Extents", system: "arrow.up.left.and.down.right.magnifyingglass", large: true) { commands.zoomExtents() }
         }
+    }
+
+    /// CAD tab: the AutoCAD command panels.
+    @ViewBuilder private var cadPanels: some View {
         drawPanel
         modifyPanel
         layersPanel
+        inquiryPanel
+        utilitiesPanel
     }
 
-    /// Home ▸ Draw (AutoCAD draw commands plus the Civil 3D Lines/Curves and Points entries).
+    /// CAD ▸ Inquiry (DIST, AREA, ID, LIST).
+    @ViewBuilder private var inquiryPanel: some View {
+        RibbonPanel("Inquiry") {
+            RibbonButton("Distance", system: "ruler", large: true) { commands.run("DIST") }
+            RibbonButton("Area", system: "square.dashed.inset.filled", large: true) { commands.run("AREA") }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("ID Point", system: "mappin.and.ellipse") { commands.run("ID") }
+                RibbonButton("List", system: "list.bullet.rectangle") { commands.run("LIST") }
+                RibbonButton("Match Properties", system: "paintbrush") { commands.run("MATCHPROP") }
+            }
+        }
+    }
+
+    /// CAD ▸ Utilities (view, undo, drafting settings).
+    @ViewBuilder private var utilitiesPanel: some View {
+        RibbonPanel("Utilities") {
+            RibbonButton("Zoom", system: "magnifyingglass", large: true) { commands.run("ZOOM") }
+            RibbonButton("Pan", system: "hand.raised", large: true) { commands.run("PAN") }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Undo", system: "arrow.uturn.backward") { commands.run("UNDO") }
+                RibbonButton("Redo", system: "arrow.uturn.forward") { commands.run("REDO") }
+                RibbonButton("Drafting Settings", system: "gearshape") { commands.present(.draftingSettings) }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle("Ortho (F8)", isOn: Binding(get: { document.engine.orthoMode }, set: { document.engine.orthoMode = $0 }))
+                Toggle("Object snap (F3)", isOn: Binding(get: { document.engine.osnapEnabled }, set: { document.engine.osnapEnabled = $0 }))
+                Toggle("Dynamic input (F12)", isOn: Binding(get: { document.engine.dynamicInput }, set: { document.engine.dynamicInput = $0 }))
+            }.toggleStyle(.checkbox).font(.caption)
+        }
+    }
+
+    /// CAD ▸ Draw (AutoCAD draw commands plus the Civil 3D Lines/Curves and Points entries).
     @ViewBuilder private var drawPanel: some View {
         RibbonPanel("Draw") {
             RibbonButton("Line", system: "line.diagonal", large: true) { commands.run("LINE") }
@@ -125,7 +165,7 @@ struct RibbonBar: View {
         }
     }
 
-    /// Home ▸ Modify (AutoCAD modify commands).
+    /// CAD ▸ Modify (AutoCAD modify commands).
     @ViewBuilder private var modifyPanel: some View {
         RibbonPanel("Modify") {
             RibbonButton("Move", system: "arrow.up.and.down.and.arrow.left.and.right", large: true) { commands.run("MOVE") }
@@ -159,7 +199,7 @@ struct RibbonBar: View {
         }
     }
 
-    /// Home ▸ Layers.
+    /// CAD ▸ Layers.
     @ViewBuilder private var layersPanel: some View {
         RibbonPanel("Layers") {
             VStack(alignment: .leading, spacing: 4) {
@@ -192,7 +232,6 @@ struct RibbonBar: View {
     }
 
     @ViewBuilder private var modifyPanels: some View {
-        modifyPanel
         RibbonPanel("Edit Geometry") {
             VStack(alignment: .leading, spacing: 2) {
                 RibbonButton("Insert PI", system: "plus.diamond") { commands.run("INSERTPI") }
