@@ -108,9 +108,17 @@ public struct Project: Codable, Hashable, Sendable {
         for a in alignments { b = Bounds2D.union(b, Bounds2D(points: a.pis.map(\.location))) }
         for s in sites { b = Bounds2D.union(b, s.bounds) }
         for n in pipeNetworks { b = Bounds2D.union(b, n.bounds) }
-        for e in entities where isLayerVisible(e.layer) { b = Bounds2D.union(b, e.bounds) }
+        let visible = visibleLayerNames
+        for e in entities where visible.contains(e.layer.lowercased()) { b = Bounds2D.union(b, e.bounds) }
         return b
     }
+
+    /// Lower-cased names of layers that are on and thawed (build once per pass;
+    /// `layer(named:)` is a linear scan and drawings can have hundreds of layers).
+    public var visibleLayerNames: Set<String> { Set(layers.filter { $0.isVisible }.map { $0.name.lowercased() }) }
+    public var lockedLayerNames: Set<String> { Set(layers.filter { $0.isLocked }.map { $0.name.lowercased() }) }
+    /// Layers keyed by lower-cased name.
+    public var layerTable: [String: Layer] { Dictionary(layers.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { a, _ in a }) }
 
     // MARK: Layers and entities
 
@@ -136,7 +144,7 @@ public struct Project: Codable, Hashable, Sendable {
     public func entityIndex(_ id: UUID) -> Int? { entities.firstIndex { $0.id == id } }
 
     /// Entities on visible layers, in draw order.
-    public var visibleEntities: [DrawingEntity] { entities.filter { isLayerVisible($0.layer) } }
+    public var visibleEntities: [DrawingEntity] { let v = visibleLayerNames; return entities.filter { v.contains($0.layer.lowercased()) } }
 
     /// Effective ACI colour of an entity (ByLayer resolved).
     public func effectiveColor(of e: DrawingEntity) -> Int { e.color ?? layer(named: e.layer)?.color ?? 7 }

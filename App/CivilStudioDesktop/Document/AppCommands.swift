@@ -164,8 +164,14 @@ final class AppCommands: ObservableObject {
                 if let u = r.unit, p.bounds == nil { p.linearUnit = u }
                 for l in r.layers where p.layer(named: l.name) == nil { p.layers.append(l) }
                 for e in r.entities { p.ensureLayer(e.layer); p.entities.append(e) }
+                for var s in r.surfaces {
+                    s.name = p.uniqueName(s.name, existing: p.surfaces.map(\.name))
+                    s.majorContourInterval = p.linearUnit.defaultMajorContourInterval
+                    s.minorContourInterval = p.linearUnit.defaultMinorContourInterval
+                    p.surfaces.append(s)
+                }
             }
-            var msg = "DXF \(url.lastPathComponent): \(r.entities.count) entities, \(r.layers.count) layers."
+            var msg = "DXF \(url.lastPathComponent) (\(r.version)): \(r.entities.count) entities from \(r.layers.count) layers, \(r.blockCount) blocks (\(r.insertCount) inserts expanded)\(r.surfaces.isEmpty ? "" : ", \(r.surfaces.count) surface(s) from 3D faces")."
             if !r.warnings.isEmpty { msg += " " + r.warnings.joined(separator: " ") }
             vs.log(msg)
             document.engine.log(msg)

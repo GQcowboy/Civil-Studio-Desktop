@@ -74,6 +74,19 @@ entities (move a parcel, mirror COGO points, offset an alignment, break a
 feature line). Insert ▸ DXF and Output ▸ Export to DXF exchange drawings with
 AutoCAD; `docs/scripts/cad-demo.txt` is a complete command script.
 
+## DXF import
+
+Insert ▸ DXF (or `civilstudio import-dxf`) reads ASCII DXF with any line
+endings and code page, and binary DXF, from R12 through AutoCAD 2018
+(AC1032). Block definitions are expanded through INSERT (nested, arrayed,
+scaled, rotated, mirrored), dimensions through their anonymous blocks, hatch
+boundaries become polylines, SOLID/3DFACE become closed polylines and 3DFACE
+meshes also become a surface per layer; TEXT, MTEXT and ATTRIB become text,
+SPLINE and ELLIPSE are approximated, and paper-space entities are skipped.
+MULTILEADER, IMAGE, WIPEOUT and other annotation objects are reported as
+skipped. Verified on a dozen real AutoCAD 2007–2018 drawings, including a
+70,000-entity site plan (under a second in a Release build).
+
 ## Appearance
 
 View ▸ Appearance (or the View menu) switches the window chrome between

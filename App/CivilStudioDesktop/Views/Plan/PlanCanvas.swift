@@ -327,16 +327,17 @@ final class PlanNSView: NSView {
     private func drawEntities(_ ctx: CGContext, _ project: Project) {
         let visible = visibleWorld.expanded(by: 10 / Double(scale))
         let selected = Set(document?.viewState.selectedRefs.compactMap(\.drawingID) ?? [])
+        let table = project.layerTable
         for e in project.entities {
-            guard let layer = project.layer(named: e.layer), layer.isVisible else { continue }
+            guard let layer = table[e.layer.lowercased()], layer.isVisible else { continue }
             if let b = e.bounds, case .xline = e.geometry {} else if let b = e.bounds, b.maxX < visible.minX || b.minX > visible.maxX || b.maxY < visible.minY || b.minY > visible.maxY { continue }
-            var color = theme.aci(project.effectiveColor(of: e))
+            var color = theme.aci(e.color ?? layer.color)
             if layer.isLocked { color = color.withAlphaComponent(0.5) }
             let isSelected = selected.contains(e.id)
             ctx.setStrokeColor(color.cgColor)
             ctx.setFillColor(color.cgColor)
             ctx.setLineWidth(isSelected ? 2 : 1.1)
-            applyLinetype(ctx, project.effectiveLinetype(of: e))
+            applyLinetype(ctx, e.linetype ?? layer.linetype)
             switch e.geometry {
             case .point(let p):
                 let v = toView(p)

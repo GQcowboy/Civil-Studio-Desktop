@@ -168,7 +168,8 @@ enum CommandSupport {
         var best: (Double, EntityRef)? = nil
         func consider(_ d: Double, _ r: EntityRef) { if d < tol, best == nil || d < best!.0 { best = (d, r) } }
         // Drawing entities (visible, unlocked layers); text by its box.
-        for e in p.entities where p.isLayerVisible(e.layer) && !p.isLayerLocked(e.layer) {
+        let visible = p.visibleLayerNames, locked = p.lockedLayerNames
+        for e in p.entities where visible.contains(e.layer.lowercased()) && !locked.contains(e.layer.lowercased()) {
             guard let b = e.bounds, b.expanded(by: tol).minX <= w.x, b.expanded(by: tol).maxX >= w.x, b.expanded(by: tol).minY <= w.y, b.expanded(by: tol).maxY >= w.y else { continue }
             switch e.geometry {
             case .text:
@@ -214,7 +215,8 @@ enum CommandSupport {
             }
             return false
         }
-        for e in p.entities where p.isLayerVisible(e.layer) && !p.isLayerLocked(e.layer) {
+        let visible = p.visibleLayerNames, locked = p.lockedLayerNames
+        for e in p.entities where visible.contains(e.layer.lowercased()) && !locked.contains(e.layer.lowercased()) {
             switch e.geometry {
             case .point(let q): if inside(q) { out.append(.drawing(e.id)) }
             case .text:
@@ -250,7 +252,8 @@ enum CommandSupport {
             return b.minX <= window.maxX && b.maxX >= window.minX && b.minY <= window.maxY && b.maxY >= window.minY
         }
         var nearEntities: [DrawingEntity] = []
-        for e in p.entities where p.isLayerVisible(e.layer) {
+        let visible = p.visibleLayerNames
+        for e in p.entities where visible.contains(e.layer.lowercased()) {
             if case .xline = e.geometry { nearEntities.append(e); continue }
             if case .ray = e.geometry { nearEntities.append(e); continue }
             guard let b = e.bounds, b.expanded(by: tol).minX <= c.x, b.expanded(by: tol).maxX >= c.x, b.expanded(by: tol).minY <= c.y, b.expanded(by: tol).maxY >= c.y else { continue }

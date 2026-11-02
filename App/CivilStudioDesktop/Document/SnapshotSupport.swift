@@ -24,6 +24,11 @@ enum SnapshotSupport {
         let title = document.project.name
         let select = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SELECT"]
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            // CIVILSTUDIO_SNAPSHOT_IMPORT: a DXF/LandXML/point file to import first.
+            if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_IMPORT"] {
+                let url = URL(fileURLWithPath: path)
+                if url.pathExtension.lowercased() == "dxf" { document.commands.importDXF(from: url) } else { document.commands.importLandXML(from: url) }
+            }
             // CIVILSTUDIO_SNAPSHOT_SCRIPT: a file of command-line entries, one per
             // line, fed through the command engine (blank line = Return).
             if let script = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SCRIPT"], let text = try? String(contentsOfFile: script, encoding: .utf8) {

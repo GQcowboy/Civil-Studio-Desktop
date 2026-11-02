@@ -56,7 +56,8 @@ func load(into project: inout Project, url: URL) {
             if let u = r.unit, project.bounds == nil { project.linearUnit = u }
             for l in r.layers where project.layer(named: l.name) == nil { project.layers.append(l) }
             for e in r.entities { project.ensureLayer(e.layer); project.entities.append(e) }
-            print("\(url.lastPathComponent): \(r.entities.count) entities, \(r.layers.count) layers" + (r.warnings.isEmpty ? "" : "\n  " + r.warnings.joined(separator: "\n  ")))
+            for var s in r.surfaces { s.name = project.uniqueName(s.name, existing: project.surfaces.map(\.name)); project.surfaces.append(s) }
+            print("\(url.lastPathComponent) (\(r.version)): \(r.entities.count) entities, \(r.layers.count) layers, \(r.blockCount) blocks, \(r.insertCount) inserts\(r.surfaces.isEmpty ? "" : ", \(r.surfaces.count) surfaces")" + (r.warnings.isEmpty ? "" : "\n  " + r.warnings.joined(separator: "\n  ")))
         } catch { fail("DXF read failed: \(error)") }
     } else {
         guard let data = try? Data(contentsOf: url) else { fail("Cannot read \(url.path)") }
