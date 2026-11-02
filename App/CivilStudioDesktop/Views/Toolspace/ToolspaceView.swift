@@ -7,15 +7,14 @@ struct ToolspaceView: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
     @ObservedObject var commands: AppCommands
-    @State private var tab = 0
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $tab) {
+            Picker("", selection: $viewState.toolspaceTab) {
                 Text("Prospector").tag(0)
                 Text("Settings").tag(1)
             }.pickerStyle(.segmented).padding(6)
-            if tab == 0 { prospector } else { settings }
+            if viewState.toolspaceTab == 0 { prospector } else { settings }
         }
         .background(Color(nsColor: .controlBackgroundColor))
     }
@@ -224,12 +223,44 @@ struct ToolspaceView: View {
         Label(name, systemImage: "folder").foregroundStyle(.tertiary).help("\(help) — not yet implemented in Civil Studio Desktop")
     }
 
+    @State private var csRegion = ""
+    @State private var adoptZoneUnit = true
+
     private var settings: some View {
         Form {
             Section("Drawing Settings") {
                 TextField("Drawing name", text: Binding(get: { p.name }, set: { v in document.mutate("Rename Drawing") { $0.name = v } }))
                 Picker("Linear units", selection: Binding(get: { p.linearUnit }, set: { v in document.mutate("Change Units") { $0.setLinearUnit(v) } })) {
                     ForEach(LinearUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+            }
+            Section("Coordinate System") {
+                Picker("Region", selection: Binding(get: { csRegion.isEmpty ? (CoordinateSystemCatalog.system(code: p.geoLocation?.systemCode)?.region ?? "") : csRegion }, set: { csRegion = $0; if $0.isEmpty { commands.setCoordinateSystem(code: nil) } })) {
+                    Text("None (local coordinates)").tag("")
+                    ForEach(CoordinateSystemCatalog.regions, id: \.self) { Text($0).tag($0) }
+                }
+                let currentRegion = csRegion.isEmpty ? (CoordinateSystemCatalog.system(code: p.geoLocation?.systemCode)?.region ?? "") : csRegion
+                if !currentRegion.isEmpty {
+                    Picker("Zone", selection: Binding(get: { p.geoLocation?.systemCode ?? "" }, set: { code in commands.setCoordinateSystem(code: code.isEmpty ? nil : code, adoptUnit: adoptZoneUnit) })) {
+                        Text("Choose…").tag("")
+                        ForEach(CoordinateSystemCatalog.systems(in: currentRegion)) { cs in Text("\(cs.name) — \(cs.kindName), \(cs.preferredUnit.abbreviation)").tag(cs.code) }
+                    }
+                    Toggle("Switch the drawing to the zone's unit", isOn: $adoptZoneUnit)
+                }
+                if let g = p.geoLocation {
+                    LabeledContent("Location", value: g.summary)
+                    if let c = p.bounds?.center {
+                        let ll = g.toLatLon(c, unit: p.linearUnit)
+                        LabeledContent("Drawing centre", value: String(format: "%.6f, %.6f", ll.lat, ll.lon))
+                    }
+                } else {
+                    Text("Pick a state and zone (NAD83 state plane) or a UTM zone and the background map places itself; Set Location… covers custom systems.").font(.caption).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button("Set Location…") { commands.present(.setLocation) }
+                    Picker("Map", selection: Binding(get: { MapSource(rawValue: p.backgroundMap) ?? .none }, set: { commands.setBackgroundMap($0) })) {
+                        ForEach(MapSource.allCases) { Text($0.rawValue).tag($0) }
+                    }.labelsHidden()
                 }
             }
             Section("Layers (current: \(p.currentLayer))") {

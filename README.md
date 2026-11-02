@@ -173,10 +173,18 @@ group as points are created or imported, and Apply Keys (`APPLYDESCKEYS`) for
 existing points. Points draw in their layer's colour and label with the full
 description. The Civil menu lists the same commands.
 
-## Background maps
+## Coordinate systems and background maps
 
-Set Location (Insert ▸ Location, View ▸ Background Map, Civil ▸ Set Location)
-tells the drawing where it is: a **local** system (a drawing point with its
+Toolspace ▸ Settings ▸ Coordinate System ties the drawing to a catalog system:
+every **NAD83 state plane zone** (SPCS83 definitions for all 50 states and
+Puerto Rico; Alaska zone 1's oblique Mercator is the one omission) and **UTM**
+zones 1–60 north and south. Pick a region and zone and the drawing's location
+is set from the published parameters, the background map turns on, and for a
+fresh drawing the drawing unit switches to the zone's unit (US survey or
+international feet, or metres) so coordinates typed or imported land where they
+should. The same catalog is the first mode of Set Location; the manual modes
+remain for anything else. Set Location (Insert ▸ Location, View ▸ Background
+Map, Civil ▸ Set Location) tells the drawing where it is: a **local** system (a drawing point with its
 latitude/longitude and the drawing's north rotation, for site drawings in
 assumed coordinates), **UTM** (zone and hemisphere), **Transverse Mercator** or
 **Lambert Conformal Conic** with the zone's parameters (state plane zones; false
@@ -266,13 +274,13 @@ BIM tools arrive as runs, pipe types and structure parts in the catalogs.
 Set `CIVILSTUDIO_SNAPSHOT=/path/out.png` (and optionally
 `CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe|structure`,
 `CIVILSTUDIO_SNAPSHOT_LAYOUT=plan|planAndModel|model`, `CIVILSTUDIO_SNAPSHOT_TAB=home|view|…`,
-`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings|pipeRunElevations|pipeCatalog|structureCatalog|takeoff|createSurface|createPointGroup|descriptionKeys` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_IMPORT=file.xml|.dxf|.ifc`, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
+`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings|pipeRunElevations|pipeCatalog|structureCatalog|takeoff|createSurface|createPointGroup|descriptionKeys|setLocation` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_TOOLSPACE=settings`, `CIVILSTUDIO_SNAPSHOT_IMPORT=file.xml|.dxf|.ifc`, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
 document path; it renders the window (compositing the SceneKit view) to the
 PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
 first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
 `@wheel3d` does the same in the 3D model view; `@surface name` creates a surface from the
-selection; `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
+selection; `@cs CODE` ties the drawing to a catalog coordinate system (e.g. `CO83-C`), `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
 (`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load); `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a
 value, `@describe` logs the selected object)

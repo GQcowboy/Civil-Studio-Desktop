@@ -252,6 +252,28 @@ final class AppCommands: ObservableObject {
         vs.redrawTick += 1
     }
 
+    /// Ties the drawing to a catalog coordinate system: the location follows
+    /// automatically (and the map turns on if none was chosen). `adoptUnit`
+    /// switches the drawing to the zone's unit first (for a fresh drawing).
+    func setCoordinateSystem(code: String?, adoptUnit: Bool = false) {
+        guard let code, let cs = CoordinateSystemCatalog.system(code: code) else {
+            document.mutate("Clear Coordinate System") { $0.geoLocation = nil }
+            vs.log("Coordinate system cleared; the drawing is in local coordinates.")
+            vs.redrawTick += 1
+            return
+        }
+        var switched = false
+        document.mutate("Set Coordinate System") { p in
+            if adoptUnit, p.linearUnit != cs.preferredUnit { p.setLinearUnit(cs.preferredUnit); switched = true }
+            p.geoLocation = cs.geoLocation(unit: p.linearUnit)
+            if MapSource(rawValue: p.backgroundMap) == nil || p.backgroundMap == MapSource.none.rawValue { p.backgroundMap = MapSource.esriImagery.rawValue }
+        }
+        let c = project.bounds?.center
+        let ll = c.map { project.geoLocation!.toLatLon($0, unit: project.linearUnit) }
+        vs.log("Coordinate system: \(cs.name) (\(cs.kindName), \(cs.datum))\(switched ? "; drawing units set to \(cs.preferredUnit.abbreviation)" : "")\(ll.map { String(format: "; drawing centre at %.6f, %.6f", $0.lat, $0.lon) } ?? ""). Background map: \(project.backgroundMap).")
+        vs.redrawTick += 1
+    }
+
     func setBackgroundMap(_ map: MapSource) {
         document.mutate("Background Map") { $0.backgroundMap = map.rawValue }
         if map != .none, project.geoLocation == nil { vs.log("Set the drawing's location first (Set Location) so the map can be placed."); present(.setLocation) }

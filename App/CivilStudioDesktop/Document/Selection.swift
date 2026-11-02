@@ -154,6 +154,8 @@ final class ViewState: ObservableObject {
     @Published var showProfileView = true
     @Published var showInspector = true
     @Published var showToolspace = true
+    /// 0 = Prospector, 1 = Settings.
+    @Published var toolspaceTab = 0
     @Published var modelLayout: ModelLayout = .plan
     @Published var shadeSurfaces3D = true
     @Published var wireframe3D = false

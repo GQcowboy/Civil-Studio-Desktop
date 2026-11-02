@@ -21,10 +21,13 @@ public struct GeoLocation: Hashable, Codable, Sendable {
 
     public var projection: Projection
     public var name: String
+    /// The catalog system this was made from (nil when set manually).
+    public var systemCode: String?
 
-    public init(projection: Projection, name: String = "") {
+    public init(projection: Projection, name: String = "", systemCode: String? = nil) {
         self.projection = projection
         self.name = name
+        self.systemCode = systemCode
     }
 
     // WGS84 ellipsoid.
@@ -34,6 +37,7 @@ public struct GeoLocation: Hashable, Codable, Sendable {
     static var ep2: Double { e2 / (1 - e2) }
 
     public var summary: String {
+        if !name.isEmpty, systemCode != nil { return name }
         switch projection {
         case .local(_, _, let lat, let lon, let rot): return String(format: "Local: %.6f, %.6f%@", lat, lon, rot == 0 ? "" : String(format: ", rotation %.2f°", rot))
         case .utm(let z, let s): return "UTM zone \(z)\(s ? "S" : "N") (WGS84)"

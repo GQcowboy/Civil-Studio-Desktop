@@ -119,6 +119,12 @@ enum SnapshotSupport {
                         document.commands.createSurface(name: name.isEmpty ? "EG" : name, definition: def, maximumTriangleLength: nil)
                         continue
                     }
+                    if line.hasPrefix("@cs ") {
+                        // "@cs CO83-N" ties the drawing to a catalog coordinate system.
+                        document.commands.setCoordinateSystem(code: String(line.dropFirst(4)).trimmingCharacters(in: .whitespaces), adoptUnit: true)
+                        if let m = MapSource(rawValue: ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_MAP"] ?? "") { document.commands.setBackgroundMap(m) }
+                        continue
+                    }
                     if line.hasPrefix("@location ") {
                         // "@location lat,lon[,rotation]" anchors a local coordinate system at the drawing centre.
                         let v = line.dropFirst(10).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
@@ -218,6 +224,7 @@ enum SnapshotSupport {
             case "createSurface": document.commands.present(.createSurface)
             case "createPointGroup": document.commands.present(.createPointGroup)
             case "descriptionKeys": document.commands.present(.descriptionKeys)
+            case "setLocation": document.commands.present(.setLocation)
             case "layerProperties": document.commands.present(.layerProperties)
             case "draftingSettings": document.commands.present(.draftingSettings)
             default: break
@@ -229,6 +236,7 @@ enum SnapshotSupport {
                     w.setFrame(NSRect(x: 40, y: 40, width: parts[0], height: parts[1]), display: true)
                 }
             }
+            if ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_TOOLSPACE"] == "settings" { document.viewState.toolspaceTab = 1 }
             if let tab = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_TAB"], let t = RibbonTab.allCases.first(where: { $0.rawValue.lowercased() == tab.lowercased() }) { document.viewState.ribbonTab = t }
             document.viewState.zoomExtentsRequested += 1
         }

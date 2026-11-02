@@ -65,3 +65,36 @@ final class GeoTests: XCTestCase {
         XCTAssertEqual(WebMercator.zoom(forMetersPerPixel: 0.6, lat: 0, maxZoom: 19), 18)
     }
 }
+
+final class CoordinateSystemTests: XCTestCase {
+    func testCatalogCoversEveryStateAndUTM() {
+        let states = Set(CoordinateSystemCatalog.statePlane.map(\.region))
+        XCTAssertEqual(states.count, 51)  // 50 states + Puerto Rico & VI (Alaska zone 1 excluded)
+        XCTAssertEqual(CoordinateSystemCatalog.utm.count, 120)
+        XCTAssertEqual(Set(CoordinateSystemCatalog.all.map(\.code)).count, CoordinateSystemCatalog.all.count)
+        XCTAssertNotNil(CoordinateSystemCatalog.system(code: "TX83-C"))
+    }
+
+    func testColoradoNorthInSurveyFeet() {
+        let cs = CoordinateSystemCatalog.system(code: "CO83-N")!
+        let g = cs.geoLocation(unit: .usSurveyFoot)
+        XCTAssertEqual(g.systemCode, "CO83-N")
+        // The zone origin lands on the false easting/northing in US survey feet (3,000,000 / 1,000,000).
+        let o = g.fromLatLon(lat: 39.3333333333, lon: -105.5, unit: .usSurveyFoot)
+        XCTAssertEqual(o.x, 3_000_000, accuracy: 0.01)
+        XCTAssertEqual(o.y, 1_000_000, accuracy: 0.01)
+        // Denver's Union Station is near E 3,142,000 N 1,702,000 ft in Colorado Central... check North zone keeps the point sane and round-trips.
+        let p = g.fromLatLon(lat: 39.7527, lon: -105.0, unit: .usSurveyFoot)
+        let back = g.toLatLon(p, unit: .usSurveyFoot)
+        XCTAssertEqual(back.lat, 39.7527, accuracy: 1e-7)
+        XCTAssertEqual(back.lon, -105.0, accuracy: 1e-7)
+    }
+
+    func testArizonaEastInternationalFeet() {
+        let cs = CoordinateSystemCatalog.system(code: "AZ83-E")!
+        let g = cs.geoLocation(unit: .foot)
+        let o = g.fromLatLon(lat: 31, lon: -110.1666666667, unit: .foot)
+        XCTAssertEqual(o.x, 700_000, accuracy: 0.01)
+        XCTAssertEqual(o.y, 0, accuracy: 0.01)
+    }
+}
