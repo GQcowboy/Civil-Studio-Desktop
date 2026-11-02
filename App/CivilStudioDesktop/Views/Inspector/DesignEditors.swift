@@ -506,17 +506,42 @@ struct StructureEditor: View {
                 }
             }.font(.system(size: 10, design: .monospaced))
         }
-        SectionHeader("Connections")
-        let conns = n.connections(at: s.id)
-        if conns.isEmpty { Text("No pipe run meets this structure. Move it onto a run vertex, or place it with STRUCTURE on the run.").font(.caption).foregroundStyle(.secondary) }
+        SectionHeader("Inverts")
+        let assigned = n.portAssignments(at: s.id, catalog: cat)
+        if assigned.ports.isEmpty && assigned.unassigned.isEmpty {
+            Text("This structure type has no inverts; add In/Out ports in the Structure Catalog, or place it on a pipe run.").font(.caption).foregroundStyle(.secondary)
+        }
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(conns, id: \.self) { c in
+            ForEach(assigned.ports) { pa in
+                let r = pa.connection.flatMap { n.run(id: $0.runID) }
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 6) {
+                        Text(pa.port.role.rawValue).foregroundStyle(pa.port.role == .inlet ? .green : .orange).frame(width: 26, alignment: .leading)
+                        Text(pa.port.name).lineLimit(1)
+                        if let r { Button { viewState.selection = .pipe(network: n.id, pipe: r.id) } label: { Text(r.name).foregroundStyle(.blue) }.buttonStyle(.plain) }
+                        else { Text("no pipe").foregroundStyle(.secondary) }
+                        Spacer()
+                        Text("inv").foregroundStyle(.secondary)
+                        EditableNumber(value: pa.invert, format: "%.3f") { z in
+                            document.mutate("Port Invert") { p in p.pipeNetworks[networkIndex].setPortInvert(structure: s.id, port: pa.port, to: z, catalog: p.structureCatalog) }
+                        }.frame(width: 70)
+                    }
+                    HStack(spacing: 6) {
+                        Text(String(format: "port %.0f°, %.2f below rim", pa.port.angle, s.rimElevation - pa.invert))
+                        if let c = pa.connection { Text(String(format: "· pipe at %.0f°, %@", c.entranceAngle, document.project.pipeCatalog.type(id: r?.pipeTypeID)?.sizeLabel ?? "")) }
+                        if s.portInverts[pa.port.id] != nil, pa.connection == nil {
+                            Button("reset") { document.mutate("Reset Port Invert") { $0.pipeNetworks[networkIndex].structures[structureIndex].portInverts[pa.port.id] = nil } }.buttonStyle(.plain).foregroundStyle(.blue)
+                        }
+                    }.foregroundStyle(.secondary).font(.system(size: 10, design: .monospaced)).padding(.leading, 32)
+                }
+            }
+            ForEach(assigned.unassigned, id: \.self) { c in
                 let r = n.run(id: c.runID)
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 6) {
+                        Text(c.role.rawValue).foregroundStyle(.secondary).frame(width: 26, alignment: .leading)
+                        Text("no port").foregroundStyle(.secondary)
                         Button { viewState.selection = .pipe(network: n.id, pipe: c.runID) } label: { Text(r?.name ?? "?").foregroundStyle(.blue) }.buttonStyle(.plain)
-                        Text(c.role.rawValue).foregroundStyle(.secondary)
-                        Text(document.project.pipeCatalog.type(id: r?.pipeTypeID)?.sizeLabel ?? "")
                         Spacer()
                         Text("inv").foregroundStyle(.secondary)
                         EditableNumber(value: c.invert, format: "%.3f") { z in
@@ -525,10 +550,17 @@ struct StructureEditor: View {
                             }
                         }.frame(width: 70)
                     }
-                    Text(String(format: "entrance %.1f° · bearing %.1f°", c.entranceAngle, c.bearing)).foregroundStyle(.secondary).font(.system(size: 10, design: .monospaced))
+                    Text(String(format: "pipe at %.0f° · add a matching In/Out in the catalog", c.entranceAngle)).foregroundStyle(.secondary).font(.system(size: 10, design: .monospaced)).padding(.leading, 32)
                 }
             }
         }.font(.system(size: 11, design: .monospaced))
+        if assigned.ports.contains(where: { $0.connection != nil }) {
+            Button("Reset inverts to catalog depths") {
+                document.mutate("Catalog Inverts") { p in
+                    for pa in assigned.ports where pa.connection != nil { p.pipeNetworks[networkIndex].setPortInvert(structure: s.id, port: pa.port, to: s.rimElevation - pa.port.depthBelowRim, catalog: p.structureCatalog) }
+                }
+            }.controlSize(.small)
+        }
     }
 }
 

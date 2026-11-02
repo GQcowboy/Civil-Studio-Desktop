@@ -157,6 +157,38 @@ final class DesignTests: XCTestCase {
         XCTAssertEqual(back.pipeCatalog.types.count, p.pipeCatalog.types.count)
     }
 
+    func testStructurePortsMatchPipes() {
+        let p = Project(name: "Ports", linearUnit: .meter)
+        let storm = p.pipeCatalog.types.first { $0.service == "Storm" }!
+        var n = PipeNetwork(name: "Storm")
+        // Manhole facing east: stock ports are Out at 0°, In 1 at 180°, In 2 at 90°.
+        let mh = NetworkStructure(name: "MH", structureTypeID: StructureCatalog.Stock.manhole, location: Point2D(x: 100, y: 100), rimElevation: 110)
+        n.structures.append(mh)
+        n.runs.append(PipeRun(name: "West in", pipeTypeID: storm.id, points: [Point3D(x: 0, y: 100, z: 104.5), Point3D(x: 100, y: 100, z: 104)]))
+        n.runs.append(PipeRun(name: "North in", pipeTypeID: storm.id, points: [Point3D(x: 100, y: 200, z: 104.6), Point3D(x: 100, y: 100, z: 104.1)]))
+        n.runs.append(PipeRun(name: "Out", pipeTypeID: storm.id, points: [Point3D(x: 100, y: 100, z: 103.9), Point3D(x: 200, y: 100, z: 103)]))
+        let a = n.portAssignments(at: mh.id, catalog: p.structureCatalog)
+        XCTAssertEqual(a.ports.count, 3)
+        XCTAssertTrue(a.unassigned.isEmpty)
+        let byName = Dictionary(uniqueKeysWithValues: a.ports.map { ($0.port.name, $0) })
+        XCTAssertEqual(n.run(id: byName["Out"]!.connection!.runID)!.name, "Out")
+        XCTAssertEqual(n.run(id: byName["In 1"]!.connection!.runID)!.name, "West in")
+        XCTAssertEqual(n.run(id: byName["In 2"]!.connection!.runID)!.name, "North in")
+        XCTAssertEqual(byName["Out"]!.invert, 103.9, accuracy: 1e-9)
+        // Editing the port invert moves the pipe vertex and sticks on the structure.
+        n.setPortInvert(structure: mh.id, port: byName["Out"]!.port, to: 103.5, catalog: p.structureCatalog)
+        XCTAssertEqual(n.runs[2].points[0].z, 103.5, accuracy: 1e-9)
+        XCTAssertEqual(n.structures[0].portInverts.count, 1)
+        // An unconnected port reports the type's default depth below the rim.
+        var lone = NetworkStructure(name: "CB", structureTypeID: StructureCatalog.Stock.catchBasin, location: Point2D(x: 500, y: 500), rimElevation: 100)
+        n.structures.append(lone)
+        let b = n.portAssignments(at: lone.id, catalog: p.structureCatalog)
+        XCTAssertNil(b.ports[0].connection)
+        XCTAssertEqual(b.ports[0].invert, 100 - 1.2, accuracy: 1e-9)
+        lone.portInverts[b.ports[0].port.id] = 97
+        XCTAssertEqual(lone.invert(of: b.ports[0].port), 97, accuracy: 1e-9)
+    }
+
     func testFormat3PipeNetworkMigrates() throws {
         let json = """
         {"formatVersion":3,"name":"Old","linearUnit":"meter","pipeNetworks":[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"Storm - (1)","description":"",

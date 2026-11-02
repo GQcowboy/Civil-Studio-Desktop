@@ -976,7 +976,16 @@ final class PlanNSView: NSView {
                     if top.shape == .grate { for k in 1..<4 { let x = -tl + inner.width * CGFloat(k) / 4; ctx.move(to: CGPoint(x: x, y: -tw)); ctx.addLine(to: CGPoint(x: x, y: tw)) }; ctx.strokePath() }
                 }
             }
-            if max(l, w) > 6 { ctx.setLineWidth(1); ctx.move(to: CGPoint(x: l, y: 0)); ctx.addLine(to: CGPoint(x: l + 6, y: 0)); ctx.strokePath() }
+            if max(l, w) > 6 {
+                ctx.setLineWidth(1); ctx.move(to: CGPoint(x: l, y: 0)); ctx.addLine(to: CGPoint(x: l + 6, y: 0)); ctx.strokePath()
+                // Inverts: green ticks for inlets, orange for outlets, at their angles.
+                for port in t?.ports ?? [] {
+                    let a = CGFloat(port.angle * .pi / 180)
+                    let rr = max(l, w)
+                    ctx.setStrokeColor((port.role == .inlet ? NSColor.systemGreen : NSColor.systemOrange).cgColor); ctx.setLineWidth(2)
+                    ctx.move(to: CGPoint(x: cos(a) * rr, y: sin(a) * rr)); ctx.addLine(to: CGPoint(x: cos(a) * (rr + 5), y: sin(a) * (rr + 5))); ctx.strokePath()
+                }
+            }
             ctx.restoreGState()
             if netSelected || sel || scale > 1 {
                 let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: stroke]

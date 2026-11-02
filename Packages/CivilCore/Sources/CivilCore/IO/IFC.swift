@@ -196,6 +196,7 @@ public enum IFCWriter {
                     ("Network", label(n.name)), ("StructureType", label(t.name)), ("Category", label(t.category.rawValue)),
                     ("RimElevation", length(s.rimElevation * k)), ("SumpElevation", length(sump * k)), ("RotationDegrees", real(s.rotation)),
                     ("Parts", label(partNames.joined(separator: "; "))),
+                    ("Inverts", label(n.portAssignments(at: s.id, catalog: p.structureCatalog).ports.map { pa in "\(pa.port.name) \(pa.port.role.rawValue) \(f(pa.port.angle))° inv \(f(pa.invert * k))" }.joined(separator: "; "))),
                     ("Connections", label(n.connections(at: s.id).map { c in "\(n.run(id: c.runID)?.name ?? "?") \(c.role.rawValue) inv \(f(c.invert * k)) at \(f(c.entranceAngle))°" }.joined(separator: "; "))),
                 ])
             }

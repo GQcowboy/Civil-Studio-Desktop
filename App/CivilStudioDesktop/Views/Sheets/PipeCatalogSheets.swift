@@ -197,7 +197,7 @@ struct StructureCatalogSheet: View {
             }
         }
         .padding(16)
-        .frame(width: 1320, height: 660)
+        .frame(width: 1320, height: 760)
         .onAppear { selectedType = commands.currentStructureTypeID ?? catalog.types.first?.id; selectedPart = catalog.parts.first?.id }
     }
 
@@ -227,7 +227,7 @@ struct StructureCatalogSheet: View {
                         }
                     }
                 }
-                .frame(width: 290, height: 470)
+                .frame(width: 290, height: 570)
                 HStack {
                     Button { addType() } label: { Image(systemName: "plus") }.help("New structure")
                     Button { duplicateType() } label: { Image(systemName: "plus.square.on.square") }.disabled(selectedType == nil)
@@ -271,12 +271,38 @@ struct StructureCatalogSheet: View {
                         StructurePreview(catalog: catalog, type: t).frame(width: 320, height: 280)
                             .background(Color(nsColor: .controlBackgroundColor)).clipShape(RoundedRectangle(cornerRadius: 6))
                     }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Inverts (angle from the structure's front, depth below rim)").font(.caption).foregroundStyle(.secondary)
+                        ForEach(Array(t.ports.enumerated()), id: \.element.id) { i, port in
+                            HStack(spacing: 6) {
+                                Picker("", selection: Binding(get: { port.role }, set: { v in editType("Port Role") { $0.ports[i].role = v } })) {
+                                    ForEach(StructurePort.Role.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                                }.labelsHidden().frame(width: 70)
+                                TextField("Name", text: Binding(get: { port.name }, set: { v in editType("Port Name") { $0.ports[i].name = v } })).frame(width: 90)
+                                NumberField(label: "angle", value: Binding(get: { port.angle }, set: { v in editType("Port Angle") { $0.ports[i].angle = v } }), format: "%.0f").frame(width: 100)
+                                NumberField(label: "depth", value: Binding(get: { port.depthBelowRim }, set: { v in editType("Port Depth") { $0.ports[i].depthBelowRim = v } }), format: "%.3f").frame(width: 120)
+                                TextField("pipe size", text: Binding(get: { port.pipeSize }, set: { v in editType("Port Size") { $0.ports[i].pipeSize = v } })).frame(width: 70)
+                                Button { editType("Remove Port") { $0.ports.remove(at: i) } } label: { Image(systemName: "minus") }
+                            }
+                        }
+                        HStack {
+                            Button("Add In") { editType("Add Inlet") { let n = $0.inlets.count + 1; $0.ports.append(StructurePort(name: "In \(n)", role: .inlet, angle: 180, depthBelowRim: defaultPortDepth(t))) } }
+                            Button("Add Out") { editType("Add Outlet") { let n = $0.outlets.count + 1; $0.ports.append(StructurePort(name: "Out \(n)", role: .outlet, angle: 0, depthBelowRim: defaultPortDepth(t))) } }
+                        }
+                    }.controlSize(.small)
                     Button(commands.currentStructureTypeID == t.id ? "Current for STRUCTURE ✓" : "Use for STRUCTURE") { commands.currentStructureTypeID = t.id }.controlSize(.small)
                 }.frame(width: 960)
             } else {
                 VStack { Spacer(); Text("Select a structure or add one.").foregroundStyle(.secondary); Spacer() }.frame(maxWidth: .infinity)
             }
         }
+    }
+
+    /// A sensible depth for a new port: the deepest existing port, else most of the nominal stack.
+    private func defaultPortDepth(_ t: StructureType) -> Double {
+        if let d = t.ports.map(\.depthBelowRim).max() { return d }
+        let h = t.parts.compactMap { catalog.part(id: $0.partID) }.reduce(0.0) { $0 + $1.height }
+        return max(h - t.sumpDepth - 0.3, 0.5)
     }
 
     private func addType() {
@@ -314,7 +340,7 @@ struct StructureCatalogSheet: View {
                         HStack { Text(p.name); Spacer(); Text(p.shape.rawValue).foregroundStyle(.secondary).font(.caption) }.tag(p.id)
                     }
                 }
-                .frame(width: 290, height: 470)
+                .frame(width: 290, height: 570)
                 HStack {
                     Button { addPart() } label: { Image(systemName: "plus") }.help("New part")
                     Button { duplicatePart() } label: { Image(systemName: "plus.square.on.square") }.disabled(selectedPart == nil)
@@ -438,6 +464,14 @@ struct StructurePreview: View {
                 if p.shape == .grate {
                     for i in 1..<4 { let x = c.x - w / 2 + w * Double(i) / 4; ctx.stroke(Path { $0.move(to: CGPoint(x: x, y: c.y - h / 2)); $0.addLine(to: CGPoint(x: x, y: c.y + h / 2)) }, with: .color(stroke.opacity(0.6)), lineWidth: 0.5) }
                 }
+            }
+            // Ports as ticks on the plan outline, labelled In/Out.
+            let rr = widest * pk / 2 + 2
+            for port in type.ports {
+                let a = port.angle * .pi / 180
+                let p1 = CGPoint(x: pc.x + cos(a) * rr, y: pc.y - sin(a) * rr), p2 = CGPoint(x: pc.x + cos(a) * (rr + 10), y: pc.y - sin(a) * (rr + 10))
+                ctx.stroke(Path { $0.move(to: p1); $0.addLine(to: p2) }, with: .color(port.role == .inlet ? .green : .orange), lineWidth: 2)
+                ctx.draw(Text(port.name).font(.system(size: 7)).foregroundColor(port.role == .inlet ? .green : .orange), at: CGPoint(x: pc.x + cos(a) * (rr + 18), y: pc.y - sin(a) * (rr + 18)))
             }
             ctx.draw(Text("plan").font(.system(size: 8)).foregroundColor(.secondary), at: CGPoint(x: pc.x, y: size.height - 8))
         }

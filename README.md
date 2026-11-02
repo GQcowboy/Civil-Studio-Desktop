@@ -173,14 +173,21 @@ a structure is a group of parts stacked from the rim down (a catch basin is a
 20" grate on a 24×24 box on a base slab; a manhole is a frame and cover, an
 eccentric cone, a riser and a base), with the part marked *stretches* growing
 to reach the sump, a sump depth below the lowest invert, and per-part plan
-offsets and rotation for eccentric cones or side inlets. The sheet previews
-the stack in elevation and plan. `STRUCTURE` (Home ▸ Place Structure) places
+offsets and rotation for eccentric cones or side inlets, and its **inverts**:
+any number of In and Out ports, each with a name, an angle from the
+structure's front and a depth below the rim (a manhole comes with one Out and
+two Ins; a catch basin with an Out and an In). The sheet previews the stack in
+elevation and the ports on the plan outline. `STRUCTURE` (Home ▸ Place Structure) places
 the current structure type: on a run it snaps to the vertex under the cursor
 or inserts a node there, takes its rim from the surface and faces along the
-pipe; the properties panel lists its parts with elevations and its
-connections (run, in/out/through, invert, entrance angle relative to the
-structure's rotation, bearing), with the inverts editable in place. Moving a
-structure drags the run vertices on it and vice versa.
+pipe. The properties panel lists its parts with elevations and its inverts:
+each port with the pipe run that meets it (matched by In/Out role and the
+closest entrance angle), the invert editable in place so you can set a pipe's
+invert at the structure, unconnected ports showing their catalog depth, pipes
+without a matching port listed separately, and a button to reset the
+connected inverts to the catalog depths. Plan shows the ports as green (in)
+and orange (out) ticks on the structure. Moving a structure drags the run
+vertices on it and vice versa.
 
 `TAKEOFF` (Analyze ▸ Takeoff) reports pipe length by type (plan and slope
 length, runs, cost) and structures by type with their parts and total riser

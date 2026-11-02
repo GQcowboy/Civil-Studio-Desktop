@@ -201,8 +201,33 @@ public struct StructurePartPlacement: Identifiable, Hashable, Codable, Sendable 
     }
 }
 
-/// A structure product ("structure group"): parts stacked from the rim down.
-public struct StructureType: Identifiable, Hashable, Codable, Sendable {
+/// An invert the structure is built with: an inlet or outlet at an angle
+/// from the structure's front, at a depth below the rim.
+public struct StructurePort: Identifiable, Hashable, Codable, Sendable {
+    public enum Role: String, Codable, CaseIterable, Sendable { case inlet = "In", outlet = "Out" }
+    public var id: UUID
+    public var name: String
+    public var role: Role
+    /// Degrees counter-clockwise from the structure's front (its rotation).
+    public var angle: Double
+    /// Default invert depth below the rim.
+    public var depthBelowRim: Double
+    /// Optional nominal pipe size the port is meant for (label only).
+    public var pipeSize: String
+
+    public init(id: UUID = UUID(), name: String, role: Role, angle: Double, depthBelowRim: Double, pipeSize: String = "") {
+        self.id = id
+        self.name = name
+        self.role = role
+        self.angle = angle
+        self.depthBelowRim = depthBelowRim
+        self.pipeSize = pipeSize
+    }
+}
+
+/// A structure product ("structure group"): parts stacked from the rim down,
+/// with the inverts (ports) it is built with.
+public struct StructureType: Identifiable, Hashable, Sendable {
     public enum Category: String, Codable, CaseIterable, Sendable {
         case catchBasin = "Catch Basin", manhole = "Manhole", inlet = "Inlet", junctionBox = "Junction Box", cleanout = "Cleanout", headwall = "Headwall", valve = "Valve", hydrant = "Hydrant", meter = "Meter", null = "Null Structure", other = "Other"
     }
@@ -214,17 +239,46 @@ public struct StructureType: Identifiable, Hashable, Codable, Sendable {
     public var parts: [StructurePartPlacement]
     /// Depth of the sump below the lowest connected invert.
     public var sumpDepth: Double
+    /// Inlets and outlets the structure is built with.
+    public var ports: [StructurePort]
     public var description: String
     public var unitCost: Double?
 
-    public init(id: UUID = UUID(), name: String, category: Category, parts: [StructurePartPlacement] = [], sumpDepth: Double = 0, description: String = "", unitCost: Double? = nil) {
+    public init(id: UUID = UUID(), name: String, category: Category, parts: [StructurePartPlacement] = [], sumpDepth: Double = 0, ports: [StructurePort] = [], description: String = "", unitCost: Double? = nil) {
         self.id = id
         self.name = name
         self.category = category
         self.parts = parts
         self.sumpDepth = sumpDepth
+        self.ports = ports
         self.description = description
         self.unitCost = unitCost
+    }
+
+    public var inlets: [StructurePort] { ports.filter { $0.role == .inlet } }
+    public var outlets: [StructurePort] { ports.filter { $0.role == .outlet } }
+}
+
+extension StructureType: Codable {
+    private enum CodingKeys: String, CodingKey { case id, name, category, parts, sumpDepth, ports, description, unitCost }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        category = try c.decode(Category.self, forKey: .category)
+        parts = try c.decodeIfPresent([StructurePartPlacement].self, forKey: .parts) ?? []
+        sumpDepth = try c.decodeIfPresent(Double.self, forKey: .sumpDepth) ?? 0
+        ports = try c.decodeIfPresent([StructurePort].self, forKey: .ports) ?? []
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        unitCost = try c.decodeIfPresent(Double.self, forKey: .unitCost)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id); try c.encode(name, forKey: .name); try c.encode(category, forKey: .category)
+        try c.encode(parts, forKey: .parts); try c.encode(sumpDepth, forKey: .sumpDepth); try c.encode(ports, forKey: .ports)
+        try c.encode(description, forKey: .description); try c.encodeIfPresent(unitCost, forKey: .unitCost)
     }
 }
 
@@ -319,12 +373,16 @@ public struct StructureCatalog: Hashable, Codable, Sendable {
         ]
         // Placement ids are stable too, so an untouched catalog equals `stock` again.
         func pl(_ t: String, _ n: Int) -> StructurePartPlacement { StructurePartPlacement(id: PipeNetwork.stableID("stock|\(t)|\(n)"), partID: s.part(n)) }
+        func port(_ t: String, _ name: String, _ role: StructurePort.Role, _ angle: Double, _ depth: Double) -> StructurePort {
+            StructurePort(id: PipeNetwork.stableID("stock|port|\(t)|\(name)"), name: name, role: role, angle: angle, depthBelowRim: depth)
+        }
+        let d1 = metric ? 1.2 : 4 * ft, d2 = metric ? 1.8 : 6 * ft
         let types: [StructureType] = [
-            StructureType(id: s.catchBasin, name: metric ? "600×600 catch basin, 600 grate" : "24×24 catch basin, 20\" grate", category: .catchBasin, parts: [pl("cb", 1), pl("cb", 2), pl("cb", 3)], sumpDepth: metric ? 0.3 : 1 * ft),
-            StructureType(id: s.manhole, name: metric ? "1200 mm manhole" : "48\" manhole", category: .manhole, parts: [pl("mh", 4), pl("mh", 5), pl("mh", 6), pl("mh", 7)], sumpDepth: metric ? 0.3 : 1 * ft),
-            StructureType(id: s.inlet, name: metric ? "Curb inlet 1.5 m" : "Curb inlet 5 ft", category: .inlet, parts: [pl("in", 12), pl("in", 11), pl("in", 3)], sumpDepth: metric ? 0.15 : 0.5 * ft),
-            StructureType(id: s.headwall, name: metric ? "Headwall 1.8 m" : "Headwall 6 ft", category: .headwall, parts: [pl("hw", 8)]),
-            StructureType(id: s.cleanout, name: metric ? "150 mm cleanout" : "6\" cleanout", category: .cleanout, parts: [pl("co", 10), pl("co", 9)]),
+            StructureType(id: s.catchBasin, name: metric ? "600×600 catch basin, 600 grate" : "24×24 catch basin, 20\" grate", category: .catchBasin, parts: [pl("cb", 1), pl("cb", 2), pl("cb", 3)], sumpDepth: metric ? 0.3 : 1 * ft, ports: [port("cb", "Out", .outlet, 0, d1), port("cb", "In", .inlet, 180, d1)]),
+            StructureType(id: s.manhole, name: metric ? "1200 mm manhole" : "48\" manhole", category: .manhole, parts: [pl("mh", 4), pl("mh", 5), pl("mh", 6), pl("mh", 7)], sumpDepth: metric ? 0.3 : 1 * ft, ports: [port("mh", "Out", .outlet, 0, d2), port("mh", "In 1", .inlet, 180, d2 - (metric ? 0.05 : 0.17)), port("mh", "In 2", .inlet, 90, d2 - (metric ? 0.05 : 0.17))]),
+            StructureType(id: s.inlet, name: metric ? "Curb inlet 1.5 m" : "Curb inlet 5 ft", category: .inlet, parts: [pl("in", 12), pl("in", 11), pl("in", 3)], sumpDepth: metric ? 0.15 : 0.5 * ft, ports: [port("in", "Out", .outlet, 0, d1)]),
+            StructureType(id: s.headwall, name: metric ? "Headwall 1.8 m" : "Headwall 6 ft", category: .headwall, parts: [pl("hw", 8)], ports: [port("hw", "In", .inlet, 180, metric ? 0.9 : 3 * ft)]),
+            StructureType(id: s.cleanout, name: metric ? "150 mm cleanout" : "6\" cleanout", category: .cleanout, parts: [pl("co", 10), pl("co", 9)], ports: [port("co", "Out", .outlet, 0, d1), port("co", "In", .inlet, 180, d1)]),
             StructureType(id: s.valveBox, name: "Valve box", category: .valve, parts: [pl("vb", 13)]),
             StructureType(id: s.hydrant, name: "Hydrant", category: .hydrant, parts: [pl("hy", 14)]),
             StructureType(id: s.null, name: "Null structure (bend)", category: .null, parts: []),
@@ -426,9 +484,11 @@ public struct NetworkStructure: Identifiable, Hashable, Codable, Sendable {
     public var rotation: Double
     /// Explicit sump; nil = lowest connected invert minus the type's sump depth.
     public var sumpOverride: Double?
+    /// Port inverts set on this structure (absolute elevations), keyed by port id.
+    public var portInverts: [UUID: Double]
     public var description: String
 
-    public init(id: UUID = UUID(), name: String, structureTypeID: UUID, location: Point2D, rimElevation: Double, rotation: Double = 0, sumpOverride: Double? = nil, description: String = "") {
+    public init(id: UUID = UUID(), name: String, structureTypeID: UUID, location: Point2D, rimElevation: Double, rotation: Double = 0, sumpOverride: Double? = nil, portInverts: [UUID: Double] = [:], description: String = "") {
         self.id = id
         self.name = name
         self.structureTypeID = structureTypeID
@@ -436,8 +496,35 @@ public struct NetworkStructure: Identifiable, Hashable, Codable, Sendable {
         self.rimElevation = rimElevation
         self.rotation = rotation
         self.sumpOverride = sumpOverride
+        self.portInverts = portInverts
         self.description = description
     }
+
+    private enum CodingKeys: String, CodingKey { case id, name, structureTypeID, location, rimElevation, rotation, sumpOverride, portInverts, description }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        structureTypeID = try c.decode(UUID.self, forKey: .structureTypeID)
+        location = try c.decode(Point2D.self, forKey: .location)
+        rimElevation = try c.decode(Double.self, forKey: .rimElevation)
+        rotation = try c.decodeIfPresent(Double.self, forKey: .rotation) ?? 0
+        sumpOverride = try c.decodeIfPresent(Double.self, forKey: .sumpOverride)
+        portInverts = try c.decodeIfPresent([UUID: Double].self, forKey: .portInverts) ?? [:]
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+    }
+
+    /// The invert of a port on this structure: set here, else rim minus the type's depth.
+    public func invert(of port: StructurePort) -> Double { portInverts[port.id] ?? (rimElevation - port.depthBelowRim) }
+}
+
+/// A port of a placed structure with the pipe run (if any) that uses it.
+public struct PortAssignment: Identifiable, Sendable {
+    public var id: UUID { port.id }
+    public var port: StructurePort
+    public var invert: Double
+    public var connection: PipeConnection?
 }
 
 /// How a pipe run meets a structure.
@@ -521,12 +608,52 @@ public struct PipeNetwork: Identifiable, Hashable, Sendable {
         return out
     }
 
+    /// Matches the structure's ports to the pipes meeting it: same role (a
+    /// pass-through vertex can take either), closest entrance angle first.
+    /// Pipes without a matching port come last with no port.
+    public func portAssignments(at structureID: UUID, catalog: StructureCatalog) -> (ports: [PortAssignment], unassigned: [PipeConnection]) {
+        guard let s = structure(id: structureID) else { return ([], []) }
+        let ports = catalog.type(id: s.structureTypeID)?.ports ?? []
+        var remaining = connections(at: structureID)
+        var out: [PortAssignment] = ports.map { PortAssignment(port: $0, invert: s.invert(of: $0), connection: nil) }
+        func angleDiff(_ a: Double, _ b: Double) -> Double { let d = abs(a - b).truncatingRemainder(dividingBy: 360); return min(d, 360 - d) }
+        // Best pairs first, across all ports.
+        var pairs: [(pi: Int, ci: Int, d: Double)] = []
+        for (pi, pa) in out.enumerated() {
+            for (ci, c) in remaining.enumerated() {
+                let roleOK = c.role == .through || (c.role == .inlet && pa.port.role == .inlet) || (c.role == .outlet && pa.port.role == .outlet)
+                if roleOK { pairs.append((pi, ci, angleDiff(pa.port.angle, c.entranceAngle))) }
+            }
+        }
+        pairs.sort { $0.d < $1.d }
+        var usedPorts = Set<Int>(), usedConns = Set<Int>()
+        for p in pairs where !usedPorts.contains(p.pi) && !usedConns.contains(p.ci) {
+            out[p.pi].connection = remaining[p.ci]
+            out[p.pi].invert = remaining[p.ci].invert
+            usedPorts.insert(p.pi); usedConns.insert(p.ci)
+        }
+        remaining = remaining.enumerated().filter { !usedConns.contains($0.offset) }.map(\.element)
+        return (out, remaining)
+    }
+
+    /// Sets a port's invert on the structure and on the pipe vertex using it.
+    public mutating func setPortInvert(structure structureID: UUID, port: StructurePort, to z: Double, catalog: StructureCatalog) {
+        guard let si = structures.firstIndex(where: { $0.id == structureID }) else { return }
+        structures[si].portInverts[port.id] = z
+        if let c = portAssignments(at: structureID, catalog: catalog).ports.first(where: { $0.port.id == port.id })?.connection,
+           let ri = runs.firstIndex(where: { $0.id == c.runID }), c.vertexIndex < runs[ri].points.count {
+            runs[ri].points[c.vertexIndex].z = z
+        }
+    }
+
     /// Sump elevation: the override, else lowest invert minus sump depth, else
     /// a nominal depth below the rim.
     public func sumpElevation(of s: NetworkStructure, catalog: StructureCatalog) -> Double {
         if let o = s.sumpOverride { return o }
         let depth = catalog.type(id: s.structureTypeID)?.sumpDepth ?? 0
-        if let low = connections(at: s.id).map(\.invert).min() { return low - depth }
+        var inverts = connections(at: s.id).map(\.invert)
+        if inverts.isEmpty, let t = catalog.type(id: s.structureTypeID) { inverts = t.ports.map { s.invert(of: $0) } }
+        if let low = inverts.min() { return low - depth }
         return s.rimElevation - max(depth, 1) - 1
     }
 
