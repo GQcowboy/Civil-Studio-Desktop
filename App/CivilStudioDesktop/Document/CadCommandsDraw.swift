@@ -656,9 +656,9 @@ final class CreatePointCommand: CadCommand {
 // MARK: - Civil 3D "from objects" conversions
 
 final class FeatureLineFromObjectsCommand: CadCommand {
-    static let names = ["FEATURELINEFROMOBJECTS", "AECCCREATEFEATURELINEFROMOBJECTS", "FLO"]
-    static let title = "Create Feature Lines from Objects"
-    static let help = "Converts lines, arcs and polylines into feature lines (elevations from the surface where one exists)"
+    static let names = ["SUPERLINEFROMOBJECTS", "FEATURELINEFROMOBJECTS", "AECCCREATEFEATURELINEFROMOBJECTS", "FLO", "SLO"]
+    static let title = "Create Superlines from Objects"
+    static let help = "Converts lines, arcs and polylines into superlines (elevations from the surface where one exists)"
 
     func begin(_ ctx: CommandContext) -> CommandStep {
         if !ctx.pickFirst.isEmpty { return convert(ctx.pickFirst, ctx) }
@@ -679,7 +679,7 @@ final class FeatureLineFromObjectsCommand: CadCommand {
             let si = p.defaultSiteIndex()
             for e in ents {
                 let pts = e.polylinePoints(chordTolerance: 0.05)
-                var fl = FeatureLine(name: p.uniqueName("Feature Line", existing: p.sites[si].featureLines.map(\.name)), points: pts.map { Point3D(x: $0.x, y: $0.y, z: surface?.elevation(at: $0) ?? e.elevation) }, closed: e.isClosed)
+                var fl = FeatureLine(name: p.uniqueName("Superline", existing: p.sites[si].featureLines.map(\.name)), points: pts.map { Point3D(x: $0.x, y: $0.y, z: surface?.elevation(at: $0) ?? e.elevation) }, closed: e.isClosed)
                 if fl.closed, fl.points.count > 1, fl.points.first!.plan.distance(to: fl.points.last!.plan) < 1e-9 { fl.points.removeLast() }
                 p.sites[si].featureLines.append(fl)
                 p.entities.removeAll { $0.id == e.id }
@@ -687,7 +687,7 @@ final class FeatureLineFromObjectsCommand: CadCommand {
             }
         }
         ctx.viewState.showFeatureLines = true
-        ctx.log("Created \(count) feature line(s) in Site 1\(surface != nil ? " with elevations from \(ctx.project.surfaces[0].name)" : "").")
+        ctx.log("Created \(count) superline(s) in Site 1\(surface != nil ? " with elevations from \(ctx.project.surfaces[0].name)" : "").")
         return .done
     }
 }

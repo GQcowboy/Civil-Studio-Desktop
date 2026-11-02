@@ -24,35 +24,6 @@ enum SnapshotSupport {
         let title = document.project.name
         let select = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SELECT"]
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            let p = document.project
-            switch select {
-            case "alignment": if let a = p.alignments.first { document.viewState.selection = .alignment(a.id) }
-            case "surface": if let s = p.surfaces.first { document.viewState.selection = .surface(s.id) }
-            case "point": if let pt = p.points.first { document.viewState.selection = .point(pt.id) }
-            case "corridor": if let c = p.corridors.first { document.viewState.selection = .corridor(c.id) }
-            case "assembly": if let a = p.assemblies.first { document.viewState.selection = .assembly(a.id) }
-            case "parcel": if let s = p.sites.first(where: { !$0.parcels.isEmpty }), let pc = s.parcels.first { document.viewState.selection = .parcel(site: s.id, parcel: pc.id) }
-            case "featureline": if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.viewState.selection = .featureLine(site: s.id, line: fl.id) }
-            case "grading": if let s = p.sites.first(where: { !$0.gradingGroups.isEmpty }), let g = s.gradingGroups.first { document.viewState.selection = .gradingGroup(site: s.id, group: g.id) }
-            case "network": if let n = p.pipeNetworks.first { document.viewState.selection = .pipeNetwork(n.id) }
-            case "pipe": if let n = p.pipeNetworks.first, let pp = n.pipes.first { document.viewState.selection = .pipe(network: n.id, pipe: pp.id) }
-            case "entity": if let e = p.entities.first { document.viewState.selectedRefs = [.drawing(e.id)] }
-            case "entities": document.viewState.selectedRefs = p.entities.map { .drawing($0.id) }
-            default: break
-            }
-            // CIVILSTUDIO_SNAPSHOT_SIZE=WxH resizes the document window first.
-            if let size = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SIZE"] {
-                let parts = size.lowercased().split(separator: "x").compactMap { Double($0) }
-                if parts.count == 2, let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.filter({ $0.isVisible }).max(by: { $0.frame.width < $1.frame.width }) {
-                    w.setFrame(NSRect(x: 40, y: 40, width: parts[0], height: parts[1]), display: true)
-                }
-            }
-            switch ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_LAYOUT"] {
-            case "planAndModel": document.viewState.modelLayout = .planAndModel
-            case "model": document.viewState.modelLayout = .model
-            default: break
-            }
-            if let tab = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_TAB"], let t = RibbonTab.allCases.first(where: { $0.rawValue.lowercased() == tab.lowercased() }) { document.viewState.ribbonTab = t }
             // CIVILSTUDIO_SNAPSHOT_SCRIPT: a file of command-line entries, one per
             // line, fed through the command engine (blank line = Return).
             if let script = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SCRIPT"], let text = try? String(contentsOfFile: script, encoding: .utf8) {
@@ -84,12 +55,53 @@ enum SnapshotSupport {
                     document.engine.submit()
                 }
             }
+            let p = document.project
+            switch select {
+            case "alignment": if let a = p.alignments.first { document.viewState.selection = .alignment(a.id) }
+            case "surface": if let s = p.surfaces.first { document.viewState.selection = .surface(s.id) }
+            case "point": if let pt = p.points.first { document.viewState.selection = .point(pt.id) }
+            case "corridor": if let c = p.corridors.first { document.viewState.selection = .corridor(c.id) }
+            case "assembly": if let a = p.assemblies.first { document.viewState.selection = .assembly(a.id) }
+            case "parcel": if let s = p.sites.first(where: { !$0.parcels.isEmpty }), let pc = s.parcels.first { document.viewState.selection = .parcel(site: s.id, parcel: pc.id) }
+            case "featureline": if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.viewState.selection = .featureLine(site: s.id, line: fl.id) }
+            case "grading": if let s = p.sites.first(where: { !$0.gradingGroups.isEmpty }), let g = s.gradingGroups.first { document.viewState.selection = .gradingGroup(site: s.id, group: g.id) }
+            case "network": if let n = p.pipeNetworks.first { document.viewState.selection = .pipeNetwork(n.id) }
+            case "pipe": if let n = p.pipeNetworks.first, let pp = n.pipes.first { document.viewState.selection = .pipe(network: n.id, pipe: pp.id) }
+            case "entity": if let e = p.entities.first { document.viewState.selectedRefs = [.drawing(e.id)] }
+            case "entities": document.viewState.selectedRefs = p.entities.map { .drawing($0.id) }
+            case "superline": if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.viewState.selection = .featureLine(site: s.id, line: fl.id) }
+            default: break
+            }
+            // CIVILSTUDIO_SNAPSHOT_SHEET presents a sheet, which is then captured instead of the window.
+            switch ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SHEET"] {
+            case "elevationEditor":
+                if case .featureLine(let sid, let lid)? = document.viewState.selection { document.commands.present(.elevationEditor(site: sid, line: lid)) }
+                else if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.commands.present(.elevationEditor(site: s.id, line: fl.id)) }
+            case "superlinesFromObjects": document.commands.present(.superlinesFromObjects)
+            case "layerProperties": document.commands.present(.layerProperties)
+            case "draftingSettings": document.commands.present(.draftingSettings)
+            default: break
+            }
+            // CIVILSTUDIO_SNAPSHOT_SIZE=WxH resizes the document window first.
+            if let size = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SIZE"] {
+                let parts = size.lowercased().split(separator: "x").compactMap { Double($0) }
+                if parts.count == 2, let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.filter({ $0.isVisible }).max(by: { $0.frame.width < $1.frame.width }) {
+                    w.setFrame(NSRect(x: 40, y: 40, width: parts[0], height: parts[1]), display: true)
+                }
+            }
+            switch ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_LAYOUT"] {
+            case "planAndModel": document.viewState.modelLayout = .planAndModel
+            case "model": document.viewState.modelLayout = .model
+            default: break
+            }
+            if let tab = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_TAB"], let t = RibbonTab.allCases.first(where: { $0.rawValue.lowercased() == tab.lowercased() }) { document.viewState.ribbonTab = t }
             document.viewState.zoomExtentsRequested += 1
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
             // The largest visible window is the document window (not a crash-restore alert or panel).
             let candidates = NSApp.windows.filter { $0.isVisible && $0.contentView != nil }
-            let preferred = candidates.first { $0.title.contains(title) }
+            let sheet = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SHEET"] != nil ? candidates.first { $0.sheetParent != nil } : nil
+            let preferred = sheet ?? candidates.first { $0.title.contains(title) }
             guard let window = preferred ?? candidates.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }), let view = window.contentView else {
                 FileHandle.standardError.write(Data("snapshot: no window\n".utf8)); exit(2)
             }

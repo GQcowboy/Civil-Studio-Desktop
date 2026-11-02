@@ -344,7 +344,7 @@ final class OffsetCommand: CadCommand {
             ctx.edit { $0.entities.append(e); ctx.engine.noteCreated(e.id) }
         case .featureLine(let sid, let lid):
             // Stepped Offset (AeccOffsetFeature) with zero elevation difference.
-            guard let e = EntityEditing.offset(src, distance: d, towards: side), let fl = ctx.project.site(id: sid)?.featureLine(id: lid) else { ctx.error("Cannot offset that feature line."); return }
+            guard let e = EntityEditing.offset(src, distance: d, towards: side), let fl = ctx.project.site(id: sid)?.featureLine(id: lid) else { ctx.error("Cannot offset that superline."); return }
             let pts = e.polylinePoints(chordTolerance: 0.05)
             ctx.edit { p in
                 guard let si = p.sites.firstIndex(where: { $0.id == sid }) else { return }
@@ -420,7 +420,7 @@ class TrimExtendBase {
     }
 
     func trim(_ ref: EntityRef, at p: Point2D, _ ctx: CommandContext) {
-        guard let e = ctx.entity(ref) else { ctx.error("Only AutoCAD lines, arcs, circles and polylines can be trimmed here; feature lines use the Edit Geometry tools."); return }
+        guard let e = ctx.entity(ref) else { ctx.error("Only AutoCAD lines, arcs, circles and polylines can be trimmed here; superlines use the Edit Geometry tools."); return }
         do {
             let result = try EntityEditing.trim(e, cutters: edgeEntities(ctx), pick: p)
             ctx.edit { pr in
@@ -531,7 +531,7 @@ final class FilletCommand: CadCommand {
                 first = nil
                 return multiple ? firstPrompt : .done
             }
-            guard ctx.entity(ref) != nil else { ctx.error("FILLET works on AutoCAD lines, arcs, circles and polylines (use Edit Geometry ▸ Fillet for feature lines)."); return firstPrompt }
+            guard ctx.entity(ref) != nil else { ctx.error("FILLET works on AutoCAD lines, arcs, circles and polylines (use Edit Geometry ▸ Fillet for superlines)."); return firstPrompt }
             first = (ref, p)
             return .prompt(Prompt(message: "Select second object or shift-select to apply corner", kind: .pick, options: [PromptOption("R", "Radius")]))
         case .enter: return .done
@@ -594,7 +594,7 @@ final class BreakCommand: CadCommand {
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
         switch input {
         case .pick(let ref, let p):
-            guard ctx.entity(ref) != nil || { if case .featureLine = ref { return true } else { return false } }() else { ctx.error("Select a line, arc, circle, polyline or feature line."); return begin(ctx) }
+            guard ctx.entity(ref) != nil || { if case .featureLine = ref { return true } else { return false } }() else { ctx.error("Select a line, arc, circle, polyline or superline."); return begin(ctx) }
             target = ref; firstPoint = p
             return .prompt(Prompt(message: "Specify second break point", kind: .point(base: p), options: [PromptOption("F", "First point")]))
         case .keyword("F"): firstPoint = nil; return .prompt(Prompt(message: "Specify first break point", kind: .point(base: nil)))
@@ -611,7 +611,7 @@ final class BreakCommand: CadCommand {
 
     func apply(_ ref: EntityRef, _ a: Point2D, _ b: Point2D, _ ctx: CommandContext) -> CommandStep {
         if case .featureLine(let sid, let lid) = ref, let fl = ctx.project.site(id: sid)?.featureLine(id: lid), let ghost = CommandSupport.ghost(ref, ctx.document) {
-            // AeccBreakFeatures: split the feature line, carrying elevations by nearest original vertex.
+            // AeccBreakFeatures: split the superline, carrying elevations by nearest original vertex.
             do {
                 let parts = try EntityEditing.breakEntity(ghost, from: a, to: b)
                 ctx.edit { p in
@@ -679,7 +679,7 @@ final class JoinCommand: SelectionCommandBase, CadCommand {
                 ctx.log("\(ents.count) objects converted to 1 \(j.typeName).")
             } catch { ctx.error("\(error)") }
         } else if fls.count >= 2, let sid = fls.first?.0 {
-            // AeccJoinFeatures: connect feature lines end to end.
+            // AeccJoinFeatures: connect superlines end to end.
             ctx.edit { p in
                 guard let si = p.sites.firstIndex(where: { $0.id == sid }) else { return }
                 var lines = fls.compactMap { p.sites[si].featureLine(id: $0.1) }
@@ -703,7 +703,7 @@ final class JoinCommand: SelectionCommandBase, CadCommand {
                     if let i = p.sites[si].featureLines.firstIndex(where: { $0.id == acc.id }) { p.sites[si].featureLines[i] = acc }
                 }
             }
-            ctx.log("Feature lines joined.")
+            ctx.log("Superlines joined.")
         } else {
             ctx.error("Select at least two connected lines, arcs or polylines.")
         }
@@ -1016,7 +1016,7 @@ final class AlignCommand: SelectionCommandBase, CadCommand {
 final class ReverseCommand: SelectionCommandBase, CadCommand {
     static let names = ["REVERSE", "AECCREVERSEFEATURE", "AECCREVERSEALIGNDIRECTION"]
     static let title = "Reverse"
-    static let help = "Reverses the direction of lines, polylines, feature lines and alignments"
+    static let help = "Reverses the direction of lines, polylines, superlines and alignments"
 
     func begin(_ ctx: CommandContext) -> CommandStep {
         if let step = selectFirst(ctx) { return step }
@@ -1124,11 +1124,11 @@ final class PeditCommand: CadCommand {
 }
 
 /// Modify ▸ Edit Geometry ▸ Insert PI (`AeccInsertFeaturePI`) for polylines,
-/// feature lines and parcels.
+/// superlines and parcels.
 final class InsertPICommand: CadCommand {
     static let names = ["INSERTPI", "AECCINSERTFEATUREPI"]
     static let title = "Insert PI"
-    static let help = "Inserts a vertex on a polyline, feature line, parcel or alignment"
+    static let help = "Inserts a vertex on a polyline, superline, parcel or alignment"
     private var target: EntityRef?
 
     func begin(_ ctx: CommandContext) -> CommandStep {
@@ -1197,7 +1197,7 @@ final class InsertPICommand: CadCommand {
 final class DeletePICommand: CadCommand {
     static let names = ["DELETEPI", "AECCDELETEFEATUREPI"]
     static let title = "Delete PI"
-    static let help = "Deletes the vertex nearest the pick on a polyline, feature line, parcel or alignment"
+    static let help = "Deletes the vertex nearest the pick on a polyline, superline, parcel or alignment"
     private var target: EntityRef?
 
     func begin(_ ctx: CommandContext) -> CommandStep {

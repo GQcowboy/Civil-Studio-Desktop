@@ -8,6 +8,7 @@ enum SheetKind: Identifiable {
     case createSurface, createAlignment, createSurfaceProfile, createLayoutProfile, createSampleLines, volumes, importPoints(URL), eventViewer, surfaceProperties(UUID), alignmentProperties(UUID)
     case createAssembly, createCorridor, createParcel, createFeatureLine, createGrading, createPipeNetwork, corridorVolumes(UUID), parcelReport(UUID)
     case layerProperties, draftingSettings
+    case elevationEditor(site: UUID, line: UUID), superlinesFromObjects
 
     var id: String {
         switch self {
@@ -30,6 +31,8 @@ enum SheetKind: Identifiable {
         case .corridorVolumes(let id): return "corridorVolumes:\(id)"
         case .parcelReport(let id): return "parcelReport:\(id)"
         case .layerProperties: return "layerProperties"
+        case .elevationEditor(_, let l): return "elevationEditor:\(l)"
+        case .superlinesFromObjects: return "superlinesFromObjects"
         case .draftingSettings: return "draftingSettings"
         }
     }
@@ -180,12 +183,63 @@ final class AppCommands: ObservableObject {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try DXFWriter.write(project: project).write(to: url, atomically: true, encoding: .utf8)
-            vs.log("Exported DXF to \(url.lastPathComponent) (entities, COGO points, parcels, feature lines, alignments).")
+            vs.log("Exported DXF to \(url.lastPathComponent) (entities, COGO points, parcels, superlines, alignments).")
         } catch { vs.log("Export failed: \(error.localizedDescription)") }
     }
 
     /// Runs a CAD command by name (ribbon and menu buttons).
     func run(_ command: String) { document.engine.run(command) }
+
+    // MARK: Superlines from objects (Create Feature Lines from Objects)
+
+    struct SuperlineConversionOptions {
+        enum ElevationSource { case entity, surface, fixed }
+        var siteID: UUID?
+        var name = "Superline"
+        var eraseEntities = true
+        var elevationSource = ElevationSource.surface
+        var surfaceID: UUID?
+        var fixedElevation = 0.0
+        var relativeOffset = 0.0
+        var intermediateInterval: Double?
+        var weed: (Double, Double)?
+    }
+
+    func createSuperlines(from entities: [DrawingEntity], options o: SuperlineConversionOptions) {
+        let ents = entities.filter { !$0.segments.isEmpty }
+        guard !ents.isEmpty else { vs.log("Select lines, arcs or polylines first."); return }
+        let sid = ensureSite(o.siteID)
+        let query = o.elevationSource == .surface ? o.surfaceID.flatMap { document.surface($0) }.map { document.cache.query(for: $0) } : nil
+        var created: [EntityRef] = []
+        document.mutate("Create Superlines from Objects") { p in
+            guard let si = p.sites.firstIndex(where: { $0.id == sid }) else { return }
+            for (k, e) in ents.enumerated() {
+                var pts = e.polylinePoints(chordTolerance: 0.05)
+                if e.isClosed, pts.count > 1, pts.first!.distance(to: pts.last!) < 1e-9 { pts.removeLast() }
+                let base = ents.count == 1 ? o.name : "\(o.name) (\(k + 1))"
+                var fl = FeatureLine(name: p.uniqueName(base, existing: p.sites[si].featureLines.map(\.name)), points: pts.map { q in
+                    let z: Double
+                    switch o.elevationSource {
+                    case .entity: z = e.elevation
+                    case .fixed: z = o.fixedElevation
+                    case .surface: z = (query?.elevation(at: q) ?? e.elevation) + o.relativeOffset
+                    }
+                    return Point3D(x: q.x, y: q.y, z: z)
+                }, closed: e.isClosed)
+                if let iv = o.intermediateInterval, iv > 0 {
+                    fl.insertIntermediatePoints(interval: iv, surface: query)
+                    if o.relativeOffset != 0, query != nil { for i in fl.points.indices { fl.points[i].z += o.relativeOffset } }
+                }
+                if let (d, t) = o.weed { fl.weed(distance: d, tolerance: t) }
+                p.sites[si].featureLines.append(fl)
+                created.append(.featureLine(site: sid, line: fl.id))
+                if o.eraseEntities { p.entities.removeAll { $0.id == e.id } }
+            }
+        }
+        vs.showFeatureLines = true
+        vs.selectedRefs = created
+        vs.log("Created \(created.count) superline(s) in \(project.site(id: sid)?.name ?? "site")\(query != nil ? " with elevations from the surface" : "").")
+    }
 
     func exportPoints() {
         let panel = NSSavePanel()
@@ -330,7 +384,7 @@ final class AppCommands: ObservableObject {
         vs.log(String(format: "Created corridor %@: %d sections, cut %.1f, fill %.1f. %@", c.name, m.sections.count, m.totalCut, m.totalFill, m.warnings.first ?? ""))
     }
 
-    // MARK: Sites: parcels, feature lines, grading
+    // MARK: Sites: parcels, superlines, grading
 
     private func ensureSite(_ id: UUID?) -> UUID {
         if let id, project.site(id: id) != nil { return id }
@@ -373,18 +427,18 @@ final class AppCommands: ObservableObject {
         let sid = ensureSite(siteID)
         guard let site = project.site(id: sid) else { return }
         let fl = FeatureLine(name: project.uniqueName(name, existing: site.featureLines.map(\.name)))
-        document.mutate("Create Feature Line") { p in
+        document.mutate("Create Superline") { p in
             if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].featureLines.append(fl) }
         }
         vs.selection = .featureLine(site: sid, line: fl.id)
         vs.tool = .featureLineLayout(siteID: sid, lineID: fl.id, surfaceID: surfaceID)
         vs.showFeatureLines = true
-        vs.log("Create Feature Line: click vertices (elevations from \(document.surface(surfaceID)?.name ?? "the last vertex")); Return finishes, ⇧Return closes, Esc cancels.")
+        vs.log("Create Superline: click vertices (elevations from \(document.surface(surfaceID)?.name ?? "the last vertex")); Return finishes, ⇧Return closes, Esc cancels.")
     }
 
     func addFeatureLineVertex(siteID: UUID, lineID: UUID, surfaceID: UUID?, at p: Point2D) {
         let z = surfaceID.flatMap { document.surface($0) }.flatMap { document.cache.query(for: $0).elevation(at: p) }
-        document.mutate("Add Feature Line Vertex") { proj in
+        document.mutate("Add Superline Vertex") { proj in
             guard let si = proj.sites.firstIndex(where: { $0.id == siteID }), let li = proj.sites[si].featureLines.firstIndex(where: { $0.id == lineID }) else { return }
             let last = proj.sites[si].featureLines[li].points.last
             if let last, last.plan.distance(to: p) < 1e-6 { return }
@@ -479,16 +533,16 @@ final class AppCommands: ObservableObject {
             vs.tool = .select
             let count = project.site(id: sid)?.featureLine(id: lid)?.points.count ?? 0
             if count < 2 {
-                document.mutate("Cancel Feature Line") { p in if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].featureLines.removeAll { $0.id == lid } } }
+                document.mutate("Cancel Superline") { p in if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].featureLines.removeAll { $0.id == lid } } }
                 vs.selection = nil
-                vs.log("Feature line cancelled (needs at least two vertices).")
+                vs.log("Superline cancelled (needs at least two vertices).")
             } else {
                 if close, count >= 3 {
-                    document.mutate("Close Feature Line") { p in
+                    document.mutate("Close Superline") { p in
                         if let i = p.sites.firstIndex(where: { $0.id == sid }), let li = p.sites[i].featureLines.firstIndex(where: { $0.id == lid }) { p.sites[i].featureLines[li].closed = true }
                     }
                 }
-                vs.log("Feature line created with \(count) vertices. Use Home ▸ Grading to project from it.")
+                vs.log("Superline created with \(count) vertices. Use Home ▸ Grading to project from it.")
             }
         case .pipeLayout(let nid):
             vs.tool = .select
@@ -518,9 +572,9 @@ final class AppCommands: ObservableObject {
             vs.selection = nil
             vs.log("Parcel layout cancelled.")
         case .featureLineLayout(let sid, let lid, _):
-            document.mutate("Cancel Feature Line") { p in if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].featureLines.removeAll { $0.id == lid } } }
+            document.mutate("Cancel Superline") { p in if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].featureLines.removeAll { $0.id == lid } } }
             vs.selection = nil
-            vs.log("Feature line cancelled.")
+            vs.log("Superline cancelled.")
         case .pipeLayout(let nid):
             document.mutate("Cancel Pipe Network") { $0.pipeNetworks.removeAll { $0.id == nid } }
             vs.selection = nil

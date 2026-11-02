@@ -66,7 +66,7 @@ enum PlanTool: Equatable {
     case alignmentLayout(alignmentID: UUID)
     /// Parcel creation: picking boundary vertices.
     case parcelLayout(siteID: UUID, parcelID: UUID)
-    /// Feature line creation: picking vertices (elevations from a surface).
+    /// Superline creation: picking vertices (elevations from a surface).
     case featureLineLayout(siteID: UUID, lineID: UUID, surfaceID: UUID?)
     /// Pipe Network Layout Tools: placing structures connected by pipes.
     case pipeLayout(networkID: UUID)
@@ -85,7 +85,7 @@ enum PlanTool: Equatable {
         case .select: return "Select"
         case .alignmentLayout: return "Alignment Layout Tools"
         case .parcelLayout: return "Parcel Layout Tools"
-        case .featureLineLayout: return "Create Feature Line"
+        case .featureLineLayout: return "Create Superline"
         case .pipeLayout: return "Pipe Network Layout Tools"
         case .inquiry: return "Inquiry"
         }

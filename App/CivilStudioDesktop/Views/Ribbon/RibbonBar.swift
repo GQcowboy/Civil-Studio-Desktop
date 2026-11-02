@@ -88,7 +88,8 @@ struct RibbonBar: View {
             RibbonButton("Corridor", system: "road.lanes", large: true) { commands.present(.createCorridor) }.disabled(!hasAlignment || !hasAssembly)
             VStack(alignment: .leading, spacing: 2) {
                 RibbonButton("Parcel", system: "square.dashed") { commands.present(.createParcel) }
-                RibbonButton("Feature Line", system: "scribble") { commands.present(.createFeatureLine) }
+                RibbonButton("Superline", system: "scribble") { commands.present(.createFeatureLine) }
+                    .contextMenu { Button("Create Superlines from Objects…") { commands.present(.superlinesFromObjects) } }
                 RibbonButton("Grading", system: "triangle.lefthalf.filled") { commands.present(.createGrading) }.disabled(!hasFeatureLine)
             }
             RibbonButton("Pipe Network", system: "pipe.and.drop", large: true) { commands.present(.createPipeNetwork) }
@@ -241,6 +242,22 @@ struct RibbonBar: View {
     }
 
     @ViewBuilder private var modifyPanels: some View {
+        RibbonPanel("Edit Elevations") {
+            RibbonButton("Elevation Editor", system: "tablecells", large: true) {
+                if case .featureLine(let sid, let lid)? = viewState.selection { commands.present(.elevationEditor(site: sid, line: lid)) }
+                else if let s = document.project.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { viewState.selection = .featureLine(site: s.id, line: fl.id); commands.present(.elevationEditor(site: s.id, line: fl.id)) }
+            }.disabled(!hasFeatureLine)
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Quick Elevation Edit", system: "bolt.badge.a") { commands.run("QUICKELEVATIONEDIT") }
+                RibbonButton("Insert Elevation Point", system: "plus.circle") { commands.run("INSERTPI") }
+                RibbonButton("Delete Elevation Point", system: "minus.circle") { commands.run("DELETEPI") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Elevations from Surface", system: "mountain.2") { commands.run("ELEVATIONSFROMSURFACE") }
+                RibbonButton("Raise/Lower", system: "arrow.up.arrow.down") { commands.run("RAISELOWER") }
+                RibbonButton("Set Grade Between Points", system: "angle") { commands.run("SETGRADE") }
+            }
+        }
         RibbonPanel("Edit Geometry") {
             VStack(alignment: .leading, spacing: 2) {
                 RibbonButton("Insert PI", system: "plus.diamond") { commands.run("INSERTPI") }
@@ -253,7 +270,7 @@ struct RibbonBar: View {
                 RibbonButton("Stepped Offset", system: "square.on.square") { commands.run("OFFSET") }
             }
             VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Feature Lines from Objects", system: "scribble") { commands.run("FEATURELINEFROMOBJECTS") }
+                RibbonButton("Superlines from Objects", system: "scribble") { commands.present(.superlinesFromObjects) }
                 RibbonButton("Parcel from Objects", system: "square.dashed") { commands.run("PARCELFROMOBJECTS") }
                 RibbonButton("Alignment from Objects", system: "point.topleft.down.to.point.bottomright.curvepath") { commands.run("ALIGNMENTFROMOBJECTS") }
             }
@@ -320,7 +337,7 @@ struct RibbonBar: View {
             }.toggleStyle(.checkbox).font(.caption)
             VStack(alignment: .leading, spacing: 2) {
                 Toggle("Parcels", isOn: $viewState.showParcels)
-                Toggle("Feature lines / grading", isOn: $viewState.showFeatureLines)
+                Toggle("Superlines / grading", isOn: $viewState.showFeatureLines)
                 Toggle("Pipe networks", isOn: $viewState.showPipeNetworks)
             }.toggleStyle(.checkbox).font(.caption)
         }

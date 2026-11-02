@@ -144,11 +144,16 @@ struct ToolspaceView: View {
                 }
             } label: { Label("Parcels (\(s.parcels.count))", systemImage: "folder") }
             DisclosureGroup {
-                if s.featureLines.isEmpty { Text("No feature lines").foregroundStyle(.secondary).font(.caption) }
+                if s.featureLines.isEmpty { Text("No superlines").foregroundStyle(.secondary).font(.caption) }
                 ForEach(s.featureLines) { fl in
                     Label(fl.name, systemImage: "scribble").tag(Selection.featureLine(site: s.id, line: fl.id))
+                        .contextMenu {
+                            Button("Elevation Editor…") { viewState.selection = .featureLine(site: s.id, line: fl.id); commands.present(.elevationEditor(site: s.id, line: fl.id)) }
+                            Button("Zoom to") { viewState.selection = .featureLine(site: s.id, line: fl.id); commands.zoomExtents() }
+                            Button("Delete", role: .destructive) { commands.delete(.featureLine(site: s.id, line: fl.id)) }
+                        }
                 }
-            } label: { Label("Feature Lines (\(s.featureLines.count))", systemImage: "folder") }
+            } label: { Label("Superlines (\(s.featureLines.count))", systemImage: "folder") }
             DisclosureGroup {
                 if s.gradingGroups.isEmpty { Text("No grading groups").foregroundStyle(.secondary).font(.caption) }
                 ForEach(s.gradingGroups) { g in
@@ -159,7 +164,8 @@ struct ToolspaceView: View {
             Label(s.name, systemImage: "map").tag(Selection.site(s.id))
                 .contextMenu {
                     Button("Create Parcel…") { viewState.selection = .site(s.id); commands.present(.createParcel) }
-                    Button("Create Feature Line…") { viewState.selection = .site(s.id); commands.present(.createFeatureLine) }
+                    Button("Create Superline…") { viewState.selection = .site(s.id); commands.present(.createFeatureLine) }
+                    Button("Create Superlines from Objects…") { viewState.selection = .site(s.id); commands.present(.superlinesFromObjects) }
                     Button("Delete", role: .destructive) { commands.delete(.site(s.id)) }
                 }
         }

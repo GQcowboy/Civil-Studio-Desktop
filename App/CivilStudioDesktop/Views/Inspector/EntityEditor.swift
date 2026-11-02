@@ -115,7 +115,7 @@ struct MultiSelectionEditor: View {
             case .drawing(let id): return document.entity(id)?.typeName ?? "ENTITY"
             case .cogoPoint: return "COGO Point"
             case .parcel: return "Parcel"
-            case .featureLine: return "Feature Line"
+            case .featureLine: return "Superline"
             case .alignment: return "Alignment"
             case .structure: return "Structure"
             }

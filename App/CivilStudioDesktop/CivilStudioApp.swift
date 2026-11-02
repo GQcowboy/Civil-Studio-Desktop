@@ -56,7 +56,7 @@ struct CivilMenu: View {
         Button("Create Assembly…") { document?.commands.present(.createAssembly) }.disabled(document == nil)
         Button("Create Corridor…") { document?.commands.present(.createCorridor) }.disabled(document == nil)
         Button("Create Parcel…") { document?.commands.present(.createParcel) }.disabled(document == nil)
-        Button("Create Feature Line…") { document?.commands.present(.createFeatureLine) }.disabled(document == nil)
+        Button("Create Superline…") { document?.commands.present(.createFeatureLine) }.disabled(document == nil)
         Button("Grading Creation Tools…") { document?.commands.present(.createGrading) }.disabled(document == nil)
         Button("Create Pipe Network…") { document?.commands.present(.createPipeNetwork) }.disabled(document == nil)
         Divider()
@@ -97,7 +97,8 @@ struct DrawMenu: View {
         item("Measure", "MEASURE")
         Divider()
         item("Create COGO Points (manual)", "CREATEPOINT")
-        item("Feature Lines from Objects", "FEATURELINEFROMOBJECTS")
+        Button("Create Superlines from Objects…") { document?.commands.present(.superlinesFromObjects) }.disabled(document == nil)
+        item("Superlines from Objects (command line)", "SUPERLINEFROMOBJECTS")
         item("Parcel from Objects", "PARCELFROMOBJECTS")
         item("Alignment from Objects", "ALIGNMENTFROMOBJECTS")
         Divider()
@@ -120,6 +121,11 @@ struct ModifyMenu: View {
         item("Offset", "OFFSET"); item("Trim", "TRIM"); item("Extend", "EXTEND"); item("Fillet", "FILLET"); item("Chamfer", "CHAMFER"); item("Break", "BREAK"); item("Break at Point", "BREAKATPOINT"); item("Join", "JOIN"); item("Explode", "EXPLODE"); item("Lengthen", "LENGTHEN"); item("Reverse", "REVERSE"); item("Edit Polyline", "PEDIT")
         Divider()
         item("Insert PI", "INSERTPI"); item("Delete PI", "DELETEPI")
+        Divider()
+        Button("Superline Elevation Editor…") {
+            if let d = document, case .featureLine(let sid, let lid)? = d.viewState.selection { d.commands.present(.elevationEditor(site: sid, line: lid)) }
+        }.disabled(document == nil)
+        item("Quick Elevation Edit", "QUICKELEVATIONEDIT"); item("Elevations from Surface", "ELEVATIONSFROMSURFACE"); item("Raise/Lower Superline", "RAISELOWER"); item("Set Grade Between Points", "SETGRADE")
         Divider()
         item("Match Properties", "MATCHPROP"); item("List", "LIST"); item("Measure (Distance/Radius/Angle/Area/Point/Quick)", "MEASUREGEOM"); item("Distance", "DIST"); item("Area", "AREA"); item("ID Point", "ID")
     }

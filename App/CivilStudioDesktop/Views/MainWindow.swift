@@ -191,6 +191,8 @@ struct SheetRouter: View {
         case .parcelReport(let id): ParcelReportSheet(parcelID: id, document: document)
         case .layerProperties: LayerPropertiesSheet(document: document, commands: commands)
         case .draftingSettings: DraftingSettingsSheet(engine: document.engine)
+        case .elevationEditor(let sid, let lid): SuperlineElevationEditorSheet(document: document, viewState: viewState, siteID: sid, lineID: lid)
+        case .superlinesFromObjects: CreateSuperlinesFromObjectsSheet(document: document, viewState: viewState, commands: commands)
         }
     }
 }

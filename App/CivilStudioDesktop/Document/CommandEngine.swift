@@ -372,7 +372,7 @@ final class CommandEngine: ObservableObject {
         EraseCommand.self, MoveCommand.self, CopyCommand.self, RotateCommand.self, ScaleCommand.self, MirrorCommand.self, OffsetCommand.self, TrimCommand.self, ExtendCommand.self, FilletCommand.self, ChamferCommand.self, BreakCommand.self, BreakAtPointCommand.self, JoinCommand.self, ExplodeCommand.self, LengthenCommand.self, StretchCommand.self, ArrayCommand.self, AlignCommand.self, ReverseCommand.self, PeditCommand.self, InsertPICommand.self, DeletePICommand.self, MatchPropCommand.self,
         DistCommand.self, AreaCommand.self, IDCommand.self, ListCommand.self, MeasureGeomCommand.self,
         LayerCommand.self, LayerCLICommand.self, LayOnCommand.self, LayThwCommand.self, LayUnisoCommand.self, LayMcurCommand.self, LayOffCommand.self, LayIsoCommand.self, LayFrzCommand.self, LayLckCommand.self, LayUlkCommand.self, LayCurCommand.self, LayMchCommand.self, LayDelCommand.self,
-        ZoomCommand.self, PanCommand.self, RegenCommand.self, UndoCommand.self, RedoCommand.self, SelectCommand.self, PropertiesCommand.self, OsnapCommand.self, OrthoCommand.self, HelpCommand.self, FeatureLineFromObjectsCommand.self, ParcelFromObjectsCommand.self, AlignmentFromObjectsCommand.self,
+        ZoomCommand.self, PanCommand.self, RegenCommand.self, UndoCommand.self, RedoCommand.self, SelectCommand.self, PropertiesCommand.self, OsnapCommand.self, OrthoCommand.self, HelpCommand.self, QuickElevationEditCommand.self, ElevationsFromSurfaceCommand.self, RaiseLowerCommand.self, SetGradeCommand.self, FeatureLineFromObjectsCommand.self, ParcelFromObjectsCommand.self, AlignmentFromObjectsCommand.self,
     ]
 
     static func commandType(named raw: String) -> CadCommand.Type? {

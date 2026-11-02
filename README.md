@@ -33,8 +33,17 @@ draw an alignment by picking PIs in the plan view, then create a surface profile
 and a layout profile. From there, Home ▸ Create Design offers the design
 workflow: create an Assembly (stock templates), a Corridor on the alignment and
 layout profile (daylighting to the surface, Top/Datum surfaces, Compute
-Materials), Parcels and Feature Lines by picking vertices, a Grading from a
-feature line, and a Pipe Network by placing structures. The View tab (or the
+Materials), Parcels and Superlines (Civil 3D's feature lines) by picking
+vertices or converting lines, arcs and polylines (Create Superlines from
+Objects: site, name, erase originals, elevations from a surface or a value,
+intermediate grade breaks, weeding), a Grading from a superline, and a Pipe
+Network by placing structures. The Superline Elevation Editor (Modify ▸ Edit
+Elevations, the properties panel or the Toolspace context menu) is the
+Civil 3D panorama: station, elevation, length, grade ahead/back per vertex,
+editable in place, with raise/lower, increments, flatten, insert/delete
+elevation point, elevations from surface, reverse and grade-breaks-only.
+Quick Elevation Edit, Elevations from Surface, Raise/Lower and Set Grade
+between Points are also command-line commands. The View tab (or the
 cube button in the status bar) switches the model space to Plan + 3D or 3D.
 
 ### CAD commands
@@ -102,7 +111,7 @@ from DXF.
 Set `CIVILSTUDIO_SNAPSHOT=/path/out.png` (and optionally
 `CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe`,
 `CIVILSTUDIO_SNAPSHOT_LAYOUT=plan|planAndModel|model`, `CIVILSTUDIO_SNAPSHOT_TAB=home|view|…`,
-`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`) when launching the app binary with a
+`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings` to capture a sheet) when launching the app binary with a
 document path; it renders the window (compositing the SceneKit view) to the
 PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
 first (one entry per line, blank line = Return, `@pick x,y` picks an object)
@@ -135,7 +144,9 @@ ARC, RECTANG, POLYGON, POINT, TEXT, XLINE, RAY, DIVIDE, MEASURE, Create
 Points); modify commands (ERASE, MOVE, COPY, ROTATE, SCALE, MIRROR, OFFSET,
 TRIM, EXTEND, FILLET, CHAMFER, BREAK, JOIN, EXPLODE, LENGTHEN, STRETCH, ARRAY,
 ALIGN, REVERSE, PEDIT, Insert/Delete PI, MATCHPROP) that also act on Civil 3D
-objects; inquiry (DIST, AREA, ID, LIST); layers with a Layer Properties
+objects; superline elevation editing (Elevation Editor panorama, Quick
+Elevation Edit, Set Grade, Raise/Lower, Create Superlines from Objects);
+inquiry (DIST, AREA, ID, LIST); layers with a Layer Properties
 Manager and the LAY* commands; ZOOM/PAN/UNDO/REDO; object snaps, ortho,
 dynamic input, grips, window/crossing selection; Civil 3D transparent
 coordinate commands; DXF import/export. Verified by running

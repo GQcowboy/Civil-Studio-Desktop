@@ -122,18 +122,18 @@ struct CreateParcelSheet: View {
     }
 }
 
-// MARK: Create Feature Line
+// MARK: Create Superline
 
 struct CreateFeatureLineSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
     @ObservedObject var commands: AppCommands
     @State private var siteID: UUID?
-    @State private var name = "Feature Line - (1)"
+    @State private var name = "Superline - (1)"
     @State private var surfaceID: UUID?
 
     var body: some View {
-        SheetFrame(title: "Create Feature Line", primary: "Start Drawing", canSubmit: !name.isEmpty, onSubmit: {
+        SheetFrame(title: "Create Superline", primary: "Start Drawing", canSubmit: !name.isEmpty, onSubmit: {
             commands.startFeatureLine(siteID: siteID, name: name, surfaceID: surfaceID)
         }) {
             Form {
@@ -145,12 +145,12 @@ struct CreateFeatureLineSheet: View {
                 }
             }
             .formStyle(.columns)
-            Text("Click vertices in the plan view. Return finishes an open feature line, ⇧Return closes it (for a building pad). Elevations and grades are edited in the properties panel (Elevation Editor).").font(.caption).foregroundStyle(.secondary)
+            Text("Click vertices in the plan view. Return finishes an open superline, ⇧Return closes it (for a building pad). Elevations and grades are edited in the properties panel (Elevation Editor).").font(.caption).foregroundStyle(.secondary)
         }
         .onAppear {
             siteID = viewState.selection?.siteID ?? document.project.sites.first?.id
             let count = document.project.sites.reduce(0) { $0 + $1.featureLines.count } + 1
-            name = "Feature Line - (\(count))"
+            name = "Superline - (\(count))"
             surfaceID = document.project.surfaces.first?.id
         }
     }
@@ -181,7 +181,7 @@ struct CreateGradingSheet: View {
                     ForEach(document.project.sites) { Text($0.name).tag(UUID?.some($0.id)) }
                 }
                 .onChange(of: siteID) { _, _ in pickFeatureLine() }
-                Picker("Feature line", selection: $featureLineID) {
+                Picker("Superline", selection: $featureLineID) {
                     Text("Choose…").tag(UUID?.none)
                     ForEach(featureLines) { Text("\($0.name) (\($0.points.count) pts\($0.closed ? ", closed" : ""))").tag(UUID?.some($0.id)) }
                 }
@@ -214,7 +214,7 @@ struct CreateGradingSheet: View {
                 NumberField(label: "Projection interval", value: $interval, format: "%.1f")
             }
             .formStyle(.columns)
-            Text("Projects from every feature line vertex (and at the interval along edges) on the chosen side at the criteria slope until the target is met. Gradings in one group build one surface; volumes are reported against the target surface.").font(.caption).foregroundStyle(.secondary)
+            Text("Projects from every superline vertex (and at the interval along edges) on the chosen side at the criteria slope until the target is met. Gradings in one group build one surface; volumes are reported against the target surface.").font(.caption).foregroundStyle(.secondary)
         }
         .onAppear {
             siteID = viewState.selection?.siteID ?? document.project.sites.first?.id

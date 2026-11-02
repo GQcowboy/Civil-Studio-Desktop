@@ -5,8 +5,8 @@ import CivilCore
 
 /// 3D model view (Civil 3D's "Object Viewer" / 3D orbit of model space):
 /// shaded TIN surfaces coloured by elevation, corridor and grading surfaces,
-/// alignments draped on their profile, corridor feature lines, parcels and
-/// feature lines on the ground, and pipe networks as solids. SceneKit with
+/// alignments draped on their profile, corridor superlines, parcels and
+/// superlines on the ground, and pipe networks as solids. SceneKit with
 /// turntable orbit; vertical exaggeration from the View tab.
 struct ModelView3D: NSViewRepresentable {
     @ObservedObject var document: ProjectDocument

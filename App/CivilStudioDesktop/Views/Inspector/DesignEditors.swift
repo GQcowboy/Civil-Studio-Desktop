@@ -146,7 +146,7 @@ struct CorridorEditor: View {
             Toggle("Build Top surface", isOn: Binding(get: { c.buildTopSurface }, set: { v in document.mutate("Corridor Surfaces") { $0.corridors[index].buildTopSurface = v } }))
             Toggle("Build Datum surface", isOn: Binding(get: { c.buildDatumSurface }, set: { v in document.mutate("Corridor Surfaces") { $0.corridors[index].buildDatumSurface = v } }))
             LabeledContent("Sections", value: "\(m.sections.count)")
-            LabeledContent("Feature lines", value: "\(m.featureLines.count)")
+            LabeledContent("Superlines", value: "\(m.featureLines.count)")
             LabeledContent("Cut / Fill", value: String(format: "%.1f / %.1f %@³", m.totalCut, m.totalFill, unit))
         }
         .formStyle(.grouped).scrollDisabled(true)
@@ -226,7 +226,7 @@ struct SiteEditor: View {
         Form {
             TextField("Name", text: Binding(get: { s.name }, set: { v in document.mutate("Rename Site") { $0.sites[index].name = v } }))
             LabeledContent("Parcels", value: "\(s.parcels.count)")
-            LabeledContent("Feature lines", value: "\(s.featureLines.count)")
+            LabeledContent("Superlines", value: "\(s.featureLines.count)")
             LabeledContent("Grading groups", value: "\(s.gradingGroups.count)")
             LabeledContent("Total parcel area", value: String(format: "%.2f", s.parcels.reduce(0) { $0 + $1.area }))
         }
@@ -282,7 +282,7 @@ struct ParcelEditor: View {
     }
 }
 
-// MARK: - Feature line
+// MARK: - Superline
 
 struct FeatureLineEditor: View {
     @ObservedObject var document: ProjectDocument
@@ -295,15 +295,19 @@ struct FeatureLineEditor: View {
     var body: some View {
         let fl = document.project.sites[siteIndex].featureLines[lineIndex]
         let grades = fl.grades()
-        SectionHeader("Feature Line")
+        SectionHeader("Superline")
         Form {
-            TextField("Name", text: Binding(get: { fl.name }, set: { v in document.mutate("Rename Feature Line") { $0.sites[siteIndex].featureLines[lineIndex].name = v } }))
-            Toggle("Closed", isOn: Binding(get: { fl.closed }, set: { v in document.mutate("Close Feature Line") { $0.sites[siteIndex].featureLines[lineIndex].closed = v } }))
+            TextField("Name", text: Binding(get: { fl.name }, set: { v in document.mutate("Rename Superline") { $0.sites[siteIndex].featureLines[lineIndex].name = v } }))
+            Toggle("Closed", isOn: Binding(get: { fl.closed }, set: { v in document.mutate("Close Superline") { $0.sites[siteIndex].featureLines[lineIndex].closed = v } }))
             LabeledContent("Length", value: String(format: "%.3f", fl.length))
             if let r = fl.elevationRange { LabeledContent("Elevations", value: String(format: "%.3f – %.3f", r.lowerBound, r.upperBound)) }
         }
         .formStyle(.grouped).scrollDisabled(true)
-        SectionHeader("Elevation Editor (\(fl.points.count) points)")
+        HStack {
+            Button("Elevation Editor…") { commands.present(.elevationEditor(site: document.project.sites[siteIndex].id, line: fl.id)) }
+            Button("Quick Elevation Edit") { document.engine.run("QUICKELEVATIONEDIT") }
+        }.controlSize(.small)
+        SectionHeader("Points (\(fl.points.count))")
         Text("E · N · Z · grade ahead").font(.caption).foregroundStyle(.secondary)
         VStack(spacing: 2) {
             ForEach(Array(fl.points.enumerated()), id: \.offset) { i, v in

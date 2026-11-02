@@ -95,7 +95,7 @@ enum CommandSupport {
             return DrawingEntity(layer: "Parcels", geometry: .polyline(vertices: pc.vertices.map { PolylineVertex($0) }, closed: true))
         case .featureLine(let sid, let lid):
             guard let fl = p.site(id: sid)?.featureLine(id: lid) else { return nil }
-            return DrawingEntity(layer: "Feature Lines", geometry: .polyline(vertices: fl.points.map { PolylineVertex($0.plan) }, closed: fl.closed))
+            return DrawingEntity(layer: "Superlines", geometry: .polyline(vertices: fl.points.map { PolylineVertex($0.plan) }, closed: fl.closed))
         case .alignment(let id):
             guard let a = p.alignment(id: id) else { return nil }
             let g = doc.cache.geometry(for: a)
