@@ -15,6 +15,7 @@ targets:
       - path: App/CivilStudioDesktop
         excludes:
           - "Resources/Info.plist"
+          - "Resources/AppIcon-1024.png"
     dependencies:
       - package: CivilCore
     info:
@@ -26,6 +27,8 @@ targets:
         CFBundleVersion: "1"
         LSMinimumSystemVersion: "14.0"
         NSHumanReadableCopyright: ""
+        CFBundleIconFile: AppIcon
+        NSRequiresAquaSystemAppearance: false
         CFBundleDocumentTypes:
           - CFBundleTypeName: Civil Studio Project
             CFBundleTypeRole: Editor

@@ -69,6 +69,7 @@ struct Grip: Equatable {
 
 final class PlanNSView: NSView {
     weak var document: ProjectDocument? { didSet { subscribe() } }
+    private var theme: CanvasTheme { ThemeStore.shared.canvas }
     weak var commands: AppCommands?
     var lastZoomRequest = 0
     var lastZoomSerial = 0
@@ -98,6 +99,7 @@ final class PlanNSView: NSView {
         doc.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
         doc.viewState.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
         doc.engine.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
+        ThemeStore.shared.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
     }
 
     override func updateTrackingAreas() {
@@ -205,7 +207,7 @@ final class PlanNSView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext, let doc = document else { return }
         let vs = doc.viewState
         let project = doc.project
-        ctx.setFillColor(NSColor(calibratedWhite: 0.13, alpha: 1).cgColor)
+        ctx.setFillColor(theme.background.cgColor)
         ctx.fill(bounds)
         if !didInitialZoom, project.bounds != nil { zoomExtents() }
 
@@ -269,7 +271,7 @@ final class PlanNSView: NSView {
         let target = 120.0 / Double(scale)
         let step = niceStep(target)
         let minW = toWorld(CGPoint(x: 0, y: 0)), maxW = toWorld(CGPoint(x: bounds.maxX, y: bounds.maxY))
-        ctx.setStrokeColor(NSColor(calibratedWhite: 1, alpha: 0.06).cgColor)
+        ctx.setStrokeColor(theme.grid.cgColor)
         ctx.setLineWidth(1)
         var x = floor(minW.x / step) * step
         var n = 0
@@ -328,7 +330,7 @@ final class PlanNSView: NSView {
         for e in project.entities {
             guard let layer = project.layer(named: e.layer), layer.isVisible else { continue }
             if let b = e.bounds, case .xline = e.geometry {} else if let b = e.bounds, b.maxX < visible.minX || b.minX > visible.maxX || b.maxY < visible.minY || b.minY > visible.maxY { continue }
-            var color = CodeColors.aci(project.effectiveColor(of: e))
+            var color = theme.aci(project.effectiveColor(of: e))
             if layer.isLocked { color = color.withAlphaComponent(0.5) }
             let isSelected = selected.contains(e.id)
             ctx.setStrokeColor(color.cgColor)
@@ -388,7 +390,7 @@ final class PlanNSView: NSView {
     private func drawCommandPreview(_ ctx: CGContext, _ doc: ProjectDocument) {
         guard let eng = engine, eng.isActive else { return }
         let shapes = eng.previewShapes()
-        let ghost = NSColor(calibratedWhite: 1, alpha: 0.75)
+        let ghost = theme.foreground.withAlphaComponent(0.75)
         for s in shapes {
             switch s {
             case .entity(let e):
@@ -405,7 +407,7 @@ final class PlanNSView: NSView {
                 ctx.move(to: toView(a)); ctx.addLine(to: toView(b)); ctx.strokePath()
                 ctx.setLineDash(phase: 0, lengths: [])
             case .label(let text, let p):
-                let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.white]
+                let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: theme.foreground]
                 let v = toView(p)
                 NSAttributedString(string: text, attributes: attrs).draw(at: CGPoint(x: v.x + 12, y: v.y - 22))
             case .marker(let p):
@@ -574,14 +576,14 @@ final class PlanNSView: NSView {
         default: return
         }
         if !eng.inputText.isEmpty { lines.insert(eng.inputText + "▏", at: 0) }
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.white]
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: theme.foreground]
         let v = toView(w)
         var y = v.y - 16
         for l in lines {
             let s = NSAttributedString(string: l, attributes: attrs)
             let size = s.size()
             let rect = CGRect(x: v.x + 14, y: y - size.height, width: size.width + 6, height: size.height + 2)
-            ctx.setFillColor(NSColor(calibratedWhite: 0.1, alpha: 0.8).cgColor); ctx.fill(rect)
+            ctx.setFillColor((theme.isDark ? NSColor(calibratedWhite: 0.1, alpha: 0.8) : NSColor(calibratedWhite: 1, alpha: 0.9)).cgColor); ctx.fill(rect)
             ctx.setStrokeColor(NSColor.systemBlue.withAlphaComponent(0.6).cgColor); ctx.setLineWidth(0.8); ctx.stroke(rect)
             s.draw(at: CGPoint(x: rect.minX + 3, y: rect.minY + 1))
             y -= size.height + 4
@@ -628,9 +630,9 @@ final class PlanNSView: NSView {
 
     private func drawPoints(_ ctx: CGContext, _ points: [CogoPoint], selection: Selection?, labels: Bool) {
         let visible = CGRect(origin: .zero, size: bounds.size).insetBy(dx: -20, dy: -20)
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: NSColor(calibratedWhite: 0.85, alpha: 1)]
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: theme.isDark ? NSColor(calibratedWhite: 0.85, alpha: 1) : theme.dim]
         let showLabels = labels && scale > 1.5
-        ctx.setStrokeColor(NSColor(calibratedRed: 1, green: 0.85, blue: 0.3, alpha: 1).cgColor)
+        ctx.setStrokeColor(theme.pointMarker.cgColor)
         ctx.setLineWidth(1)
         var drawn = 0
         for p in points {
@@ -770,7 +772,7 @@ final class PlanNSView: NSView {
         if let c = closeTo { ctx.setStrokeColor(NSColor.systemBlue.withAlphaComponent(0.35).cgColor); ctx.move(to: toView(m)); ctx.addLine(to: toView(c)); ctx.strokePath() }
         ctx.setLineDash(phase: 0, lengths: [])
         let d = last.distance(to: m)
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.white]
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: theme.foreground]
         let v = toView(m)
         var text = String(format: "L %.2f  %@", d, Bearing.quadrantBearing(from: last, to: m))
         if case .pipeLayout(let nid) = doc.viewState.tool, let n = doc.pipeNetwork(nid), let z = n.referenceSurfaceID.flatMap({ doc.surface($0) }).flatMap({ doc.cache.query(for: $0).elevation(at: m) }) {
@@ -797,7 +799,7 @@ final class PlanNSView: NSView {
     private func drawCorridor(_ ctx: CGContext, _ c: Corridor, model m: CorridorModel, selected: Bool, sections: Bool) {
         guard !m.sections.isEmpty else { return }
         if sections || selected {
-            ctx.setStrokeColor(NSColor(calibratedWhite: 1, alpha: sections ? 0.35 : 0.12).cgColor); ctx.setLineWidth(0.6)
+            ctx.setStrokeColor(theme.foreground.withAlphaComponent(sections ? 0.35 : 0.12).cgColor); ctx.setLineWidth(0.6)
             for s in m.sections {
                 let top = s.polyline(linkCode: "Top")
                 guard let f = top.first else { continue }
@@ -816,7 +818,7 @@ final class PlanNSView: NSView {
             ctx.strokePath()
         }
         if let s = m.sections.first {
-            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 11), .foregroundColor: selected ? NSColor.systemBlue : NSColor.systemGreen]
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 11), .foregroundColor: selected ? NSColor.systemBlue : theme.label(.systemGreen)]
             let v = toView(s.origin)
             NSAttributedString(string: c.name, attributes: attrs).draw(at: CGPoint(x: v.x + 6, y: v.y - 16))
         }
@@ -933,7 +935,7 @@ final class PlanNSView: NSView {
             let v = toView(s.location)
             let r = max(CGFloat(s.diameter / 2) * scale, 3)
             ctx.setStrokeColor((sel ? NSColor.systemBlue : base).cgColor); ctx.setLineWidth(sel ? 2 : 1.2)
-            ctx.setFillColor(NSColor(calibratedWhite: 0.13, alpha: 1).cgColor)
+            ctx.setFillColor(theme.background.cgColor)
             let rect = CGRect(x: v.x - r, y: v.y - r, width: 2 * r, height: 2 * r)
             if s.kind == .catchBasin { ctx.fill(rect); ctx.stroke(rect) } else { ctx.fillEllipse(in: rect); ctx.strokeEllipse(in: rect) }
             if s.kind == .manhole && r > 5 { ctx.strokeEllipse(in: rect.insetBy(dx: r * 0.35, dy: r * 0.35)) }
@@ -948,9 +950,9 @@ final class PlanNSView: NSView {
         let len = niceStep(target)
         let px = CGFloat(len) * scale
         let origin = CGPoint(x: bounds.maxX - px - 20, y: 16)
-        ctx.setStrokeColor(NSColor.white.cgColor); ctx.setLineWidth(2)
+        ctx.setStrokeColor(theme.foreground.cgColor); ctx.setLineWidth(2)
         ctx.move(to: origin); ctx.addLine(to: CGPoint(x: origin.x + px, y: origin.y)); ctx.strokePath()
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.white]
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: theme.foreground]
         let label = len >= 1 ? String(format: "%.0f %@", len, unit.abbreviation) : String(format: "%.2f %@", len, unit.abbreviation)
         NSAttributedString(string: label, attributes: attrs).draw(at: CGPoint(x: origin.x, y: origin.y + 4))
     }

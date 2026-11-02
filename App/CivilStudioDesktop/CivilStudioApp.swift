@@ -3,15 +3,27 @@ import CivilCore
 
 @main
 struct CivilStudioApp: App {
+    @ObservedObject private var theme = ThemeStore.shared
+
     var body: some Scene {
         DocumentGroup(newDocument: { ProjectDocument() }) { config in
             MainWindow()
                 .environmentObject(config.document)
                 .frame(minWidth: 1100, minHeight: 700)
+                .onAppear { theme.apply() }
         }
         .commands {
             CommandGroup(after: .importExport) {
                 ImportExportMenu()
+            }
+            CommandGroup(after: .toolbar) {
+                Picker("Theme", selection: Binding(get: { ThemeStore.shared.appearance }, set: { ThemeStore.shared.appearance = $0 })) {
+                    ForEach(AppAppearance.allCases) { Text($0.rawValue).tag($0) }
+                }
+                Picker("Model Space Background", selection: Binding(get: { ThemeStore.shared.modelBackground }, set: { ThemeStore.shared.modelBackground = $0 })) {
+                    ForEach(ModelBackground.allCases) { Text($0.rawValue).tag($0) }
+                }
+                Divider()
             }
             CommandMenu("Draw") { DrawMenu() }
             CommandMenu("Modify") { ModifyMenu() }

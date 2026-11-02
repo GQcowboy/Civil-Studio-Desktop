@@ -51,7 +51,7 @@ final class ModelSCNView: SCNView {
     private func setup() {
         let s = SCNScene()
         s.rootNode.addChildNode(root)
-        s.background.contents = NSColor(calibratedWhite: 0.11, alpha: 1)
+        s.background.contents = ThemeStore.shared.canvas.profileBackground
         let camera = SCNCamera()
         camera.zNear = 0.5
         camera.zFar = 100_000
@@ -95,11 +95,13 @@ final class ModelSCNView: SCNView {
         h.combine(vs.exaggeration3D); h.combine(vs.shadeSurfaces3D); h.combine(vs.wireframe3D)
         h.combine(vs.showCorridors); h.combine(vs.showParcels); h.combine(vs.showFeatureLines); h.combine(vs.showPipeNetworks); h.combine(vs.showPoints)
         h.combine(doc.derivedSurfaces.count)
+        h.combine(ThemeStore.shared.isModelDark)
         let fp = h.finalize()
         guard fp != fingerprint else { return }
         let firstBuild = fingerprint == 0
         fingerprint = fp
         root.childNodes.forEach { $0.removeFromParentNode() }
+        scene?.background.contents = ThemeStore.shared.canvas.profileBackground
         let project = doc.project
         guard let b = project.bounds else { return }
         var zs: [Double] = []

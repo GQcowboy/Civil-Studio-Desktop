@@ -354,6 +354,16 @@ struct RibbonBar: View {
                 Slider(value: $viewState.exaggeration3D, in: 1...10, step: 0.5).frame(width: 150)
             }
         }
+        RibbonPanel("Appearance") {
+            VStack(alignment: .leading, spacing: 4) {
+                Picker("Theme", selection: Binding(get: { ThemeStore.shared.appearance }, set: { ThemeStore.shared.appearance = $0 })) {
+                    ForEach(AppAppearance.allCases) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).frame(width: 200)
+                Picker("Model space", selection: Binding(get: { ThemeStore.shared.modelBackground }, set: { ThemeStore.shared.modelBackground = $0 })) {
+                    ForEach(ModelBackground.allCases) { Text($0.rawValue).tag($0) }
+                }.frame(width: 200)
+            }.font(.caption)
+        }
         RibbonPanel("Profile View") {
             VStack(alignment: .leading) {
                 Text("Vertical exaggeration \(viewState.profileExaggeration, specifier: "%.0f")×").font(.caption)

@@ -72,6 +72,10 @@ enum SnapshotSupport {
             case "superline": if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.viewState.selection = .featureLine(site: s.id, line: fl.id) }
             default: break
             }
+            if let t = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_THEME"], let a = AppAppearance(rawValue: t.capitalized) {
+                ThemeStore.shared.appearance = a
+                ThemeStore.shared.modelBackground = a == .light ? .light : .dark
+            }
             // CIVILSTUDIO_SNAPSHOT_SHEET presents a sheet, which is then captured instead of the window.
             switch ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SHEET"] {
             case "elevationEditor":

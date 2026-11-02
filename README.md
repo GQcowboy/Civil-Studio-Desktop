@@ -74,6 +74,24 @@ entities (move a parcel, mirror COGO points, offset an alignment, break a
 feature line). Insert ▸ DXF and Output ▸ Export to DXF exchange drawings with
 AutoCAD; `docs/scripts/cad-demo.txt` is a complete command script.
 
+## Appearance
+
+View ▸ Appearance (or the View menu) switches the window chrome between
+System, Light and Dark, and the model-space background between Dark, Light
+and Follow appearance. On a light background ACI colour 7 draws black and
+the pure yellow/cyan are darkened, as AutoCAD does. The choice is remembered
+in user defaults.
+
+## Installer
+
+`scripts/build-installer.sh` builds a Release copy, signs it (ad-hoc unless
+`SIGN_IDENTITY` names a Developer ID), and writes `dist/Civil Studio Desktop
+<version>.dmg` (drag to Applications) and `dist/Civil Studio Desktop
+<version>.pkg`. An ad-hoc signed build runs on the Mac that built it; on
+another Mac, right-click the app and choose Open the first time. The app icon
+comes from `docs/branding/logo.webp` via `scripts/make-icon.swift`, which
+renders the macOS tile and writes `App/CivilStudioDesktop/Resources/AppIcon.icns`.
+
 ## Headless CLI
 
 `Packages/CivilCore` also builds a `civilstudio` command (the Civil Studio
@@ -111,7 +129,7 @@ from DXF.
 Set `CIVILSTUDIO_SNAPSHOT=/path/out.png` (and optionally
 `CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe`,
 `CIVILSTUDIO_SNAPSHOT_LAYOUT=plan|planAndModel|model`, `CIVILSTUDIO_SNAPSHOT_TAB=home|view|…`,
-`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings` to capture a sheet) when launching the app binary with a
+`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
 document path; it renders the window (compositing the SceneKit view) to the
 PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
 first (one entry per line, blank line = Return, `@pick x,y` picks an object)

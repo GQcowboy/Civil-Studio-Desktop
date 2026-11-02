@@ -107,7 +107,8 @@ final class ProfileNSView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext, let doc = document else { return }
-        ctx.setFillColor(NSColor(calibratedWhite: 0.11, alpha: 1).cgColor); ctx.fill(bounds)
+        let theme = ThemeStore.shared.canvas
+        ctx.setFillColor(theme.profileBackground.cgColor); ctx.fill(bounds)
         guard let aid = doc.contextAlignmentID, let a = doc.alignment(aid) else {
             hint(ctx, "Select an alignment, corridor or pipe network to see profiles.")
             return
@@ -146,7 +147,7 @@ final class ProfileNSView: NSView {
             ctx.move(to: CGPoint(x: x, y: fr.plot.minY)); ctx.addLine(to: CGPoint(x: x, y: fr.plot.maxY)); ctx.strokePath()
             var lines = [StationFormatter(unit: unit).string(for: h)]
             for p in a.profiles { if let z = ProfileGeometry.elevation(of: p, at: h) { lines.append(String(format: "%@: %.3f", p.name, z)) } }
-            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.white]
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: ThemeStore.shared.canvas.foreground]
             let s = NSAttributedString(string: lines.joined(separator: "\n"), attributes: attrs)
             let size = s.size()
             let px = min(x + 8, fr.plot.maxX - size.width)
@@ -167,8 +168,8 @@ final class ProfileNSView: NSView {
     }
 
     private func drawGrid(_ ctx: CGContext, _ fr: Frame, a: Alignment, unit: LinearUnit) {
-        let axis: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: NSColor(calibratedWhite: 0.7, alpha: 1)]
-        ctx.setStrokeColor(NSColor(calibratedWhite: 1, alpha: 0.08).cgColor); ctx.setLineWidth(1)
+        let axis: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: ThemeStore.shared.canvas.dim]
+        ctx.setStrokeColor(ThemeStore.shared.canvas.grid.cgColor); ctx.setLineWidth(1)
         let f = StationFormatter(unit: unit, decimals: 0)
         let staStep = niceStep((fr.staRange.upperBound - fr.staRange.lowerBound) / max(Double(fr.plot.width) / 80, 1))
         var s = ceil(fr.staRange.lowerBound / staStep) * staStep
@@ -260,7 +261,7 @@ final class ProfileNSView: NSView {
             let sel: Bool = { if case .structure(_, let sid) = selection { return sid == s.id } else { return false } }()
             let half = max(CGFloat(s.diameter / 2) * fr.plot.width / CGFloat(max(fr.staRange.upperBound - fr.staRange.lowerBound, 1)), 2)
             let rect = CGRect(x: fr.x(st.station) - half, y: fr.y(s.sumpElevation), width: 2 * half, height: fr.y(s.rimElevation) - fr.y(s.sumpElevation))
-            ctx.setFillColor(NSColor(calibratedWhite: 0.11, alpha: 1).cgColor)
+            ctx.setFillColor(ThemeStore.shared.canvas.profileBackground.cgColor)
             ctx.fill(rect)
             ctx.setStrokeColor((sel ? NSColor.systemBlue : base).cgColor); ctx.setLineWidth(sel ? 2 : 1.2)
             ctx.stroke(rect)
