@@ -93,6 +93,16 @@ struct RibbonBar: View {
                 RibbonButton("Grading", system: "triangle.lefthalf.filled") { commands.present(.createGrading) }.disabled(!hasFeatureLine)
             }
             RibbonButton("Pipe Network", system: "pipe.and.drop", large: true) { commands.present(.createPipeNetwork) }
+                .contextMenu {
+                    Button("Pipe Catalog…") { commands.present(.pipeCatalog) }
+                    Button("Structure Catalog…") { commands.present(.structureCatalog) }
+                    Button("Takeoff Report…") { commands.present(.takeoff) }
+                }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Draw Pipe Run", system: "scribble.variable") { commands.run("PIPERUN") }
+                RibbonButton("Place Structure", system: "circle.circle") { commands.run("STRUCTURE") }
+                RibbonButton("Pipe Runs from Objects", system: "arrow.triangle.2.circlepath") { commands.run("PIPERUNFROMOBJECTS") }
+            }
         }
         RibbonPanel("Profile & Section Views") {
             RibbonButton("Profile View", system: "chart.xyaxis.line", large: true) { viewState.showProfileView.toggle() }
@@ -238,6 +248,7 @@ struct RibbonBar: View {
             RibbonButton("LandXML", system: "doc.badge.arrow.up", large: true) { commands.importLandXML() }
             RibbonButton("Points from File", system: "square.and.arrow.down", large: true) { commands.importPoints() }
             RibbonButton("DXF", system: "doc.richtext", large: true) { commands.importDXF() }
+            RibbonButton("IFC", system: "cube.transparent", large: true) { commands.importIFC() }
         }
     }
 
@@ -284,9 +295,9 @@ struct RibbonBar: View {
             RibbonButton("Continue Alignment", system: "point.topleft.down.to.point.bottomright.curvepath", large: true) {
                 if let id = viewState.selection?.alignmentID { viewState.tool = .alignmentLayout(alignmentID: id) }
             }.disabled(viewState.selection?.alignmentID == nil)
-            RibbonButton("Apply Pipe Rules", system: "checkmark.seal", large: true) {
-                if let id = viewState.selection?.networkID { commands.applyPipeRules(networkID: id) }
-            }.disabled(viewState.selection?.networkID == nil)
+            RibbonButton("Pipe Elevations", system: "tablecells", large: true) {
+                if case .pipe(let nid, let rid)? = viewState.selection { commands.present(.pipeRunElevations(network: nid, run: rid)) }
+            }.disabled({ if case .pipe = viewState.selection { return false } else { return true } }())
             RibbonButton("Delete", system: "trash", large: true) {
                 if let sel = viewState.selection { commands.delete(sel) }
             }.disabled(viewState.selection == nil)
@@ -294,6 +305,13 @@ struct RibbonBar: View {
     }
 
     @ViewBuilder private var analyzePanels: some View {
+        RibbonPanel("Pipe Networks") {
+            RibbonButton("Takeoff", system: "list.bullet.rectangle", large: true) { commands.present(.takeoff) }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Pipe Catalog", system: "cylinder") { commands.present(.pipeCatalog) }
+                RibbonButton("Structure Catalog", system: "shippingbox") { commands.present(.structureCatalog) }
+            }
+        }
         RibbonPanel("Ground Data") {
             RibbonButton("Inquiry Tool", system: "scope", large: true) { document.engine.runMeasure("P") }
             RibbonButton("Measure", system: "ruler", large: true) { commands.run("MEASUREGEOM") }
@@ -385,6 +403,7 @@ struct RibbonBar: View {
         RibbonPanel("Export") {
             RibbonButton("Export to LandXML", system: "square.and.arrow.up", large: true) { commands.exportLandXML() }
             RibbonButton("Export to DXF", system: "doc.richtext", large: true) { commands.exportDXF() }
+            RibbonButton("Export to IFC", system: "cube.transparent", large: true) { commands.exportIFC() }.disabled(document.project.pipeNetworks.isEmpty)
             RibbonButton("Export Points", system: "list.number", large: true) { commands.exportPoints() }.disabled(!hasPoints)
         }
     }

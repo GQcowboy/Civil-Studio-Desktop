@@ -3,7 +3,7 @@ import Foundation
 /// The drawing-level container. In Civil 3D these collections live in the DWG
 /// and are shown in the Toolspace Prospector tree in this order.
 public struct Project: Codable, Hashable, Sendable {
-    public static let formatVersion = 3
+    public static let formatVersion = 4
 
     public var formatVersion: Int
     public var name: String
@@ -16,6 +16,9 @@ public struct Project: Codable, Hashable, Sendable {
     public var assemblies: [Assembly]
     public var corridors: [Corridor]
     public var pipeNetworks: [PipeNetwork]
+    /// The Pipe Catalog and Structure Catalog the networks draw from.
+    public var pipeCatalog: PipeCatalog
+    public var structureCatalog: StructureCatalog
     /// AutoCAD layers (layer "0" always exists).
     public var layers: [Layer]
     public var currentLayer: String
@@ -34,13 +37,15 @@ public struct Project: Codable, Hashable, Sendable {
         self.assemblies = []
         self.corridors = []
         self.pipeNetworks = []
+        self.pipeCatalog = .stock(metric: linearUnit.isMetric)
+        self.structureCatalog = .stock(metric: linearUnit.isMetric)
         self.layers = [Layer.zero()]
         self.currentLayer = "0"
         self.entities = []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, layers, currentLayer, entities
+        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, layers, currentLayer, entities
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -57,11 +62,50 @@ public struct Project: Codable, Hashable, Sendable {
         assemblies = try c.decodeIfPresent([Assembly].self, forKey: .assemblies) ?? []
         corridors = try c.decodeIfPresent([Corridor].self, forKey: .corridors) ?? []
         pipeNetworks = try c.decodeIfPresent([PipeNetwork].self, forKey: .pipeNetworks) ?? []
+        pipeCatalog = try c.decodeIfPresent(PipeCatalog.self, forKey: .pipeCatalog) ?? .stock(metric: linearUnit.isMetric)
+        structureCatalog = try c.decodeIfPresent(StructureCatalog.self, forKey: .structureCatalog) ?? .stock(metric: linearUnit.isMetric)
         layers = try c.decodeIfPresent([Layer].self, forKey: .layers) ?? [Layer.zero()]
         if !layers.contains(where: { $0.name == "0" }) { layers.insert(Layer.zero(), at: 0) }
         currentLayer = try c.decodeIfPresent(String.self, forKey: .currentLayer) ?? "0"
         entities = try c.decodeIfPresent([DrawingEntity].self, forKey: .entities) ?? []
         formatVersion = Project.formatVersion
+        // Format 3 networks arrive with the pipe types their pipes were drawn with.
+        for i in pipeNetworks.indices { absorbPendingTypes(networkIndex: i) }
+    }
+
+    /// Moves a network's pending (imported/migrated) pipe types into the catalog
+    /// and makes sure the structure types it references exist.
+    public mutating func absorbPendingTypes(networkIndex i: Int) {
+        let pending = pipeNetworks[i].pendingPipeTypes
+        pipeNetworks[i].pendingPipeTypes = []
+        var remap: [UUID: UUID] = [:]
+        for t in pending { let id = pipeCatalog.adopt(t); if id != t.id { remap[t.id] = id } }
+        if !remap.isEmpty { for ri in pipeNetworks[i].runs.indices { if let n = remap[pipeNetworks[i].runs[ri].pipeTypeID] { pipeNetworks[i].runs[ri].pipeTypeID = n } } }
+        for part in pipeNetworks[i].pendingParts where structureCatalog.part(id: part.id) == nil { structureCatalog.parts.append(part) }
+        for t in pipeNetworks[i].pendingStructureTypes where structureCatalog.type(id: t.id) == nil {
+            var t = t
+            t.name = uniqueName(t.name, existing: structureCatalog.types.map(\.name))
+            structureCatalog.types.append(t)
+        }
+        pipeNetworks[i].pendingParts = []; pipeNetworks[i].pendingStructureTypes = []
+        structureCatalog.ensureStock(typeIDs: Set(pipeNetworks[i].structures.map(\.structureTypeID)), metric: linearUnit.isMetric)
+    }
+
+    /// Appends an imported network, giving it a unique name and absorbing its catalog needs.
+    public mutating func add(network: PipeNetwork) {
+        var n = network
+        n.name = uniqueName(n.name, existing: pipeNetworks.map(\.name))
+        pipeNetworks.append(n)
+        absorbPendingTypes(networkIndex: pipeNetworks.count - 1)
+    }
+
+    /// Changes the drawing unit; untouched stock catalogs switch to the stock
+    /// of the new unit so sizes stay sensible.
+    public mutating func setLinearUnit(_ u: LinearUnit) {
+        let wasMetric = linearUnit.isMetric
+        if pipeCatalog == .stock(metric: wasMetric) { pipeCatalog = .stock(metric: u.isMetric) }
+        if structureCatalog == .stock(metric: wasMetric) { structureCatalog = .stock(metric: u.isMetric) }
+        linearUnit = u
     }
 
     public var nextPointNumber: Int { (points.map(\.number).max() ?? 0) + 1 }
@@ -194,9 +238,30 @@ public struct Project: Codable, Hashable, Sendable {
     }
 
     public mutating func transformStructures(_ ids: Set<UUID>, by t: Transform2D) {
-        for ni in pipeNetworks.indices { for si in pipeNetworks[ni].structures.indices where ids.contains(pipeNetworks[ni].structures[si].id) {
-            pipeNetworks[ni].structures[si].location = t.apply(pipeNetworks[ni].structures[si].location)
-        } }
+        for ni in pipeNetworks.indices {
+            for sid in pipeNetworks[ni].structures.map(\.id) where ids.contains(sid) {
+                if let s = pipeNetworks[ni].structure(id: sid) { pipeNetworks[ni].moveStructure(sid, to: t.apply(s.location)) }
+            }
+        }
+    }
+
+    /// Transforms pipe runs in plan; structures sitting on their vertices follow.
+    public mutating func transformPipeRuns(_ ids: Set<UUID>, by t: Transform2D) {
+        for ni in pipeNetworks.indices {
+            for ri in pipeNetworks[ni].runs.indices where ids.contains(pipeNetworks[ni].runs[ri].id) {
+                let rid = pipeNetworks[ni].runs[ri].id
+                for vi in pipeNetworks[ni].runs[ri].points.indices {
+                    pipeNetworks[ni].moveVertex(run: rid, index: vi, to: t.apply(pipeNetworks[ni].runs[ri].points[vi].plan))
+                }
+            }
+        }
+    }
+
+    /// Finds a run and its network.
+    public func pipeRun(id: UUID?) -> (network: PipeNetwork, run: PipeRun)? {
+        guard let id else { return nil }
+        for n in pipeNetworks { if let r = n.run(id: id) { return (n, r) } }
+        return nil
     }
 
     public mutating func transformEntities(_ ids: Set<UUID>, by t: Transform2D) {

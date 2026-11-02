@@ -413,6 +413,7 @@ struct PipeNetworkEditor: View {
 
     var body: some View {
         let n = document.project.pipeNetworks[index]
+        let cat = document.project.pipeCatalog
         SectionHeader("Pipe Network")
         Form {
             TextField("Name", text: Binding(get: { n.name }, set: { v in document.mutate("Rename Network") { $0.pipeNetworks[index].name = v } }))
@@ -424,111 +425,180 @@ struct PipeNetworkEditor: View {
                 Text("None").tag(UUID?.none)
                 ForEach(document.project.alignments) { Text($0.name).tag(UUID?.some($0.id)) }
             }
-            LabeledContent("Structures / pipes", value: "\(n.structures.count) / \(n.pipes.count)")
-            LabeledContent("Total pipe length", value: String(format: "%.2f", n.pipes.reduce(0) { $0 + (PipeGeometry.length($1, in: n) ?? 0) }))
+            NumberField(label: "Default cover", value: Binding(get: { n.defaultCover }, set: { v in document.mutate("Network Cover") { $0.pipeNetworks[index].defaultCover = v } }), format: "%.2f")
+            LabeledContent("Pipe runs / structures", value: "\(n.runs.count) / \(n.structures.count)")
+            LabeledContent("Total pipe length", value: String(format: "%.2f", n.runs.reduce(0) { $0 + $1.length }))
         }
         .formStyle(.grouped).scrollDisabled(true)
-        SectionHeader("Parts list defaults")
-        Form {
-            NumberField(label: "Pipe diameter", value: Binding(get: { n.defaults.pipeDiameter }, set: { v in document.mutate("Parts List") { $0.pipeNetworks[index].defaults.pipeDiameter = v } }), format: "%.3f")
-            NumberField(label: "Structure diameter", value: Binding(get: { n.defaults.structureDiameter }, set: { v in document.mutate("Parts List") { $0.pipeNetworks[index].defaults.structureDiameter = v } }), format: "%.3f")
-            NumberField(label: "Minimum cover", value: Binding(get: { n.defaults.minimumCover }, set: { v in document.mutate("Parts List") { $0.pipeNetworks[index].defaults.minimumCover = v } }), format: "%.2f")
-            NumberField(label: "Minimum slope (%)", value: Binding(get: { n.defaults.minimumSlope }, set: { v in document.mutate("Parts List") { $0.pipeNetworks[index].defaults.minimumSlope = v } }), format: "%.2f")
-        }
-        .formStyle(.grouped).scrollDisabled(true)
+        HStack {
+            Button("Draw Pipe Run") { commands.currentNetworkID = n.id; commands.run("PIPERUN") }
+            Button("Place Structure") { commands.currentNetworkID = n.id; commands.run("STRUCTURE") }
+            Button("Takeoff…") { commands.present(.takeoff) }
+        }.controlSize(.small)
+        SectionHeader("Pipe runs")
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(n.runs) { r in
+                Button { viewState.selection = .pipe(network: n.id, pipe: r.id) } label: {
+                    Text(String(format: "%@  %@  L %.2f  %d pts", r.name, cat.type(id: r.pipeTypeID)?.sizeLabel ?? "?", r.length, r.points.count))
+                }.buttonStyle(.plain)
+            }
+        }.font(.system(size: 11, design: .monospaced))
         SectionHeader("Structures")
         VStack(alignment: .leading, spacing: 1) {
             ForEach(n.structures) { s in
                 Button { viewState.selection = .structure(network: n.id, structure: s.id) } label: {
-                    Text(String(format: "%@  rim %.3f  sump %.3f", s.name, s.rimElevation, s.sumpElevation))
+                    Text(String(format: "%@  %@  rim %.3f", s.name, document.project.structureCatalog.type(id: s.structureTypeID)?.name ?? "?", s.rimElevation))
                 }.buttonStyle(.plain)
             }
         }.font(.system(size: 11, design: .monospaced))
-        SectionHeader("Pipes")
-        VStack(alignment: .leading, spacing: 1) {
-            ForEach(n.pipes) { p in
-                Button { viewState.selection = .pipe(network: n.id, pipe: p.id) } label: {
-                    Text(String(format: "%@  Ø%.3f  L %.2f  %.2f%%", p.name, p.innerDiameter, PipeGeometry.length(p, in: n) ?? 0, PipeGeometry.slopePercent(p, in: n) ?? 0))
-                }.buttonStyle(.plain)
-            }
-        }.font(.system(size: 11, design: .monospaced))
-        HStack {
-            Button("Continue layout") { viewState.tool = .pipeLayout(networkID: n.id); viewState.log("Click to add structures from \(n.structures.last?.name ?? "the start"); Return to finish.") }
-            Button("Apply rules") { commands.applyPipeRules(networkID: n.id) }
-        }
     }
 }
 
 struct StructureEditor: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
+    @ObservedObject var commands: AppCommands
     let networkIndex: Int
     let structureIndex: Int
 
     var body: some View {
         let n = document.project.pipeNetworks[networkIndex]
         let s = n.structures[structureIndex]
+        let cat = document.project.structureCatalog
+        let type = cat.type(id: s.structureTypeID)
+        let sump = n.sumpElevation(of: s, catalog: cat)
         SectionHeader("Structure")
         Form {
             TextField("Name", text: Binding(get: { s.name }, set: { v in document.mutate("Rename Structure") { $0.pipeNetworks[networkIndex].structures[structureIndex].name = v } }))
-            Picker("Type", selection: Binding(get: { s.kind }, set: { v in document.mutate("Structure Type") { $0.pipeNetworks[networkIndex].structures[structureIndex].kind = v } })) {
-                ForEach(PipeStructure.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            Picker("Type", selection: Binding(get: { s.structureTypeID }, set: { v in document.mutate("Structure Type") { $0.pipeNetworks[networkIndex].structures[structureIndex].structureTypeID = v } })) {
+                ForEach(cat.types) { Text($0.name).tag($0.id) }
             }
-            NumberField(label: "Easting", value: Binding(get: { s.location.x }, set: { v in document.mutate("Move Structure") { $0.pipeNetworks[networkIndex].structures[structureIndex].location.x = v } }))
-            NumberField(label: "Northing", value: Binding(get: { s.location.y }, set: { v in document.mutate("Move Structure") { $0.pipeNetworks[networkIndex].structures[structureIndex].location.y = v } }))
+            NumberField(label: "Easting", value: Binding(get: { s.location.x }, set: { v in document.mutate("Move Structure") { $0.pipeNetworks[networkIndex].moveStructure(s.id, to: Point2D(x: v, y: s.location.y)) } }))
+            NumberField(label: "Northing", value: Binding(get: { s.location.y }, set: { v in document.mutate("Move Structure") { $0.pipeNetworks[networkIndex].moveStructure(s.id, to: Point2D(x: s.location.x, y: v)) } }))
             NumberField(label: "Rim elevation", value: Binding(get: { s.rimElevation }, set: { v in document.mutate("Rim Elevation") { $0.pipeNetworks[networkIndex].structures[structureIndex].rimElevation = v } }))
-            NumberField(label: "Sump elevation", value: Binding(get: { s.sumpElevation }, set: { v in document.mutate("Sump Elevation") { $0.pipeNetworks[networkIndex].structures[structureIndex].sumpElevation = v } }))
-            NumberField(label: "Diameter", value: Binding(get: { s.diameter }, set: { v in document.mutate("Structure Size") { $0.pipeNetworks[networkIndex].structures[structureIndex].diameter = v } }))
-            LabeledContent("Depth", value: String(format: "%.3f", s.depth))
-            if let sid = n.referenceSurfaceID, let surf = document.surface(sid), let z = document.cache.query(for: surf).elevation(at: s.location) {
+            NumberField(label: "Rotation (°)", value: Binding(get: { s.rotation }, set: { v in document.mutate("Rotate Structure") { $0.pipeNetworks[networkIndex].structures[structureIndex].rotation = v } }), format: "%.2f")
+            Toggle("Override sump", isOn: Binding(get: { s.sumpOverride != nil }, set: { on in document.mutate("Sump Override") { $0.pipeNetworks[networkIndex].structures[structureIndex].sumpOverride = on ? sump : nil } }))
+            if s.sumpOverride != nil {
+                NumberField(label: "Sump elevation", value: Binding(get: { s.sumpOverride ?? sump }, set: { v in document.mutate("Sump Elevation") { $0.pipeNetworks[networkIndex].structures[structureIndex].sumpOverride = v } }))
+            } else {
+                LabeledContent("Sump (auto)", value: String(format: "%.3f", sump))
+            }
+            LabeledContent("Depth", value: String(format: "%.3f", s.rimElevation - sump))
+            if let sid = n.referenceSurfaceID ?? document.project.surfaces.first?.id, let surf = document.surface(sid), let z = document.cache.query(for: surf).elevation(at: s.location) {
                 LabeledContent("Surface elevation", value: String(format: "%.3f (rim %+.3f)", z, s.rimElevation - z))
             }
         }
         .formStyle(.grouped).scrollDisabled(true)
-        if let sid = n.referenceSurfaceID, let surf = document.surface(sid), let z = document.cache.query(for: surf).elevation(at: s.location) {
-            Button("Set rim to surface") { document.mutate("Rim to Surface") { $0.pipeNetworks[networkIndex].structures[structureIndex].rimElevation = z } }
+        HStack {
+            Button("Rim from surface") { commands.setRimFromSurface(networkID: n.id, structureID: s.id) }
+            Button("Structure Catalog…") { commands.present(.structureCatalog) }
+        }.controlSize(.small)
+        if let t = type {
+            SectionHeader("Parts (rim down)")
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(cat.stack(t, rim: s.rimElevation, sump: sump)) { pl in
+                    HStack(spacing: 6) {
+                        Text(pl.part.name).lineLimit(1)
+                        Spacer()
+                        Text(String(format: "%.2f–%.2f", pl.top, pl.bottom)).foregroundStyle(.secondary)
+                        Text(String(format: "%.2f%@", pl.height, pl.part.stretches ? "↕" : "")).frame(width: 46, alignment: .trailing)
+                    }
+                }
+            }.font(.system(size: 10, design: .monospaced))
         }
-        SectionHeader("Connected pipes")
-        ForEach(n.pipes(connectedTo: s.id)) { p in
-            Button { viewState.selection = .pipe(network: n.id, pipe: p.id) } label: {
-                Text(String(format: "%@  %@ invert %.3f", p.name, p.startStructureID == s.id ? "out" : "in", p.startStructureID == s.id ? p.startInvert : p.endInvert))
-            }.buttonStyle(.plain).font(.system(size: 11, design: .monospaced))
-        }
+        SectionHeader("Connections")
+        let conns = n.connections(at: s.id)
+        if conns.isEmpty { Text("No pipe run meets this structure. Move it onto a run vertex, or place it with STRUCTURE on the run.").font(.caption).foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(conns, id: \.self) { c in
+                let r = n.run(id: c.runID)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 6) {
+                        Button { viewState.selection = .pipe(network: n.id, pipe: c.runID) } label: { Text(r?.name ?? "?").foregroundStyle(.blue) }.buttonStyle(.plain)
+                        Text(c.role.rawValue).foregroundStyle(.secondary)
+                        Text(document.project.pipeCatalog.type(id: r?.pipeTypeID)?.sizeLabel ?? "")
+                        Spacer()
+                        Text("inv").foregroundStyle(.secondary)
+                        EditableNumber(value: c.invert, format: "%.3f") { z in
+                            document.mutate("Connection Invert") { p in
+                                if let ri = p.pipeNetworks[networkIndex].runs.firstIndex(where: { $0.id == c.runID }), c.vertexIndex < p.pipeNetworks[networkIndex].runs[ri].points.count { p.pipeNetworks[networkIndex].runs[ri].points[c.vertexIndex].z = z }
+                            }
+                        }.frame(width: 70)
+                    }
+                    Text(String(format: "entrance %.1f° · bearing %.1f°", c.entranceAngle, c.bearing)).foregroundStyle(.secondary).font(.system(size: 10, design: .monospaced))
+                }
+            }
+        }.font(.system(size: 11, design: .monospaced))
     }
 }
 
-struct PipeEditor: View {
+struct PipeRunEditor: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
+    @ObservedObject var commands: AppCommands
     let networkIndex: Int
-    let pipeIndex: Int
+    let runIndex: Int
 
     var body: some View {
         let n = document.project.pipeNetworks[networkIndex]
-        let p = n.pipes[pipeIndex]
+        let r = n.runs[runIndex]
+        let cat = document.project.pipeCatalog
+        let t = cat.type(id: r.pipeTypeID)
         let metric = document.project.linearUnit.isMetric
-        SectionHeader("Pipe")
+        let slopes = r.slopes()
+        let stations = r.asFeatureLine.stations()
+        SectionHeader("Pipe Run")
         Form {
-            TextField("Name", text: Binding(get: { p.name }, set: { v in document.mutate("Rename Pipe") { $0.pipeNetworks[networkIndex].pipes[pipeIndex].name = v } }))
-            LabeledContent("From → To", value: "\(n.structure(id: p.startStructureID)?.name ?? "?") → \(n.structure(id: p.endStructureID)?.name ?? "?")")
-            NumberField(label: "Inner diameter", value: Binding(get: { p.innerDiameter }, set: { v in document.mutate("Pipe Size") { $0.pipeNetworks[networkIndex].pipes[pipeIndex].innerDiameter = max(v, 0.01) } }))
-            NumberField(label: "Wall thickness", value: Binding(get: { p.wallThickness }, set: { v in document.mutate("Pipe Wall") { $0.pipeNetworks[networkIndex].pipes[pipeIndex].wallThickness = max(v, 0) } }))
-            NumberField(label: "Start invert", value: Binding(get: { p.startInvert }, set: { v in document.mutate("Pipe Invert") { $0.pipeNetworks[networkIndex].pipes[pipeIndex].startInvert = v } }))
-            NumberField(label: "End invert", value: Binding(get: { p.endInvert }, set: { v in document.mutate("Pipe Invert") { $0.pipeNetworks[networkIndex].pipes[pipeIndex].endInvert = v } }))
-            TextField("Material", text: Binding(get: { p.material }, set: { v in document.mutate("Pipe Material") { $0.pipeNetworks[networkIndex].pipes[pipeIndex].material = v } }))
-            LabeledContent("Length (2D)", value: String(format: "%.3f", PipeGeometry.length(p, in: n) ?? 0))
-            LabeledContent("Slope", value: String(format: "%.3f %%", PipeGeometry.slopePercent(p, in: n) ?? 0))
-            if let cap = PipeGeometry.manningCapacity(p, in: n, metric: metric) {
-                LabeledContent("Full-flow capacity", value: String(format: "%.3f %@/s (n = 0.013)", cap, metric ? "m³" : "ft³"))
+            TextField("Name", text: Binding(get: { r.name }, set: { v in document.mutate("Rename Pipe Run") { $0.pipeNetworks[networkIndex].runs[runIndex].name = v } }))
+            Picker("Pipe type", selection: Binding(get: { r.pipeTypeID }, set: { v in document.mutate("Pipe Type") { $0.pipeNetworks[networkIndex].runs[runIndex].pipeTypeID = v } })) {
+                ForEach(cat.types) { Text($0.name).tag($0.id) }
             }
-            if let sid = n.referenceSurfaceID, let surf = document.surface(sid) {
-                let cover = PipeGeometry.cover(p, in: n, surface: document.cache.query(for: surf))
-                LabeledContent("Cover start / end", value: String(format: "%@ / %@", cover.start.map { String(format: "%.3f", $0) } ?? "—", cover.end.map { String(format: "%.3f", $0) } ?? "—"))
+            if let t {
+                LabeledContent("Inside / wall", value: String(format: "%.3f / %.3f", t.innerDiameter, t.wallThickness))
+                LabeledContent("Outside", value: String(format: "%.3f %@", t.outerDiameter, t.shape.rawValue.lowercased()))
+                LabeledContent("Service", value: "\(t.service), \(t.material)")
+            }
+            LabeledContent("Length (plan / slope)", value: String(format: "%.3f / %.3f", r.length, r.slopeLength))
+            LabeledContent("Inverts", value: String(format: "%.3f → %.3f", r.points.first?.z ?? 0, r.points.last?.z ?? 0))
+            LabeledContent("Slope range", value: String(format: "%.2f%% to %.2f%%", slopes.min() ?? 0, slopes.max() ?? 0))
+            if let t, let smin = slopes.min(), let cap = PipeGeometry.manningCapacity(type: t, slopePercent: smin, metric: metric) {
+                LabeledContent("Capacity (flattest)", value: String(format: "%.3f %@/s", cap, metric ? "m³" : "ft³"))
+            }
+            if let t, let sid = n.referenceSurfaceID ?? document.project.surfaces.first?.id, let surf = document.surface(sid) {
+                let cover = PipeGeometry.cover(r, type: t, surface: document.cache.query(for: surf)).compactMap { $0 }
+                if let lo = cover.min() { LabeledContent("Minimum cover", value: String(format: "%.3f%@", lo, lo < n.defaultCover ? " ⚠︎" : "")) }
             }
         }
         .formStyle(.grouped).scrollDisabled(true)
-        if let slope = PipeGeometry.slopePercent(p, in: n), slope < n.defaults.minimumSlope {
-            Text(String(format: "Slope %.2f%% is below the minimum %.2f%% (Apply rules on the network fixes it).", slope, n.defaults.minimumSlope)).font(.caption).foregroundStyle(.orange)
-        }
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Button("Elevation Editor…") { commands.present(.pipeRunElevations(network: n.id, run: r.id)) }
+                Button("Inverts from Surface") { commands.setRunElevationsFromSurface(networkID: n.id, runID: r.id) }
+            }
+            HStack {
+                Button("Insert Node") { commands.run("INSERTNODE") }
+                Button("Reverse") { document.mutate("Reverse Pipe Run") { $0.pipeNetworks[networkIndex].runs[runIndex].points.reverse() } }
+            }
+        }.controlSize(.small)
+        SectionHeader("Vertices (inverts)")
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(r.points.indices, id: \.self) { i in
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 6) {
+                        Text("\(i + 1)").frame(width: 16, alignment: .trailing)
+                        Text(StationFormatter(unit: document.project.linearUnit).string(for: stations[i])).frame(width: 64, alignment: .leading)
+                        Text("inv").foregroundStyle(.secondary)
+                        EditableNumber(value: r.points[i].z, format: "%.3f") { z in document.mutate("Edit Invert") { $0.pipeNetworks[networkIndex].runs[runIndex].points[i].z = z } }.frame(width: 70)
+                        if i < slopes.count { Text(String(format: "%.2f%%", slopes[i])).foregroundStyle(.secondary) }
+                    }
+                    HStack(spacing: 6) {
+                        Text(String(format: "E %.2f N %.2f", r.points[i].x, r.points[i].y)).foregroundStyle(.secondary)
+                        if let s = n.structure(at: r.points[i].plan) {
+                            Button { viewState.selection = .structure(network: n.id, structure: s.id) } label: { Text(s.name).foregroundStyle(.blue) }.buttonStyle(.plain)
+                        }
+                    }.font(.system(size: 10, design: .monospaced)).padding(.leading, 22)
+                }
+            }
+        }.font(.system(size: 11, design: .monospaced))
     }
 }

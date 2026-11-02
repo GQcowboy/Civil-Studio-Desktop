@@ -144,9 +144,7 @@ final class PlanNSView: NSView {
         case .pipeNetwork(let id): return doc.pipeNetwork(id)?.bounds?.expanded(by: 10)
         case .structure(let nid, let sid):
             return doc.pipeNetwork(nid)?.structure(id: sid).flatMap { Bounds2D(points: [$0.location])?.expanded(by: 15) }
-        case .pipe(let nid, let pid):
-            guard let n = doc.pipeNetwork(nid), let p = n.pipe(id: pid), let a = n.structure(id: p.startStructureID), let b = n.structure(id: p.endStructureID) else { return nil }
-            return Bounds2D(points: [a.location, b.location])?.expanded(by: 10)
+        case .pipe(let nid, let pid): return doc.pipeNetwork(nid)?.run(id: pid)?.bounds?.expanded(by: 10)
         case .entity(let id): return doc.entity(id)?.bounds?.expanded(by: 5)
         }
     }
@@ -463,6 +461,8 @@ final class PlanNSView: NSView {
                 if let a = p.alignment(id: id), a.importedEntities == nil { for (i, pi) in a.pis.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: pi.location)) } }
             case .structure(let nid, let sid):
                 if let s = p.pipeNetwork(id: nid)?.structure(id: sid) { out.append(Grip(ref: r, kind: .move, point: s.location)) }
+            case .pipeRun(let nid, let rid):
+                if let run = p.pipeNetwork(id: nid)?.run(id: rid) { for (i, v) in run.points.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: v.plan)) } }
             }
         }
         return out
@@ -522,7 +522,9 @@ final class PlanNSView: NSView {
             case .alignment(let id):
                 if case .vertex(let k) = g.kind, let i = proj.alignments.firstIndex(where: { $0.id == id }), k < proj.alignments[i].pis.count { proj.alignments[i].editPIs { $0[k].location = p } }
             case .structure(let nid, let sid):
-                if let ni = proj.pipeNetworks.firstIndex(where: { $0.id == nid }), let si = proj.pipeNetworks[ni].structures.firstIndex(where: { $0.id == sid }) { proj.pipeNetworks[ni].structures[si].location = p }
+                if let ni = proj.pipeNetworks.firstIndex(where: { $0.id == nid }) { proj.pipeNetworks[ni].moveStructure(sid, to: p) }
+            case .pipeRun(let nid, let rid):
+                if case .vertex(let k) = g.kind, let ni = proj.pipeNetworks.firstIndex(where: { $0.id == nid }) { proj.pipeNetworks[ni].moveVertex(run: rid, index: k, to: p) }
             }
         }
     }
@@ -763,7 +765,6 @@ final class PlanNSView: NSView {
             let v = doc.site(sid)?.parcels.first { $0.id == pid }?.vertices ?? []
             last = v.last; closeTo = v.count >= 2 ? v.first : nil
         case .featureLineLayout(let sid, let lid, _): last = doc.site(sid)?.featureLine(id: lid)?.points.last?.plan
-        case .pipeLayout(let nid): last = doc.pipeNetwork(nid)?.structures.last?.location
         default: return
         }
         guard let last else { return }
@@ -776,9 +777,6 @@ final class PlanNSView: NSView {
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: theme.foreground]
         let v = toView(m)
         var text = String(format: "L %.2f  %@", d, Bearing.quadrantBearing(from: last, to: m))
-        if case .pipeLayout(let nid) = doc.viewState.tool, let n = doc.pipeNetwork(nid), let z = n.referenceSurfaceID.flatMap({ doc.surface($0) }).flatMap({ doc.cache.query(for: $0).elevation(at: m) }) {
-            text += String(format: "  rim %.2f", z)
-        }
         NSAttributedString(string: text, attributes: attrs).draw(at: CGPoint(x: v.x + 10, y: v.y + 10))
     }
 
@@ -904,44 +902,85 @@ final class PlanNSView: NSView {
     }
 
     private func drawPipeNetwork(_ ctx: CGContext, _ n: PipeNetwork, selection: Selection?) {
+        guard let doc = document else { return }
+        let proj = doc.project
         let netSelected = selection?.networkID == n.id
+        let selectedRuns = Set(doc.viewState.selectedRefs.compactMap { r -> UUID? in if case .pipeRun(_, let id) = r { return id } else { return nil } })
+        let selectedStructs = Set(doc.viewState.selectedRefs.compactMap { r -> UUID? in if case .structure(_, let id) = r { return id } else { return nil } })
         let base = NSColor(calibratedRed: 0.4, green: 0.75, blue: 1, alpha: 1)
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: base]
-        for p in n.pipes {
-            guard let a = n.structure(id: p.startStructureID), let b = n.structure(id: p.endStructureID) else { continue }
-            let sel: Bool = { if case .pipe(_, let pid) = selection { return pid == p.id } else { return false } }()
-            let d = (b.location - a.location).normalized
-            let nrm = d.leftNormal * (p.outerDiameter / 2)
-            let half = max(CGFloat(p.outerDiameter / 2) * scale, 1.5)
-            ctx.setStrokeColor((sel ? NSColor.systemBlue : (netSelected ? base : base.withAlphaComponent(0.8))).cgColor)
+        for r in n.runs where r.points.count >= 2 {
+            let t = proj.pipeCatalog.type(id: r.pipeTypeID)
+            let color = t.map { theme.aci($0.color) } ?? base
+            let sel = selectedRuns.contains(r.id) || { if case .pipe(_, let pid) = selection { return pid == r.id } else { return false } }()
+            let outer = t?.outerDiameter ?? 0.3
+            let half = CGFloat(outer / 2) * scale
+            let stroke = sel ? NSColor.systemBlue : color
+            ctx.setStrokeColor(stroke.cgColor)
             ctx.setLineWidth(sel ? 2 : 1)
+            let pts = r.points.map(\.plan)
             if half > 2 {
-                ctx.move(to: toView(a.location + nrm)); ctx.addLine(to: toView(b.location + nrm))
-                ctx.move(to: toView(a.location + nrm * -1)); ctx.addLine(to: toView(b.location + nrm * -1))
+                // Drawn at its true outside width: two edges per segment plus a dashed centreline.
+                for i in 1..<pts.count {
+                    let d = (pts[i] - pts[i - 1]).normalized
+                    let nrm = d.leftNormal * (outer / 2)
+                    ctx.move(to: toView(pts[i - 1] + nrm)); ctx.addLine(to: toView(pts[i] + nrm))
+                    ctx.move(to: toView(pts[i - 1] + nrm * -1)); ctx.addLine(to: toView(pts[i] + nrm * -1))
+                }
+                ctx.strokePath()
+                ctx.setLineDash(phase: 0, lengths: [6, 4]); ctx.setLineWidth(0.6)
+                ctx.move(to: toView(pts[0])); for q in pts.dropFirst() { ctx.addLine(to: toView(q)) }
+                ctx.strokePath(); ctx.setLineDash(phase: 0, lengths: [])
             } else {
-                ctx.move(to: toView(a.location)); ctx.addLine(to: toView(b.location))
+                ctx.move(to: toView(pts[0])); for q in pts.dropFirst() { ctx.addLine(to: toView(q)) }
+                ctx.strokePath()
             }
-            ctx.strokePath()
-            let mid = a.location.interpolated(to: b.location, t: 0.5)
-            let v = toView(mid)
-            let ax = CGFloat(d.dx), ay = CGFloat(d.dy)
-            ctx.move(to: CGPoint(x: v.x - ax * 6 - ay * 4, y: v.y - ay * 6 + ax * 4)); ctx.addLine(to: CGPoint(x: v.x + ax * 6, y: v.y + ay * 6)); ctx.addLine(to: CGPoint(x: v.x - ax * 6 + ay * 4, y: v.y - ay * 6 - ax * 4))
-            ctx.strokePath()
-            if netSelected || scale * CGFloat(a.location.distance(to: b.location)) > 120 {
-                drawRotated(NSAttributedString(string: String(format: "%@ Ø%.2f %.2f%%", p.name, p.innerDiameter, PipeGeometry.slopePercent(p, in: n) ?? 0), attributes: attrs), at: toView(mid + d.leftNormal * ((p.outerDiameter / 2) + 8 / Double(scale))), angle: d.angle, color: sel ? .systemBlue : base)
+            let slopes = r.slopes()
+            for i in 1..<pts.count {
+                let a = pts[i - 1], b = pts[i]
+                let segPx = CGFloat(a.distance(to: b)) * scale
+                guard segPx > 30 else { continue }
+                let d = (b - a).normalized
+                let mid = a.interpolated(to: b, t: 0.5)
+                let v = toView(mid)
+                let ax = CGFloat(d.dx), ay = CGFloat(d.dy)
+                ctx.setLineWidth(1)
+                ctx.move(to: CGPoint(x: v.x - ax * 6 - ay * 4, y: v.y - ay * 6 + ax * 4)); ctx.addLine(to: CGPoint(x: v.x + ax * 6, y: v.y + ay * 6)); ctx.addLine(to: CGPoint(x: v.x - ax * 6 + ay * 4, y: v.y - ay * 6 - ax * 4))
+                ctx.strokePath()
+                if netSelected || sel || segPx > 120 {
+                    let label = String(format: "%@ %@ %.2f%%", r.name, t?.sizeLabel ?? "", slopes[i - 1])
+                    drawRotated(NSAttributedString(string: label, attributes: [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: stroke]), at: toView(mid + d.leftNormal * (outer / 2 + 8 / Double(scale))), angle: d.angle, color: stroke)
+                }
             }
+            if scale > 0.5 { for q in pts { let v = toView(q); ctx.strokeEllipse(in: CGRect(x: v.x - 2, y: v.y - 2, width: 4, height: 4)) } }
         }
         for s in n.structures {
-            let sel: Bool = { if case .structure(_, let sid) = selection { return sid == s.id } else { return false } }()
+            let t = proj.structureCatalog.type(id: s.structureTypeID)
+            let sel = selectedStructs.contains(s.id) || { if case .structure(_, let sid) = selection { return sid == s.id } else { return false } }()
             let v = toView(s.location)
-            let r = max(CGFloat(s.diameter / 2) * scale, 3)
-            ctx.setStrokeColor((sel ? NSColor.systemBlue : base).cgColor); ctx.setLineWidth(sel ? 2 : 1.2)
+            let fp = t.map { proj.structureCatalog.footprint(of: $0) } ?? (length: 0.6, width: 0.6, round: true)
+            let l = max(CGFloat(fp.length / 2) * scale, 3), w = max(CGFloat(fp.width / 2) * scale, 3)
+            let stroke = sel ? NSColor.systemBlue : base
+            ctx.setStrokeColor(stroke.cgColor); ctx.setLineWidth(sel ? 2 : 1.2)
             ctx.setFillColor(theme.background.cgColor)
-            let rect = CGRect(x: v.x - r, y: v.y - r, width: 2 * r, height: 2 * r)
-            if s.kind == .catchBasin { ctx.fill(rect); ctx.stroke(rect) } else { ctx.fillEllipse(in: rect); ctx.strokeEllipse(in: rect) }
-            if s.kind == .manhole && r > 5 { ctx.strokeEllipse(in: rect.insetBy(dx: r * 0.35, dy: r * 0.35)) }
-            if netSelected || scale > 1 {
-                NSAttributedString(string: "\(s.name)\nrim \(String(format: "%.2f", s.rimElevation))", attributes: attrs).draw(at: CGPoint(x: v.x + r + 3, y: v.y + 2))
+            ctx.saveGState()
+            ctx.translateBy(x: v.x, y: v.y); ctx.rotate(by: CGFloat(s.rotation * .pi / 180))
+            let rect = CGRect(x: -l, y: -w, width: 2 * l, height: 2 * w)
+            if fp.round || t?.category == .null { ctx.fillEllipse(in: rect); ctx.strokeEllipse(in: rect) } else { ctx.fill(rect); ctx.stroke(rect) }
+            if let top = t?.parts.first.flatMap({ proj.structureCatalog.part(id: $0.partID) }), max(l, w) > 6 {
+                let tl = CGFloat(top.footprint.length / 2) * scale, tw = CGFloat(top.footprint.width / 2) * scale
+                let inner = CGRect(x: -tl, y: -tw, width: 2 * tl, height: 2 * tw)
+                ctx.setLineWidth(0.6)
+                if top.shape.isRound { ctx.strokeEllipse(in: inner) }
+                else {
+                    ctx.stroke(inner)
+                    if top.shape == .grate { for k in 1..<4 { let x = -tl + inner.width * CGFloat(k) / 4; ctx.move(to: CGPoint(x: x, y: -tw)); ctx.addLine(to: CGPoint(x: x, y: tw)) }; ctx.strokePath() }
+                }
+            }
+            if max(l, w) > 6 { ctx.setLineWidth(1); ctx.move(to: CGPoint(x: l, y: 0)); ctx.addLine(to: CGPoint(x: l + 6, y: 0)); ctx.strokePath() }
+            ctx.restoreGState()
+            if netSelected || sel || scale > 1 {
+                let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: stroke]
+                NSAttributedString(string: "\(s.name)\nrim \(String(format: "%.2f", s.rimElevation))", attributes: attrs).draw(at: CGPoint(x: v.x + max(l, w) + 3, y: v.y + 2))
             }
         }
     }
@@ -1027,9 +1066,6 @@ final class PlanNSView: NSView {
         case .featureLineLayout(let sid, let lid, let surf):
             if event.clickCount == 2 { cmd.finishLayout(close: shift); return }
             cmd.addFeatureLineVertex(siteID: sid, lineID: lid, surfaceID: surf, at: inputPoint(for: w))
-        case .pipeLayout(let nid):
-            if event.clickCount == 2 { cmd.finishLayout(); return }
-            cmd.addStructure(networkID: nid, at: inputPoint(for: w))
         case .inquiry:
             var msg = String(format: "Inquiry: E %.3f N %.3f", w.easting, w.northing)
             if let (z, s) = doc.elevation(at: w) { msg += String(format: "  Z %.3f (%@)", z, s.name) }
@@ -1281,14 +1317,6 @@ final class PlanNSView: NSView {
         let vs = doc.viewState
         var best: (Double, Selection)? = nil
         func consider(_ d: Double, _ s: Selection) { if d < tol, best == nil || d < best!.0 { best = (d, s) } }
-        if vs.showPipeNetworks {
-            for n in doc.project.pipeNetworks {
-                for p in n.pipes {
-                    guard let a = n.structure(id: p.startStructureID), let b = n.structure(id: p.endStructureID) else { continue }
-                    consider(max(0, PolygonGeometry.distance(from: w, toSegment: a.location, b.location) - p.outerDiameter / 2), .pipe(network: n.id, pipe: p.id))
-                }
-            }
-        }
         if best == nil, vs.showFeatureLines {
             for site in doc.project.sites {
                 for g in site.gradingGroups {
@@ -1326,9 +1354,6 @@ final class PlanNSView: NSView {
         switch sel {
         case .surface(let id): return "Surface \(doc.surface(id)?.name ?? "")"
         case .corridor(let id): return "Corridor \(doc.corridor(id)?.name ?? "")"
-        case .pipe(let nid, let pid):
-            guard let n = doc.pipeNetwork(nid), let p = n.pipe(id: pid) else { return "" }
-            return String(format: "Pipe %@  Ø%.3f  L %.2f  slope %.2f%%", p.name, p.innerDiameter, PipeGeometry.length(p, in: n) ?? 0, PipeGeometry.slopePercent(p, in: n) ?? 0)
         case .gradingGroup(let sid, let gid):
             return "Grading group \(doc.site(sid)?.gradingGroups.first { $0.id == gid }?.name ?? "")"
         default: return ""

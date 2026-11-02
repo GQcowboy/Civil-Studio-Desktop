@@ -1,0 +1,15 @@
+# Pipe network demo: run with CIVILSTUDIO_SNAPSHOT_IMPORT pointing at a LandXML surface; coordinates are inside
+# the sample 'Finish Surface.xml' (E 5830458–5830800, N 2173829–2173934, feet). PIPERUN draws a run, STRUCTURE places
+# catch basins at both ends and a manhole (type 2) at the bend.
+PIPERUN
+5830526.872,2173866.326
+5830629.602,2173875.794
+5830691.240,2173901.043
+
+STRUCTURE
+5830526.872,2173866.326
+5830691.240,2173901.043
+T
+2
+5830629.602,2173875.794
+

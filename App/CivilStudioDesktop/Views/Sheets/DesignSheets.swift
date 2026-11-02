@@ -247,38 +247,47 @@ struct CreatePipeNetworkSheet: View {
     @State private var name = "Storm - (1)"
     @State private var surfaceID: UUID?
     @State private var alignmentID: UUID?
-    @State private var defaults = PipeNetworkDefaults()
+    @State private var cover = 1.0
+    @State private var pipeTypeID: UUID?
+    @State private var structureTypeID: UUID?
+    @State private var drawNow = true
 
     var body: some View {
-        SheetFrame(title: "Create Pipe Network", primary: "Start Layout", canSubmit: !name.isEmpty, onSubmit: {
-            commands.startPipeNetwork(name: name, surfaceID: surfaceID, alignmentID: alignmentID, defaults: defaults)
+        SheetFrame(title: "Create Pipe Network", primary: drawNow ? "Create and Draw" : "Create", canSubmit: !name.isEmpty, onSubmit: {
+            commands.currentPipeTypeID = pipeTypeID
+            commands.currentStructureTypeID = structureTypeID
+            commands.createPipeNetwork(name: name, surfaceID: surfaceID, alignmentID: alignmentID, cover: cover)
+            if drawNow { DispatchQueue.main.async { commands.run("PIPERUN") } }
         }) {
             Form {
                 TextField("Network name", text: $name)
-                Picker("Surface (rim elevations)", selection: $surfaceID) {
+                Picker("Surface (rims and cover)", selection: $surfaceID) {
                     Text("None").tag(UUID?.none)
                     ForEach(document.project.surfaces) { Text($0.name).tag(UUID?.some($0.id)) }
                 }
-                Picker("Alignment (profile projection)", selection: $alignmentID) {
+                Picker("Alignment (profile view)", selection: $alignmentID) {
                     Text("None").tag(UUID?.none)
                     ForEach(document.project.alignments) { Text($0.name).tag(UUID?.some($0.id)) }
                 }
-                Picker("Structure", selection: $defaults.structureKind) { ForEach(PipeStructure.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                NumberField(label: "Structure diameter", value: $defaults.structureDiameter, format: "%.3f")
-                NumberField(label: "Pipe inner diameter", value: $defaults.pipeDiameter, format: "%.3f")
-                NumberField(label: "Pipe wall thickness", value: $defaults.wallThickness, format: "%.3f")
-                NumberField(label: "Minimum cover", value: $defaults.minimumCover, format: "%.2f")
-                NumberField(label: "Minimum slope (%)", value: $defaults.minimumSlope, format: "%.2f")
-                NumberField(label: "Sump depth", value: $defaults.sumpDepth, format: "%.2f")
+                NumberField(label: "Default cover over pipe crown", value: $cover, format: "%.2f")
+                Picker("Pipe type", selection: $pipeTypeID) {
+                    ForEach(document.project.pipeCatalog.types) { Text("\($0.name)").tag(UUID?.some($0.id)) }
+                }
+                Picker("Structure type", selection: $structureTypeID) {
+                    ForEach(document.project.structureCatalog.types) { Text($0.name).tag(UUID?.some($0.id)) }
+                }
+                Toggle("Start drawing a pipe run now (PIPERUN)", isOn: $drawNow)
             }
             .formStyle(.columns)
-            Text("Pipes and Structures mode: each click places a structure (rim from the surface) and a pipe from the previous structure sized by the parts list above, honouring minimum cover and minimum slope.").font(.caption).foregroundStyle(.secondary)
+            Text("Pipe runs are drawn like superlines: click vertices in plan, then edit the inverts in the Elevation Editor or with QEE. STRUCTURE places catalog structures on the run (inserting a node where you click), and the Takeoff report counts everything. The Pipe Catalog and Structure Catalog define what gets drawn.").font(.caption).foregroundStyle(.secondary)
         }
         .onAppear {
             name = document.project.uniqueName("Storm - (\(document.project.pipeNetworks.count + 1))", existing: document.project.pipeNetworks.map(\.name))
             surfaceID = document.project.surfaces.first?.id
             alignmentID = document.contextAlignmentID ?? document.project.alignments.first?.id
-            defaults = .stock(metric: document.project.linearUnit.isMetric)
+            cover = document.project.linearUnit.isMetric ? 1 : 3
+            pipeTypeID = commands.defaultPipeType()?.id
+            structureTypeID = commands.defaultStructureType()?.id
         }
     }
 }

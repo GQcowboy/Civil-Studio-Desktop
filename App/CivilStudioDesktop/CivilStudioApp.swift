@@ -48,11 +48,15 @@ struct ImportExportMenu: View {
             .disabled(document == nil)
         Button("Import DXF…") { document?.commands.importDXF() }
             .disabled(document == nil)
+        Button("Import IFC (pipe networks)…") { document?.commands.importIFC() }
+            .disabled(document == nil)
         Divider()
         Button("Export to LandXML…") { document?.commands.exportLandXML() }
             .disabled(document == nil)
         Button("Export to DXF…") { document?.commands.exportDXF() }
             .disabled(document == nil)
+        Button("Export Pipe Networks to IFC…") { document?.commands.exportIFC() }
+            .disabled(document == nil || (document?.project.pipeNetworks.isEmpty ?? true))
         Button("Export Points…") { document?.commands.exportPoints() }
             .disabled(document == nil || (document?.project.points.isEmpty ?? true))
     }
@@ -74,6 +78,11 @@ struct CivilMenu: View {
         Button("Create Superline…") { document?.commands.present(.createFeatureLine) }.disabled(document == nil)
         Button("Grading Creation Tools…") { document?.commands.present(.createGrading) }.disabled(document == nil)
         Button("Create Pipe Network…") { document?.commands.present(.createPipeNetwork) }.disabled(document == nil)
+        Button("Draw Pipe Run") { document?.commands.run("PIPERUN") }.disabled(document == nil)
+        Button("Place Structure") { document?.commands.run("STRUCTURE") }.disabled(document == nil)
+        Button("Pipe Catalog…") { document?.commands.present(.pipeCatalog) }.disabled(document == nil)
+        Button("Structure Catalog…") { document?.commands.present(.structureCatalog) }.disabled(document == nil)
+        Button("Pipe Network Takeoff…") { document?.commands.present(.takeoff) }.disabled(document == nil)
         Divider()
         Button("Volumes Dashboard…") { document?.commands.present(.volumes) }.disabled(document == nil)
         Button("Compute Materials…") {

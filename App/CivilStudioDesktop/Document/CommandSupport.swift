@@ -8,7 +8,7 @@ enum CommandSupport {
     // MARK: Transforms and copies
 
     static func transform(_ refs: [EntityRef], by t: Transform2D, in p: inout Project) {
-        var ents = Set<UUID>(), pts = Set<UUID>(), parcels = Set<UUID>(), fls = Set<UUID>(), aligns = Set<UUID>(), structs = Set<UUID>()
+        var ents = Set<UUID>(), pts = Set<UUID>(), parcels = Set<UUID>(), fls = Set<UUID>(), aligns = Set<UUID>(), structs = Set<UUID>(), runs = Set<UUID>()
         for r in refs {
             switch r {
             case .drawing(let id): ents.insert(id)
@@ -17,6 +17,7 @@ enum CommandSupport {
             case .featureLine(_, let id): fls.insert(id)
             case .alignment(let id): aligns.insert(id)
             case .structure(_, let id): structs.insert(id)
+            case .pipeRun(_, let id): runs.insert(id)
             }
         }
         p.transformEntities(ents, by: t)
@@ -24,7 +25,9 @@ enum CommandSupport {
         p.transformParcels(parcels, by: t)
         p.transformFeatureLines(fls, by: t)
         p.transformAlignments(aligns, by: t)
-        p.transformStructures(structs, by: t)
+        p.transformPipeRuns(runs, by: t)
+        // Structures that sit on a moved run already followed it.
+        p.transformStructures(structs.filter { sid in !p.pipeNetworks.contains { n in n.structure(id: sid).map { st in n.runs.contains { $0.id != nil && runs.contains($0.id) && $0.vertexIndex(at: st.location) != nil } } ?? false } }, by: t)
     }
 
     /// Copies the objects, transformed; returns the new references.
@@ -57,6 +60,10 @@ enum CommandSupport {
                 out.append(.alignment(c.id))
             case .structure:
                 continue  // structures only make sense inside their network
+            case .pipeRun(let nid, let rid):
+                guard let ni = p.pipeNetworks.firstIndex(where: { $0.id == nid }), let r0 = p.pipeNetworks[ni].run(id: rid) else { continue }
+                var c = r0; c.id = UUID(); c.name = p.pipeNetworks[ni].uniqueRunName(); c.points = r0.points.map { t.apply($0) }
+                p.pipeNetworks[ni].runs.append(c); out.append(.pipeRun(network: nid, run: c.id))
             }
         }
         return out
@@ -77,6 +84,7 @@ enum CommandSupport {
                 p.alignments.removeAll { $0.id == id }
                 p.corridors.removeAll { $0.baselines.contains { $0.alignmentID == id } }
             case .structure(let nid, let sid): if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeStructure(sid) }
+            case .pipeRun(let nid, let rid): if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeRun(rid) }
             }
         }
     }
@@ -111,7 +119,11 @@ enum CommandSupport {
             return DrawingEntity(layer: "Alignments", geometry: .polyline(vertices: v, closed: false))
         case .structure(let nid, let sid):
             guard let s = p.pipeNetwork(id: nid)?.structure(id: sid) else { return nil }
-            return DrawingEntity(geometry: .circle(center: s.location, radius: max(s.diameter / 2, 0.3)))
+            let fp = p.structureCatalog.type(id: s.structureTypeID).map { p.structureCatalog.footprint(of: $0) }
+            return DrawingEntity(layer: "Pipe Networks", geometry: .circle(center: s.location, radius: max((fp.map { max($0.length, $0.width) } ?? 0.6) / 2, 0.15)))
+        case .pipeRun(let nid, let rid):
+            guard let r = p.pipeNetwork(id: nid)?.run(id: rid), r.points.count >= 2 else { return nil }
+            return DrawingEntity(layer: "Pipe Networks", geometry: .polyline(vertices: r.points.map { PolylineVertex($0.plan) }, closed: false))
         }
     }
 
@@ -154,8 +166,14 @@ enum CommandSupport {
             let g = doc.cache.geometry(for: a)
             return String(format: "AECC_ALIGNMENT  %@  length %.4f  %d entities  stations %@ to %@", a.name, g.length, g.entities.count, StationFormatter(unit: p.linearUnit).string(for: g.startingStation), StationFormatter(unit: p.linearUnit).string(for: g.endStation))
         case .structure(let nid, let sid):
-            guard let s = p.pipeNetwork(id: nid)?.structure(id: sid) else { return "" }
-            return String(format: "AECC_STRUCTURE  %@  E %.4f  N %.4f  rim %.4f  sump %.4f", s.name, s.location.x, s.location.y, s.rimElevation, s.sumpElevation)
+            guard let n = p.pipeNetwork(id: nid), let s = n.structure(id: sid) else { return "" }
+            let t = p.structureCatalog.type(id: s.structureTypeID)
+            return String(format: "AECC_STRUCTURE  %@  %@  E %.4f  N %.4f  rim %.4f  sump %.4f  rotation %.2f°  %d connection(s)", s.name, t?.name ?? "?", s.location.x, s.location.y, s.rimElevation, n.sumpElevation(of: s, catalog: p.structureCatalog), s.rotation, n.connections(at: s.id).count)
+        case .pipeRun(let nid, let rid):
+            guard let n = p.pipeNetwork(id: nid), let r = n.run(id: rid) else { return "" }
+            let t = p.pipeCatalog.type(id: r.pipeTypeID)
+            let slopes = r.slopes()
+            return String(format: "AECC_PIPE  %@  %@  %d vertices  length %.4f (slope length %.4f)  inverts %.4f → %.4f  slope %.2f%% to %.2f%%", r.name, t?.name ?? "?", r.points.count, r.length, r.slopeLength, r.points.first?.z ?? 0, r.points.last?.z ?? 0, slopes.min() ?? 0, slopes.max() ?? 0)
         }
     }
 
@@ -180,7 +198,16 @@ enum CommandSupport {
         }
         if vs.showPoints { for pt in p.points { consider(pt.location.plan.distance(to: w), .cogoPoint(pt.id)) } }
         if vs.showPipeNetworks {
-            for n in p.pipeNetworks { for s in n.structures { consider(max(0, s.location.distance(to: w) - s.diameter / 2), .structure(network: n.id, structure: s.id)) } }
+            for n in p.pipeNetworks {
+                for s in n.structures {
+                    let fp = p.structureCatalog.type(id: s.structureTypeID).map { p.structureCatalog.footprint(of: $0) }
+                    consider(max(0, s.location.distance(to: w) - (fp.map { max($0.length, $0.width) } ?? 0.6) / 2), .structure(network: n.id, structure: s.id))
+                }
+                for r in n.runs where r.points.count >= 2 {
+                    let outer = p.pipeCatalog.type(id: r.pipeTypeID)?.outerDiameter ?? 0.3
+                    consider(max(0, PolygonGeometry.distance(from: w, toPolyline: r.points.map(\.plan), closed: false) - outer / 2) + 1e-6, .pipeRun(network: n.id, run: r.id))
+                }
+            }
         }
         for a in p.alignments {
             let g = doc.cache.geometry(for: a)
@@ -233,7 +260,12 @@ enum CommandSupport {
             if doc.viewState.showFeatureLines { for fl in site.featureLines where polyTest(fl.points.map(\.plan), closed: fl.closed) { out.append(.featureLine(site: site.id, line: fl.id)) } }
         }
         for a in p.alignments where polyTest(doc.cache.geometry(for: a).polyline(chordTolerance: 0.5), closed: false) { out.append(.alignment(a.id)) }
-        if doc.viewState.showPipeNetworks { for n in p.pipeNetworks { for s in n.structures where inside(s.location) { out.append(.structure(network: n.id, structure: s.id)) } } }
+        if doc.viewState.showPipeNetworks {
+            for n in p.pipeNetworks {
+                for s in n.structures where inside(s.location) { out.append(.structure(network: n.id, structure: s.id)) }
+                for r in n.runs where polyTest(r.points.map(\.plan), closed: false) { out.append(.pipeRun(network: n.id, run: r.id)) }
+            }
+        }
         return out
     }
 
@@ -281,6 +313,12 @@ enum CommandSupport {
             if doc.viewState.showPoints { for pt in p.points where near(Bounds2D(points: [pt.location.plan])) { add(pt.location.plan, .node, 0) } }
             if doc.viewState.showPipeNetworks { for n in p.pipeNetworks { for s in n.structures where near(Bounds2D(points: [s.location])) { add(s.location, .node, 0) } } }
         }
+        if doc.viewState.showPipeNetworks {
+            for n in p.pipeNetworks { for r in n.runs where near(r.bounds) {
+                if modes.contains(.endpoint) { for v in r.points { add(v.plan, .endpoint, 0) } }
+                if modes.contains(.midpoint), r.points.count >= 2 { for i in 1..<r.points.count { add(r.points[i - 1].plan.interpolated(to: r.points[i].plan, t: 0.5), .midpoint, 0.3) } }
+            } }
+        }
         for site in p.sites {
             if doc.viewState.showParcels { for pc in site.parcels where near(pc.bounds) {
                 if modes.contains(.endpoint) { for v in pc.vertices { add(v, .endpoint, 0) } }
@@ -305,5 +343,59 @@ enum CommandSupport {
         guard !candidates.isEmpty else { return nil }
         let best = candidates.min { ($0.0.distance(to: c) / tol + $0.2) < ($1.0.distance(to: c) / tol + $1.2) }!
         return SnapResult(point: best.0, mode: best.1)
+    }
+}
+
+
+/// A superline or a pipe run: anything with elevated vertices that the
+/// Elevation Editor and the elevation commands (QEE, RAISELOWER, SETGRADE,
+/// EFS) work on.
+enum ElevatedRef: Hashable {
+    case superline(site: UUID, line: UUID)
+    case pipeRun(network: UUID, run: UUID)
+
+    init?(_ r: EntityRef) {
+        switch r {
+        case .featureLine(let s, let l): self = .superline(site: s, line: l)
+        case .pipeRun(let n, let r): self = .pipeRun(network: n, run: r)
+        default: return nil
+        }
+    }
+
+    var entityRef: EntityRef {
+        switch self {
+        case .superline(let s, let l): return .featureLine(site: s, line: l)
+        case .pipeRun(let n, let r): return .pipeRun(network: n, run: r)
+        }
+    }
+
+    var isPipeRun: Bool { if case .pipeRun = self { return true } else { return false } }
+
+    func line(in p: Project) -> FeatureLine? {
+        switch self {
+        case .superline(let s, let l): return p.site(id: s)?.featureLine(id: l)
+        case .pipeRun(let n, let r): return p.pipeNetwork(id: n)?.run(id: r)?.asFeatureLine
+        }
+    }
+
+    /// Applies a superline-style edit; a pipe run gets the vertices written
+    /// back and any structure sitting on a moved vertex follows it.
+    func edit(_ p: inout Project, _ change: (inout FeatureLine) -> Void) {
+        switch self {
+        case .superline(let sid, let lid):
+            guard let si = p.sites.firstIndex(where: { $0.id == sid }), let li = p.sites[si].featureLines.firstIndex(where: { $0.id == lid }) else { return }
+            change(&p.sites[si].featureLines[li])
+        case .pipeRun(let nid, let rid):
+            guard let ni = p.pipeNetworks.firstIndex(where: { $0.id == nid }), let ri = p.pipeNetworks[ni].runs.firstIndex(where: { $0.id == rid }) else { return }
+            var fl = p.pipeNetworks[ni].runs[ri].asFeatureLine
+            change(&fl)
+            let old = p.pipeNetworks[ni].runs[ri].points
+            p.pipeNetworks[ni].runs[ri].points = fl.points
+            for (i, q) in old.enumerated() where i < fl.points.count && q.plan.distance(to: fl.points[i].plan) > 1e-9 {
+                for si in p.pipeNetworks[ni].structures.indices where p.pipeNetworks[ni].structures[si].location.distance(to: q.plan) <= PipeNetwork.connectionTolerance {
+                    p.pipeNetworks[ni].structures[si].location = fl.points[i].plan
+                }
+            }
+        }
     }
 }

@@ -174,19 +174,21 @@ struct ToolspaceView: View {
     @ViewBuilder private func networkNode(_ n: PipeNetwork) -> some View {
         DisclosureGroup {
             DisclosureGroup {
+                ForEach(n.runs) { r in
+                    Label("\(r.name) — \(p.pipeCatalog.type(id: r.pipeTypeID)?.name ?? "?")", systemImage: "line.diagonal").tag(Selection.pipe(network: n.id, pipe: r.id))
+                }
+            } label: { Label("Pipe Runs (\(n.runs.count))", systemImage: "folder") }
+            DisclosureGroup {
                 ForEach(n.structures) { s in
-                    Label(s.name, systemImage: "circle.circle").tag(Selection.structure(network: n.id, structure: s.id))
+                    Label("\(s.name) — \(p.structureCatalog.type(id: s.structureTypeID)?.name ?? "?")", systemImage: "circle.circle").tag(Selection.structure(network: n.id, structure: s.id))
                 }
             } label: { Label("Structures (\(n.structures.count))", systemImage: "folder") }
-            DisclosureGroup {
-                ForEach(n.pipes) { pp in
-                    Label(pp.name, systemImage: "line.diagonal").tag(Selection.pipe(network: n.id, pipe: pp.id))
-                }
-            } label: { Label("Pipes (\(n.pipes.count))", systemImage: "folder") }
         } label: {
             Label(n.name, systemImage: "pipe.and.drop").tag(Selection.pipeNetwork(n.id))
                 .contextMenu {
-                    Button("Apply Rules") { commands.applyPipeRules(networkID: n.id) }
+                    Button("Draw Pipe Run") { commands.currentNetworkID = n.id; commands.run("PIPERUN") }
+                    Button("Place Structure") { commands.currentNetworkID = n.id; commands.run("STRUCTURE") }
+                    Button("Takeoff Report…") { commands.present(.takeoff) }
                     Button("Delete", role: .destructive) { commands.delete(.pipeNetwork(n.id)) }
                 }
         }
@@ -200,7 +202,7 @@ struct ToolspaceView: View {
         Form {
             Section("Drawing Settings") {
                 TextField("Drawing name", text: Binding(get: { p.name }, set: { v in document.mutate("Rename Drawing") { $0.name = v } }))
-                Picker("Linear units", selection: Binding(get: { p.linearUnit }, set: { v in document.mutate("Change Units") { $0.linearUnit = v } })) {
+                Picker("Linear units", selection: Binding(get: { p.linearUnit }, set: { v in document.mutate("Change Units") { $0.setLinearUnit(v) } })) {
                     ForEach(LinearUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
             }
@@ -219,6 +221,15 @@ struct ToolspaceView: View {
                     .onTapGesture { if !l.isFrozen { document.mutate("Set Current Layer") { $0.currentLayer = l.name } } }
                 }
                 Button("Layer Properties…") { commands.present(.layerProperties) }
+            }
+            Section("Pipe Networks") {
+                LabeledContent("Pipe catalog", value: "\(p.pipeCatalog.types.count) types")
+                LabeledContent("Structure catalog", value: "\(p.structureCatalog.types.count) structures, \(p.structureCatalog.parts.count) parts")
+                HStack {
+                    Button("Pipe Catalog…") { commands.present(.pipeCatalog) }
+                    Button("Structure Catalog…") { commands.present(.structureCatalog) }
+                    Button("Takeoff…") { commands.present(.takeoff) }
+                }
             }
             Section("Statistics") {
                 LabeledContent("Entities", value: "\(p.entities.count)")

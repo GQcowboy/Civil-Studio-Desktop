@@ -897,7 +897,11 @@ final class StretchCommand: SelectionCommandBase, CadCommand {
                 case .alignment(let id):
                     if let i = p.alignments.firstIndex(where: { $0.id == id }) { p.alignments[i].editPIs { pis in pis = pis.map { self.inside($0.location) ? AlignmentPI(location: $0.location + v, radius: $0.radius) : $0 } } }
                 case .structure(let nid, let sid):
-                    if let ni = p.pipeNetworks.firstIndex(where: { $0.id == nid }), let si = p.pipeNetworks[ni].structures.firstIndex(where: { $0.id == sid }), self.inside(p.pipeNetworks[ni].structures[si].location) { p.pipeNetworks[ni].structures[si].location = p.pipeNetworks[ni].structures[si].location + v }
+                    if let ni = p.pipeNetworks.firstIndex(where: { $0.id == nid }), let st = p.pipeNetworks[ni].structure(id: sid), self.inside(st.location) { p.pipeNetworks[ni].moveStructure(sid, to: st.location + v) }
+                case .pipeRun(let nid, let rid):
+                    if let ni = p.pipeNetworks.firstIndex(where: { $0.id == nid }), let run = p.pipeNetworks[ni].run(id: rid) {
+                        for (i, q) in run.points.enumerated() where self.inside(q.plan) { p.pipeNetworks[ni].moveVertex(run: rid, index: i, to: q.plan + v) }
+                    }
                 }
             }
         }

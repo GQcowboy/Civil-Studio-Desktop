@@ -85,7 +85,7 @@ struct ModelPane: View {
             HStack {
                 Text("3D Model").font(.caption).fontWeight(.semibold)
                 Spacer()
-                Text("drag: orbit · ⌥drag / two fingers: pan · scroll: zoom").font(.caption).foregroundStyle(.secondary)
+                Text("wheel: zoom · middle-drag: pan · ⇧middle-drag or drag: orbit · ⌥drag: pan").font(.caption).foregroundStyle(.secondary)
                 Toggle("Shaded", isOn: $viewState.shadeSurfaces3D).toggleStyle(.checkbox).font(.caption)
                 Toggle("Wire", isOn: $viewState.wireframe3D).toggleStyle(.checkbox).font(.caption)
                 Button { viewState.zoomExtentsRequested += 1 } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }.buttonStyle(.borderless).help("Frame all")
@@ -191,7 +191,11 @@ struct SheetRouter: View {
         case .parcelReport(let id): ParcelReportSheet(parcelID: id, document: document)
         case .layerProperties: LayerPropertiesSheet(document: document, commands: commands)
         case .draftingSettings: DraftingSettingsSheet(engine: document.engine)
-        case .elevationEditor(let sid, let lid): SuperlineElevationEditorSheet(document: document, viewState: viewState, siteID: sid, lineID: lid)
+        case .elevationEditor(let sid, let lid): SuperlineElevationEditorSheet(document: document, viewState: viewState, target: .superline(site: sid, line: lid))
+        case .pipeRunElevations(let nid, let rid): SuperlineElevationEditorSheet(document: document, viewState: viewState, target: .pipeRun(network: nid, run: rid))
+        case .pipeCatalog: PipeCatalogSheet(document: document, commands: commands)
+        case .structureCatalog: StructureCatalogSheet(document: document, commands: commands)
+        case .takeoff: TakeoffSheet(document: document)
         case .superlinesFromObjects: CreateSuperlinesFromObjectsSheet(document: document, viewState: viewState, commands: commands)
         }
     }

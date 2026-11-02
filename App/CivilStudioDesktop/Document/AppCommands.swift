@@ -9,6 +9,7 @@ enum SheetKind: Identifiable {
     case createAssembly, createCorridor, createParcel, createFeatureLine, createGrading, createPipeNetwork, corridorVolumes(UUID), parcelReport(UUID)
     case layerProperties, draftingSettings
     case elevationEditor(site: UUID, line: UUID), superlinesFromObjects
+    case pipeRunElevations(network: UUID, run: UUID), pipeCatalog, structureCatalog, takeoff
 
     var id: String {
         switch self {
@@ -34,6 +35,10 @@ enum SheetKind: Identifiable {
         case .elevationEditor(_, let l): return "elevationEditor:\(l)"
         case .superlinesFromObjects: return "superlinesFromObjects"
         case .draftingSettings: return "draftingSettings"
+        case .pipeRunElevations(_, let r): return "pipeRunElevations:\(r)"
+        case .pipeCatalog: return "pipeCatalog"
+        case .structureCatalog: return "structureCatalog"
+        case .takeoff: return "takeoff"
         }
     }
 }
@@ -45,6 +50,11 @@ enum SheetKind: Identifiable {
 final class AppCommands: ObservableObject {
     unowned let document: ProjectDocument
     @Published var sheet: SheetKind?
+    /// Defaults for the pipe commands: the network new runs and structures go
+    /// into and the catalog entries they use.
+    @Published var currentNetworkID: UUID?
+    @Published var currentPipeTypeID: UUID?
+    @Published var currentStructureTypeID: UUID?
 
     init(document: ProjectDocument) {
         self.document = document
@@ -103,7 +113,7 @@ final class AppCommands: ObservableObject {
         do {
             let r = try LandXMLReader.read(url: url)
             document.mutate("Import LandXML") { p in
-                if let u = r.unit, p.points.isEmpty, p.surfaces.isEmpty, p.alignments.isEmpty { p.linearUnit = u }
+                if let u = r.unit, p.points.isEmpty, p.surfaces.isEmpty, p.alignments.isEmpty { p.setLinearUnit(u) }
                 _ = p.addPoints(r.points)
                 for var s in r.surfaces {
                     s.name = p.uniqueName(s.name, existing: p.surfaces.map(\.name))
@@ -119,10 +129,8 @@ final class AppCommands: ObservableObject {
                     for var pc in r.parcels { pc.number = p.sites[si].nextParcelNumber; p.sites[si].parcels.append(pc) }
                 }
                 for var n in r.pipeNetworks {
-                    n.name = p.uniqueName(n.name, existing: p.pipeNetworks.map(\.name))
-                    n.defaults = .stock(metric: p.linearUnit.isMetric)
                     n.referenceSurfaceID = p.surfaces.first?.id
-                    p.pipeNetworks.append(n)
+                    p.add(network: n)
                 }
             }
             var msg = "LandXML \(url.lastPathComponent): \(r.points.count) points, \(r.surfaces.count) surfaces, \(r.alignments.count) alignments, \(r.parcels.count) parcels, \(r.pipeNetworks.count) pipe networks."
@@ -161,7 +169,7 @@ final class AppCommands: ObservableObject {
         do {
             let r = try DXFReader.read(url: url)
             document.mutate("Import DXF") { p in
-                if let u = r.unit, p.bounds == nil { p.linearUnit = u }
+                if let u = r.unit, p.bounds == nil { p.setLinearUnit(u) }
                 for l in r.layers where p.layer(named: l.name) == nil { p.layers.append(l) }
                 for e in r.entities { p.ensureLayer(e.layer); p.entities.append(e) }
                 for var s in r.surfaces {
@@ -179,6 +187,53 @@ final class AppCommands: ObservableObject {
         } catch {
             vs.log("DXF import failed: \(error)")
         }
+    }
+
+    func importIFC() {
+        let panel = NSOpenPanel()
+        panel.title = "Import IFC"
+        panel.allowedContentTypes = [UTType(filenameExtension: "ifc") ?? .data]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        importIFC(from: url)
+    }
+
+    /// Reads IfcPipeSegment / IfcDistributionChamberElement geometry into a new
+    /// pipe network, adding the pipe sizes and structure parts it finds to the catalogs.
+    func importIFC(from url: URL) {
+        do {
+            let r = try IFCReader.read(url: url).scaled(to: project.linearUnit)
+            var n = r.network
+            n.name = url.deletingPathExtension().lastPathComponent
+            n.referenceSurfaceID = project.surfaces.first?.id
+            n.referenceAlignmentID = document.contextAlignmentID
+            n.defaultCover = project.linearUnit.isMetric ? 1 : 3
+            document.mutate("Import IFC") { p in p.add(network: n) }
+            currentNetworkID = project.pipeNetworks.last?.id
+            vs.showPipeNetworks = true
+            var msg = "IFC \(url.lastPathComponent) (\(r.schema)): \(r.pipeSegments) pipe segments → \(n.runs.count) run(s), \(r.structures) structure(s); \(r.network.pendingPipeTypes.count) pipe type(s) and \(r.network.pendingStructureTypes.count) structure type(s) added to the catalogs."
+            if !r.skipped.isEmpty { msg += " Skipped \(r.skipped.count) element(s) without readable geometry." }
+            if !r.warnings.isEmpty { msg += " " + r.warnings.joined(separator: " ") }
+            vs.log(msg)
+            document.engine.log(msg)
+            if let id = project.pipeNetworks.last?.id { vs.selection = .pipeNetwork(id) }
+            vs.zoomExtentsRequested += 1
+        } catch {
+            vs.log("IFC import failed: \(error)")
+            document.engine.log("IFC import failed: \(error)")
+        }
+    }
+
+    func exportIFC() {
+        let panel = NSSavePanel()
+        panel.title = "Export Pipe Networks to IFC"
+        panel.allowedContentTypes = [UTType(filenameExtension: "ifc") ?? .data]
+        panel.nameFieldStringValue = "\(project.name).ifc"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try IFCWriter.write(project: project).write(to: url, atomically: true, encoding: .utf8)
+            vs.log("Exported IFC4 to \(url.lastPathComponent): \(project.pipeNetworks.reduce(0) { $0 + $1.runs.count }) pipe runs and \(project.pipeNetworks.reduce(0) { $0 + $1.structures.count }) structures in metres.")
+        } catch { vs.log("Export failed: \(error.localizedDescription)") }
     }
 
     func exportDXF() {
@@ -475,49 +530,64 @@ final class AppCommands: ObservableObject {
 
     // MARK: Pipe networks
 
-    func startPipeNetwork(name: String, surfaceID: UUID?, alignmentID: UUID?, defaults: PipeNetworkDefaults) {
-        let n = PipeNetwork(name: project.uniqueName(name, existing: project.pipeNetworks.map(\.name)), referenceSurfaceID: surfaceID, referenceAlignmentID: alignmentID, defaults: defaults)
+    @discardableResult
+    func createPipeNetwork(name: String, surfaceID: UUID?, alignmentID: UUID?, cover: Double) -> UUID {
+        let n = PipeNetwork(name: project.uniqueName(name, existing: project.pipeNetworks.map(\.name)), referenceSurfaceID: surfaceID, referenceAlignmentID: alignmentID, defaultCover: cover)
         document.mutate("Create Pipe Network") { $0.pipeNetworks.append(n) }
+        currentNetworkID = n.id
         vs.selection = .pipeNetwork(n.id)
-        vs.tool = .pipeLayout(networkID: n.id)
         vs.showPipeNetworks = true
-        vs.log("Pipe Network Layout Tools (Pipes and Structures): click to place structures; each click connects a pipe at ≥ \(defaults.minimumSlope)% with \(defaults.minimumCover) cover. Return finishes, Esc cancels.")
+        vs.log("Pipe network \(n.name) created. PIPERUN draws pipe runs into it, STRUCTURE places structures.")
+        return n.id
     }
 
-    func addStructure(networkID: UUID, at p: Point2D) {
-        guard let n = project.pipeNetwork(id: networkID) else { return }
-        let rim = n.referenceSurfaceID.flatMap { document.surface($0) }.flatMap { document.cache.query(for: $0).elevation(at: p) } ?? n.structures.last?.rimElevation ?? 100
-        var added: PipeStructure? = nil
-        document.mutate("Add Structure") { proj in
-            guard let i = proj.pipeNetworks.firstIndex(where: { $0.id == networkID }) else { return }
-            if let last = proj.pipeNetworks[i].structures.last, last.location.distance(to: p) < 1e-6 { return }
-            added = proj.pipeNetworks[i].appendStructure(at: p, rim: rim)
-        }
-        if let s = added { vs.selection = .structure(network: networkID, structure: s.id) }
+    /// The network new runs and structures go into: the selected one, the
+    /// current one, the last one, or a new "Network - (1)".
+    func targetNetworkID(in p: inout Project) -> UUID {
+        if let id = vs.selection?.networkID, p.pipeNetwork(id: id) != nil { currentNetworkID = id; return id }
+        if let id = currentNetworkID, p.pipeNetwork(id: id) != nil { return id }
+        if let n = p.pipeNetworks.last { currentNetworkID = n.id; return n.id }
+        let n = PipeNetwork(name: p.uniqueName("Network - (1)", existing: p.pipeNetworks.map(\.name)), referenceSurfaceID: p.surfaces.first?.id, referenceAlignmentID: document.contextAlignmentID, defaultCover: p.linearUnit.isMetric ? 1 : 3)
+        p.pipeNetworks.append(n)
+        currentNetworkID = n.id
+        return n.id
     }
 
-    /// Lowers downstream pipes so every pipe falls at least the minimum slope
-    /// (the "Apply Rules" command).
-    func applyPipeRules(networkID: UUID) {
-        document.mutate("Apply Rules") { proj in
-            guard let i = proj.pipeNetworks.firstIndex(where: { $0.id == networkID }) else { return }
-            var n = proj.pipeNetworks[i]
-            for k in n.pipes.indices {
-                let p = n.pipes[k]
-                let len = PipeGeometry.length(p, in: n) ?? 0
-                let minEnd = p.startInvert - len * n.defaults.minimumSlope / 100
-                if n.pipes[k].endInvert > minEnd { n.pipes[k].endInvert = minEnd }
-                // Propagate to pipes starting at the end structure.
-                for j in n.pipes.indices where n.pipes[j].startStructureID == p.endStructureID && n.pipes[j].startInvert > n.pipes[k].endInvert {
-                    n.pipes[j].startInvert = n.pipes[k].endInvert
-                }
-                if let si = n.structures.firstIndex(where: { $0.id == p.endStructureID }), n.structures[si].sumpElevation > n.pipes[k].endInvert - n.defaults.sumpDepth {
-                    n.structures[si].sumpElevation = n.pipes[k].endInvert - n.defaults.sumpDepth
-                }
+    func defaultPipeType() -> PipeType? { project.pipeCatalog.type(id: currentPipeTypeID) ?? project.pipeCatalog.types.first }
+    func defaultStructureType() -> StructureType? { project.structureCatalog.type(id: currentStructureTypeID) ?? project.structureCatalog.types.first }
+
+    /// Invert for a new run vertex: the surface minus the network's cover and
+    /// the pipe's outside height, else the previous invert (flat), else 0.
+    func defaultInvert(network n: PipeNetwork, type t: PipeType, at p: Point2D, previous: Double?) -> Double {
+        let surf = n.referenceSurfaceID.flatMap { document.surface($0) } ?? project.surfaces.first
+        if let s = surf, let z = document.cache.query(for: s).elevation(at: p) { return z - n.defaultCover - t.outerHeight }
+        return previous ?? 0
+    }
+
+    /// Sets every vertex of a run from the surface (invert = surface − cover − outside height).
+    func setRunElevationsFromSurface(networkID: UUID, runID: UUID) {
+        guard let n = project.pipeNetwork(id: networkID), let r = n.run(id: runID), let t = project.pipeCatalog.type(id: r.pipeTypeID) else { return }
+        let surf = n.referenceSurfaceID.flatMap { document.surface($0) } ?? project.surfaces.first
+        guard let s = surf else { vs.log("No surface to take elevations from."); return }
+        let q = document.cache.query(for: s)
+        document.mutate("Inverts from Surface") { p in
+            guard let ni = p.pipeNetworks.firstIndex(where: { $0.id == networkID }), let ri = p.pipeNetworks[ni].runs.firstIndex(where: { $0.id == runID }) else { return }
+            for i in p.pipeNetworks[ni].runs[ri].points.indices {
+                if let z = q.elevation(at: p.pipeNetworks[ni].runs[ri].points[i].plan) { p.pipeNetworks[ni].runs[ri].points[i].z = z - n.defaultCover - t.outerHeight }
             }
-            proj.pipeNetworks[i] = n
         }
-        vs.log("Applied slope and cover rules.")
+        vs.log("Inverts of \(r.name) set from \(s.name) at \(n.defaultCover) cover.")
+    }
+
+    /// Sets a structure's rim from the surface.
+    func setRimFromSurface(networkID: UUID, structureID: UUID) {
+        guard let n = project.pipeNetwork(id: networkID), let st = n.structure(id: structureID) else { return }
+        let surf = n.referenceSurfaceID.flatMap { document.surface($0) } ?? project.surfaces.first
+        guard let s = surf, let z = document.cache.query(for: s).elevation(at: st.location) else { vs.log("No surface elevation at \(st.name)."); return }
+        document.mutate("Rim from Surface") { p in
+            guard let ni = p.pipeNetworks.firstIndex(where: { $0.id == networkID }), let si = p.pipeNetworks[ni].structures.firstIndex(where: { $0.id == structureID }) else { return }
+            p.pipeNetworks[ni].structures[si].rimElevation = z
+        }
     }
 
     // MARK: Generic layout control (Return / Esc)
@@ -550,18 +620,6 @@ final class AppCommands: ObservableObject {
                 }
                 vs.log("Superline created with \(count) vertices. Use Home ▸ Grading to project from it.")
             }
-        case .pipeLayout(let nid):
-            vs.tool = .select
-            if let n = project.pipeNetwork(id: nid) {
-                if n.structures.isEmpty {
-                    document.mutate("Cancel Pipe Network") { $0.pipeNetworks.removeAll { $0.id == nid } }
-                    vs.selection = nil
-                    vs.log("Pipe network cancelled (no structures).")
-                } else {
-                    vs.selection = .pipeNetwork(nid)
-                    vs.log("Pipe network \(n.name): \(n.structures.count) structures, \(n.pipes.count) pipes.")
-                }
-            }
         default:
             vs.tool = .select
         }
@@ -581,10 +639,6 @@ final class AppCommands: ObservableObject {
             document.mutate("Cancel Superline") { p in if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].featureLines.removeAll { $0.id == lid } } }
             vs.selection = nil
             vs.log("Superline cancelled.")
-        case .pipeLayout(let nid):
-            document.mutate("Cancel Pipe Network") { $0.pipeNetworks.removeAll { $0.id == nid } }
-            vs.selection = nil
-            vs.log("Pipe network layout cancelled.")
         default:
             vs.selection = nil
         }
@@ -605,10 +659,6 @@ final class AppCommands: ObservableObject {
         case .featureLineLayout(let sid, let lid, _):
             document.mutate("Remove Vertex") { p in
                 if let i = p.sites.firstIndex(where: { $0.id == sid }), let li = p.sites[i].featureLines.firstIndex(where: { $0.id == lid }), !p.sites[i].featureLines[li].points.isEmpty { p.sites[i].featureLines[li].points.removeLast() }
-            }
-        case .pipeLayout(let nid):
-            document.mutate("Remove Structure") { p in
-                if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }), let last = p.pipeNetworks[i].structures.last { p.pipeNetworks[i].removeStructure(last.id) }
             }
         default: break
         }
@@ -645,7 +695,7 @@ final class AppCommands: ObservableObject {
             case .structure(let nid, let sid):
                 if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeStructure(sid) }
             case .pipe(let nid, let pid):
-                if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].pipes.removeAll { $0.id == pid } }
+                if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeRun(pid) }
             case .entity(let id): p.entities.removeAll { $0.id == id }
             }
         }

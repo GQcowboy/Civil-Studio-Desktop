@@ -87,7 +87,8 @@ final class ProfileNSView: NSView {
         }
         if let doc = document {
             for n in networks(for: a.id, doc: doc) {
-                for s in n.structures { zmin = min(zmin, s.sumpElevation); zmax = max(zmax, s.rimElevation) }
+                for s in n.structures { zmin = min(zmin, n.sumpElevation(of: s, catalog: doc.project.structureCatalog)); zmax = max(zmax, s.rimElevation) }
+                for r in n.runs { for v in r.points { zmin = min(zmin, v.z) } }
             }
         }
         if !zmin.isFinite { zmin = 0; zmax = 10 }
@@ -123,7 +124,7 @@ final class ProfileNSView: NSView {
             drawProfile(ctx, p, fr, selected: selected)
         }
         if doc.viewState.showPipeNetworks {
-            for n in networks(for: aid, doc: doc) { drawNetwork(ctx, n, geometry: g, fr, selection: doc.viewState.selection) }
+            for n in networks(for: aid, doc: doc) { drawNetwork(ctx, n, geometry: g, fr, selection: doc.viewState.selection, doc: doc) }
         }
         if let cid = doc.viewState.selection?.corridorID, let m = doc.corridorModel(cid) {
             // Corridor datum/top at the baseline across stations as dotted lines (ETW elevations).
@@ -232,39 +233,54 @@ final class ProfileNSView: NSView {
         NSAttributedString(string: p.name, attributes: nameAttrs).draw(at: CGPoint(x: min(fr.x(last.station) + 4, fr.plot.maxX - 80), y: fr.y(last.elevation) + 4))
     }
 
-    /// Structures as rim-to-sump boxes and pipes as invert/crown bands,
+    /// Structures as rim-to-sump boxes and pipe runs as invert/crown bands,
     /// projected onto the alignment by station (Civil 3D "Draw Parts in Profile View").
-    private func drawNetwork(_ ctx: CGContext, _ n: PipeNetwork, geometry g: AlignmentGeometry, _ fr: Frame, selection: Selection?) {
-        let so = PipeGeometry.stationOffsets(n, alignment: g)
+    private func drawNetwork(_ ctx: CGContext, _ n: PipeNetwork, geometry g: AlignmentGeometry, _ fr: Frame, selection: Selection?, doc: ProjectDocument) {
+        let proj = doc.project
         let base = NSColor(calibratedRed: 0.4, green: 0.75, blue: 1, alpha: 1)
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: base]
-        for p in n.pipes {
-            guard let a = so[p.startStructureID], let b = so[p.endStructureID] else { continue }
-            let sel: Bool = { if case .pipe(_, let pid) = selection { return pid == p.id } else { return false } }()
-            let x0 = fr.x(a.station), x1 = fr.x(b.station)
-            let path = CGMutablePath()
-            path.move(to: CGPoint(x: x0, y: fr.y(p.startInvert)))
-            path.addLine(to: CGPoint(x: x1, y: fr.y(p.endInvert)))
-            path.addLine(to: CGPoint(x: x1, y: fr.y(p.endCrown)))
-            path.addLine(to: CGPoint(x: x0, y: fr.y(p.startCrown)))
-            path.closeSubpath()
-            ctx.addPath(path)
-            ctx.setFillColor((sel ? NSColor.systemBlue : base).withAlphaComponent(0.25).cgColor)
-            ctx.setStrokeColor((sel ? NSColor.systemBlue : base).cgColor); ctx.setLineWidth(sel ? 2 : 1)
-            ctx.drawPath(using: .fillStroke)
-            if abs(x1 - x0) > 50 {
-                NSAttributedString(string: String(format: "%@ %.2f%%", p.name, PipeGeometry.slopePercent(p, in: n) ?? 0), attributes: attrs).draw(at: CGPoint(x: (x0 + x1) / 2 - 20, y: fr.y((p.startCrown + p.endCrown) / 2) + 3))
+        let selectedRuns = Set(doc.viewState.selectedRefs.compactMap { r -> UUID? in if case .pipeRun(_, let id) = r { return id } else { return nil } })
+        let selectedStructs = Set(doc.viewState.selectedRefs.compactMap { r -> UUID? in if case .structure(_, let id) = r { return id } else { return nil } })
+        for r in n.runs where r.points.count >= 2 {
+            let t = proj.pipeCatalog.type(id: r.pipeTypeID)
+            let rise = t?.insideRise ?? 0.3
+            let color = t.map { ThemeStore.shared.canvas.aci($0.color) } ?? base
+            let sel = selectedRuns.contains(r.id) || { if case .pipe(_, let pid) = selection { return pid == r.id } else { return false } }()
+            let stroke = sel ? NSColor.systemBlue : color
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: stroke]
+            let so = PipeGeometry.stationOffsets(r, alignment: g)
+            let slopes = r.slopes()
+            for i in 1..<r.points.count {
+                guard let a = so[i - 1], let b = so[i] else { continue }
+                let x0 = fr.x(a.station), x1 = fr.x(b.station)
+                let z0 = r.points[i - 1].z, z1 = r.points[i].z
+                let path = CGMutablePath()
+                path.move(to: CGPoint(x: x0, y: fr.y(z0)))
+                path.addLine(to: CGPoint(x: x1, y: fr.y(z1)))
+                path.addLine(to: CGPoint(x: x1, y: fr.y(z1 + rise)))
+                path.addLine(to: CGPoint(x: x0, y: fr.y(z0 + rise)))
+                path.closeSubpath()
+                ctx.addPath(path)
+                ctx.setFillColor(stroke.withAlphaComponent(0.25).cgColor)
+                ctx.setStrokeColor(stroke.cgColor); ctx.setLineWidth(sel ? 2 : 1)
+                ctx.drawPath(using: .fillStroke)
+                if abs(x1 - x0) > 50 {
+                    NSAttributedString(string: String(format: "%@ %@ %.2f%%", r.name, t?.sizeLabel ?? "", slopes[i - 1]), attributes: attrs).draw(at: CGPoint(x: (x0 + x1) / 2 - 20, y: fr.y((z0 + z1) / 2 + rise) + 3))
+                }
             }
         }
         for s in n.structures {
-            guard let st = so[s.id] else { continue }
-            let sel: Bool = { if case .structure(_, let sid) = selection { return sid == s.id } else { return false } }()
-            let half = max(CGFloat(s.diameter / 2) * fr.plot.width / CGFloat(max(fr.staRange.upperBound - fr.staRange.lowerBound, 1)), 2)
-            let rect = CGRect(x: fr.x(st.station) - half, y: fr.y(s.sumpElevation), width: 2 * half, height: fr.y(s.rimElevation) - fr.y(s.sumpElevation))
+            guard let st = g.stationOffset(of: s.location) else { continue }
+            let sel = selectedStructs.contains(s.id) || { if case .structure(_, let sid) = selection { return sid == s.id } else { return false } }()
+            let t = proj.structureCatalog.type(id: s.structureTypeID)
+            let width = t.map { proj.structureCatalog.footprint(of: $0).length } ?? 0.6
+            let sump = n.sumpElevation(of: s, catalog: proj.structureCatalog)
+            let half = max(CGFloat(width / 2) * fr.plot.width / CGFloat(max(fr.staRange.upperBound - fr.staRange.lowerBound, 1)), 2)
+            let rect = CGRect(x: fr.x(st.station) - half, y: fr.y(sump), width: 2 * half, height: fr.y(s.rimElevation) - fr.y(sump))
             ctx.setFillColor(ThemeStore.shared.canvas.profileBackground.cgColor)
             ctx.fill(rect)
             ctx.setStrokeColor((sel ? NSColor.systemBlue : base).cgColor); ctx.setLineWidth(sel ? 2 : 1.2)
             ctx.stroke(rect)
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: sel ? NSColor.systemBlue : base]
             NSAttributedString(string: s.name, attributes: attrs).draw(at: CGPoint(x: rect.minX - 4, y: rect.maxY + 3))
         }
     }

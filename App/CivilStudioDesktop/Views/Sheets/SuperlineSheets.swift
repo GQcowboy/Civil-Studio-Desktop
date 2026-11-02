@@ -8,8 +8,8 @@ import CivilCore
 struct SuperlineElevationEditorSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
-    let siteID: UUID
-    let lineID: UUID
+    /// A superline, or a pipe run whose vertices are inverts.
+    let target: ElevatedRef
     @Environment(\.dismiss) private var dismiss
     @State private var selected: Set<Int> = []
     @State private var increment = 1.0
@@ -30,7 +30,8 @@ struct SuperlineElevationEditorSheet: View {
         var relative: Double?
     }
 
-    private var line: FeatureLine? { document.project.site(id: siteID)?.featureLine(id: lineID) }
+    private var line: FeatureLine? { target.line(in: document.project) }
+    private var isRun: Bool { target.isPipeRun }
 
     private var rows: [Row] {
         guard let fl = line else { return [] }
@@ -46,7 +47,7 @@ struct SuperlineElevationEditorSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Superline Elevation Editor").font(.headline)
+                Text(isRun ? "Pipe Run Elevation Editor" : "Superline Elevation Editor").font(.headline)
                 if let fl = line { Text("— \(fl.name)  (\(fl.points.count) points, length \(String(format: "%.3f", fl.length)))").foregroundStyle(.secondary) }
                 Spacer()
                 Picker("Relative to surface", selection: $relativeSurfaceID) {
@@ -62,7 +63,7 @@ struct SuperlineElevationEditorSheet: View {
                 TableColumn("Station") { r in Text(StationFormatter(unit: document.project.linearUnit).string(for: r.station)).monospacedDigit() }.width(90)
                 TableColumn("Easting") { r in Text(String(format: "%.3f", r.point.x)).monospacedDigit() }.width(96)
                 TableColumn("Northing") { r in Text(String(format: "%.3f", r.point.y)).monospacedDigit() }.width(96)
-                TableColumn("Elevation") { r in
+                TableColumn(isRun ? "Invert" : "Elevation") { r in
                     EditableNumber(value: r.point.z, format: "%.3f") { z in setElevation(r.index, z) }
                 }.width(100)
                 TableColumn("Relative") { r in Text(r.relative.map { String(format: "%+.3f", $0) } ?? "—").monospacedDigit().foregroundStyle(.secondary) }.width(70)
@@ -82,7 +83,7 @@ struct SuperlineElevationEditorSheet: View {
             }
         }
         .padding(16)
-        .frame(minWidth: 1040, minHeight: 500)
+        .frame(minWidth: 1040, minHeight: 600)
     }
 
     private var toolbar: some View {
@@ -140,10 +141,7 @@ struct SuperlineElevationEditorSheet: View {
     private var selectedOrAll: Set<Int>? { selected.isEmpty ? nil : selected }
 
     private func edit(_ name: String, _ change: @escaping (inout FeatureLine) -> Void) {
-        document.mutate(name) { p in
-            guard let si = p.sites.firstIndex(where: { $0.id == siteID }), let li = p.sites[si].featureLines.firstIndex(where: { $0.id == lineID }) else { return }
-            change(&p.sites[si].featureLines[li])
-        }
+        document.mutate(name) { p in target.edit(&p, change) }
     }
 
     private func setElevation(_ i: Int, _ z: Double) {

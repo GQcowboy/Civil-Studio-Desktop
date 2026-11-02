@@ -38,6 +38,15 @@ final class ModelSCNView: SCNView {
     private let root = SCNNode()
     private var cameraNode = SCNNode()
 
+    // Orbit camera (AutoCAD 3DORBIT / wheel conventions): the camera looks at
+    // `target` from `distance` away, turned by yaw (about the vertical) and
+    // pitch (above the horizon).
+    private var target = SCNVector3(0, 0, 0)
+    private(set) var distance: Double = 200
+    private var yaw = Double.pi / 4
+    private var pitch = 0.55
+    private var dragLast: CGPoint?
+
     override init(frame: NSRect, options: [String: Any]? = nil) {
         super.init(frame: frame, options: options)
         setup()
@@ -64,13 +73,98 @@ final class ModelSCNView: SCNView {
         sun.eulerAngles = SCNVector3(-Double.pi / 3, Double.pi / 5, 0)
         s.rootNode.addChildNode(sun)
         scene = s
-        allowsCameraControl = true
-        defaultCameraController.interactionMode = .orbitTurntable
-        defaultCameraController.inertiaEnabled = true
+        allowsCameraControl = false
         autoenablesDefaultLighting = false
         antialiasingMode = .multisampling4X
         pointOfView = cameraNode
+        updateCamera()
     }
+
+    private func updateCamera() {
+        pitch = max(-Double.pi / 2 + 0.02, min(Double.pi / 2 - 0.02, pitch))
+        distance = max(0.5, min(1e6, distance))
+        let dir = SCNVector3(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw))
+        cameraNode.position = SCNVector3(target.x + dir.x * CGFloat(distance), target.y + dir.y * CGFloat(distance), target.z + dir.z * CGFloat(distance))
+        cameraNode.look(at: target, up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
+        cameraNode.camera?.zNear = max(0.05, distance / 1000)
+        cameraNode.camera?.zFar = max(1000, distance * 50)
+    }
+
+    // MARK: Navigation
+    // Wheel zooms toward the point under the cursor (forward = in, 25 % per
+    // notch), middle-drag pans, Shift+middle-drag orbits; left-drag orbits and
+    // ⌥-drag pans for trackpads; pinch zooms.
+
+    override func scrollWheel(with event: NSEvent) {
+        let precise = event.hasPreciseScrollingDeltas
+        let flip: CGFloat = event.isDirectionInvertedFromDevice ? -1 : 1
+        if event.modifierFlags.contains(.command) && precise {
+            pan(dx: event.scrollingDeltaX, dy: -event.scrollingDeltaY); return
+        }
+        let factor: Double
+        if precise {
+            factor = pow(1.004, Double(event.scrollingDeltaY * flip))
+        } else {
+            var notches = Double(event.deltaY * flip)
+            if notches == 0 { notches = event.scrollingDeltaY * flip > 0 ? 1 : (event.scrollingDeltaY * flip < 0 ? -1 : 0) }
+            factor = pow(1.25, max(-4, min(4, notches)))
+        }
+        guard factor != 1 else { return }
+        zoom(by: factor, at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func magnify(with event: NSEvent) {
+        zoom(by: Double(1 + event.magnification), at: convert(event.locationInWindow, from: nil))
+    }
+
+    /// Dolly toward (factor > 1) or away from whatever is under the cursor, so
+    /// the point under the cursor stays put as in AutoCAD.
+    func zoom(by factor: Double, at p: CGPoint) {
+        if factor > 1, let hit = hitTest(p, options: [.ignoreHiddenNodes: true]).first {
+            let h = hit.worldCoordinates
+            let k = CGFloat(1 - 1 / factor)
+            target = SCNVector3(target.x + (h.x - target.x) * k, target.y + (h.y - target.y) * k, target.z + (h.z - target.z) * k)
+        }
+        distance /= factor
+        updateCamera()
+    }
+
+    private func pan(dx: CGFloat, dy: CGFloat) {
+        // Drawing units per pixel at the target's depth.
+        let fov = (cameraNode.camera?.fieldOfView ?? 50) * .pi / 180
+        let unitsPerPixel = 2 * distance * tan(Double(fov) / 2) / Double(max(bounds.height, 1))
+        let right = cameraNode.simdWorldRight, up = cameraNode.simdWorldUp
+        let move = right * Float(-Double(dx) * unitsPerPixel) + up * Float(-Double(dy) * unitsPerPixel)
+        target = SCNVector3(target.x + CGFloat(move.x), target.y + CGFloat(move.y), target.z + CGFloat(move.z))
+        updateCamera()
+    }
+
+    private func orbit(dx: CGFloat, dy: CGFloat) {
+        yaw -= Double(dx) * 0.008
+        pitch += Double(dy) * 0.008
+        updateCamera()
+    }
+
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self); dragLast = convert(event.locationInWindow, from: nil) }
+    override func otherMouseDown(with event: NSEvent) { dragLast = convert(event.locationInWindow, from: nil) }
+    override func mouseUp(with event: NSEvent) { dragLast = nil }
+    override func otherMouseUp(with event: NSEvent) { dragLast = nil }
+
+    override func mouseDragged(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        defer { dragLast = p }
+        guard let last = dragLast else { return }
+        if event.modifierFlags.contains(.option) { pan(dx: p.x - last.x, dy: p.y - last.y) } else { orbit(dx: p.x - last.x, dy: p.y - last.y) }
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        defer { dragLast = p }
+        guard let last = dragLast else { return }
+        if event.modifierFlags.contains(.shift) { orbit(dx: p.x - last.x, dy: p.y - last.y) } else { pan(dx: p.x - last.x, dy: p.y - last.y) }
+    }
+
+    override var acceptsFirstResponder: Bool { true }
 
     // MARK: Coordinate mapping (drawing E,N,Z → SceneKit x, y(up), z)
 
@@ -78,12 +172,47 @@ final class ModelSCNView: SCNView {
         SCNVector3(CGFloat(p.x - origin.x), CGFloat((p.z - origin.z) * exaggeration), CGFloat(-(p.y - origin.y)))
     }
 
+    /// Frames the selected pipe network, run or structure when one is selected
+    /// (they sit under the ground), else the whole model.
     func frameAll() {
-        let d = max(extent, 10)
-        cameraNode.position = SCNVector3(d * 0.9, d * 0.75, d * 0.9)
-        cameraNode.look(at: SCNVector3(0, 0, 0))
-        defaultCameraController.target = SCNVector3(0, 0, 0)
+        var d = max(extent, 10)
+        target = SCNVector3(0, 0, 0)
+        if let doc = document, let sel = doc.viewState.selection {
+            let p = doc.project
+            var b: Bounds2D? = nil
+            var zs: [Double] = []
+            switch sel {
+            case .pipeNetwork(let id):
+                if let n = p.pipeNetwork(id: id) { b = n.bounds; zs = n.runs.flatMap { $0.points.map(\.z) } + n.structures.map(\.rimElevation) }
+            case .pipe(let nid, let rid):
+                if let r = p.pipeNetwork(id: nid)?.run(id: rid) { b = r.bounds; zs = r.points.map(\.z) }
+            case .structure(let nid, let sid):
+                if let n = p.pipeNetwork(id: nid), let st = n.structure(id: sid) { b = Bounds2D(points: [st.location])?.expanded(by: 8); zs = [st.rimElevation, n.sumpElevation(of: st, catalog: p.structureCatalog)] }
+            default: break
+            }
+            if let b, !zs.isEmpty {
+                let ex = doc.viewState.exaggeration3D
+                let zmid = (zs.min()! + zs.max()!) / 2
+                let c = map(Point3D(x: b.center.x, y: b.center.y, z: zmid), exaggeration: ex)
+                target = c
+                d = max(b.width, b.height, (zs.max()! - zs.min()!) * ex, 10)
+            }
+        }
+        // Back off until the full extent fits the narrower field of view.
+        let vfov = (cameraNode.camera?.fieldOfView ?? 50) * .pi / 180
+        let aspect = bounds.height > 0 ? Double(bounds.width / bounds.height) : 1
+        let hfov = 2 * atan(tan(Double(vfov) / 2) * aspect)
+        distance = d * 0.6 / tan(min(Double(vfov), hfov) / 2)
+        yaw = Double.pi / 4
+        pitch = 0.55
+        updateCamera()
     }
+
+    override func layout() {
+        super.layout()
+        if !framedForSize, bounds.width > 0, fingerprint != 0 { framedForSize = true; frameAll() }
+    }
+    private var framedForSize = false
 
     // MARK: Build
 
@@ -92,7 +221,7 @@ final class ModelSCNView: SCNView {
         let vs = doc.viewState
         var h = Hasher()
         h.combine(doc.project)
-        h.combine(vs.exaggeration3D); h.combine(vs.shadeSurfaces3D); h.combine(vs.wireframe3D)
+        h.combine(vs.exaggeration3D); h.combine(vs.shadeSurfaces3D); h.combine(vs.wireframe3D); h.combine(vs.selectedRefs)
         h.combine(vs.showCorridors); h.combine(vs.showParcels); h.combine(vs.showFeatureLines); h.combine(vs.showPipeNetworks); h.combine(vs.showPoints)
         h.combine(doc.derivedSurfaces.count)
         h.combine(ThemeStore.shared.isModelDark)
@@ -114,7 +243,8 @@ final class ModelSCNView: SCNView {
         let zlo = zs.min() ?? 0, zhi = zs.max() ?? 1
 
         for s in project.surfaces {
-            root.addChildNode(surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: nil))
+            // Ground goes see-through when there are pipes to look at underneath.
+            root.addChildNode(surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: nil, translucent: vs.showPipeNetworks && project.pipeNetworks.contains { !$0.runs.isEmpty || !$0.structures.isEmpty }))
         }
         for s in doc.derivedSurfaces {
             let color: NSColor = s.name.hasSuffix("Datum") ? NSColor(calibratedRed: 0.55, green: 0.4, blue: 0.25, alpha: 1) : (s.description.hasPrefix("Grading") ? NSColor(calibratedRed: 0.75, green: 0.65, blue: 0.4, alpha: 1) : NSColor(calibratedWhite: 0.45, alpha: 1))
@@ -173,7 +303,7 @@ final class ModelSCNView: SCNView {
             }
         }
         if vs.showPipeNetworks {
-            for n in project.pipeNetworks { root.addChildNode(networkNode(n, exaggeration: ex, selection: vs.selection)) }
+            for n in project.pipeNetworks { root.addChildNode(networkNode(n, exaggeration: ex, selection: vs.selection, project: project)) }
         }
         if vs.showPoints, !project.points.isEmpty, project.points.count <= 50_000 {
             root.addChildNode(pointsNode(project.points.map(\.location), exaggeration: ex))
@@ -183,7 +313,7 @@ final class ModelSCNView: SCNView {
         if firstBuild { frameAll() }
     }
 
-    private func surfaceNode(_ s: TinSurface, exaggeration: Double, ramp: (Double, Double), shaded: Bool, wireframe: Bool, solid: NSColor?) -> SCNNode {
+    private func surfaceNode(_ s: TinSurface, exaggeration: Double, ramp: (Double, Double), shaded: Bool, wireframe: Bool, solid: NSColor?, translucent: Bool = false) -> SCNNode {
         let node = SCNNode()
         guard !s.triangles.isEmpty else { return node }
         var verts: [SCNVector3] = []
@@ -213,14 +343,23 @@ final class ModelSCNView: SCNView {
         let normalVectors = normals.map { n -> SCNVector3 in let l = simd_length(n); return l > 0 ? SCNVector3(CGFloat(n.x / l), CGFloat(n.y / l), CGFloat(n.z / l)) : SCNVector3(0, 1, 0) }
         let vSource = SCNGeometrySource(vertices: verts)
         let nSource = SCNGeometrySource(normals: normalVectors)
-        let cData = Data(bytes: colors, count: colors.count * MemoryLayout<SCNVector3>.stride)
-        let cSource = SCNGeometrySource(data: cData, semantic: .color, vectorCount: colors.count, usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: MemoryLayout<CGFloat>.size, dataOffset: 0, dataStride: MemoryLayout<SCNVector3>.stride)
+        let cSource: SCNGeometrySource
+        if translucent {
+            // Vertex alpha, so the pipes below show through the ground.
+            let c4 = colors.map { SIMD4<Float>(Float($0.x), Float($0.y), Float($0.z), 0.4) }
+            let cData = Data(bytes: c4, count: c4.count * MemoryLayout<SIMD4<Float>>.stride)
+            cSource = SCNGeometrySource(data: cData, semantic: .color, vectorCount: c4.count, usesFloatComponents: true, componentsPerVector: 4, bytesPerComponent: 4, dataOffset: 0, dataStride: MemoryLayout<SIMD4<Float>>.stride)
+        } else {
+            let cData = Data(bytes: colors, count: colors.count * MemoryLayout<SCNVector3>.stride)
+            cSource = SCNGeometrySource(data: cData, semantic: .color, vectorCount: colors.count, usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: MemoryLayout<CGFloat>.size, dataOffset: 0, dataStride: MemoryLayout<SCNVector3>.stride)
+        }
         if shaded {
             let element = SCNGeometryElement(indices: indices, primitiveType: .triangles)
             let geo = SCNGeometry(sources: [vSource, nSource, cSource], elements: [element])
             let mat = SCNMaterial()
             mat.lightingModel = .lambert
             mat.isDoubleSided = true
+            if translucent { mat.blendMode = .alpha; mat.transparencyMode = .aOne; mat.writesToDepthBuffer = false; node.renderingOrder = 10 }
             mat.diffuse.contents = NSColor.white
             geo.materials = [mat]
             node.addChildNode(SCNNode(geometry: geo))
@@ -296,42 +435,85 @@ final class ModelSCNView: SCNView {
         return SCNNode(geometry: geo)
     }
 
-    private func networkNode(_ n: PipeNetwork, exaggeration: Double, selection: Selection?) -> SCNNode {
+    private func partColor(_ p: StructurePart) -> NSColor {
+        let m = p.material.lowercased()
+        if m.contains("iron") || m.contains("steel") { return NSColor(calibratedWhite: 0.3, alpha: 1) }
+        if m.contains("pvc") || m.contains("hdpe") || m.contains("plastic") { return NSColor(calibratedWhite: 0.92, alpha: 1) }
+        return NSColor(calibratedWhite: 0.7, alpha: 1)
+    }
+
+    /// Pipe runs as true-size cylinders (boxes for box sections) along each
+    /// segment and structures as their catalog parts stacked from the rim.
+    private func networkNode(_ n: PipeNetwork, exaggeration: Double, selection: Selection?, project: Project) -> SCNNode {
         let node = SCNNode()
-        let base = NSColor(calibratedRed: 0.4, green: 0.75, blue: 1, alpha: 1)
+        let refs = document?.viewState.selectedRefs ?? []
+        let selectedRuns = Set(refs.compactMap { r -> UUID? in if case .pipeRun(_, let id) = r { return id } else { return nil } })
+        let selectedStructs = Set(refs.compactMap { r -> UUID? in if case .structure(_, let id) = r { return id } else { return nil } })
         for s in n.structures {
-            let sel: Bool = { if case .structure(_, let sid) = selection { return sid == s.id } else { return false } }()
-            let h = max(s.depth, 0.1) * exaggeration
-            let cyl = SCNCylinder(radius: CGFloat(max(s.diameter / 2, 0.05)), height: CGFloat(h))
-            cyl.firstMaterial?.diffuse.contents = sel ? NSColor.systemBlue : NSColor(calibratedWhite: 0.7, alpha: 1)
-            let sn = SCNNode(geometry: cyl)
-            sn.position = map(Point3D(x: s.location.x, y: s.location.y, z: (s.rimElevation + s.sumpElevation) / 2), exaggeration: exaggeration)
-            node.addChildNode(sn)
-        }
-        for p in n.pipes {
-            guard let a = n.structure(id: p.startStructureID), let b = n.structure(id: p.endStructureID) else { continue }
-            let sel: Bool = { if case .pipe(_, let pid) = selection { return pid == p.id } else { return false } }()
-            let pa = map(Point3D(x: a.location.x, y: a.location.y, z: p.startInvert + p.innerDiameter / 2), exaggeration: exaggeration)
-            let pb = map(Point3D(x: b.location.x, y: b.location.y, z: p.endInvert + p.innerDiameter / 2), exaggeration: exaggeration)
-            let dx = pb.x - pa.x, dy = pb.y - pa.y, dz = pb.z - pa.z
-            let len = (dx * dx + dy * dy + dz * dz).squareRoot()
-            guard len > 0 else { continue }
-            let cyl = SCNCylinder(radius: CGFloat(max(p.outerDiameter / 2, 0.03)), height: len)
-            cyl.firstMaterial?.diffuse.contents = sel ? NSColor.systemBlue : base
-            let pn = SCNNode(geometry: cyl)
-            pn.position = SCNVector3((pa.x + pb.x) / 2, (pa.y + pb.y) / 2, (pa.z + pb.z) / 2)
-            // Cylinder axis is Y; rotate it onto the pipe direction.
-            let dir = simd_normalize(SIMD3<Float>(Float(dx), Float(dy), Float(dz)))
-            let up = SIMD3<Float>(0, 1, 0)
-            let axis = simd_cross(up, dir)
-            let dot = simd_dot(up, dir)
-            if simd_length(axis) > 1e-6 {
-                let q = simd_quatf(angle: acos(max(-1, min(1, dot))), axis: simd_normalize(axis))
-                pn.simdOrientation = q
-            } else if dot < 0 {
-                pn.eulerAngles = SCNVector3(Double.pi, 0, 0)
+            guard let t = project.structureCatalog.type(id: s.structureTypeID) else { continue }
+            let sel = selectedStructs.contains(s.id) || { if case .structure(_, let sid) = selection { return sid == s.id } else { return false } }()
+            let sump = n.sumpElevation(of: s, catalog: project.structureCatalog)
+            let sNode = SCNNode()
+            for placed in project.structureCatalog.stack(t, rim: s.rimElevation, sump: sump) {
+                let p = placed.part
+                let h = CGFloat(max(placed.height, 0.01) * exaggeration)
+                let geo: SCNGeometry
+                switch p.shape {
+                case .box, .slab, .grate: geo = SCNBox(width: CGFloat(p.length), height: h, length: CGFloat(p.width), chamferRadius: 0)
+                case .cylinder, .frameAndCover: geo = SCNCylinder(radius: CGFloat(p.length / 2), height: h)
+                case .cone: geo = SCNCone(topRadius: CGFloat(p.topDiameter / 2), bottomRadius: CGFloat(p.length / 2), height: h)
+                }
+                let mat = SCNMaterial()
+                mat.diffuse.contents = sel ? NSColor.systemBlue : partColor(p)
+                geo.materials = [mat]
+                let pn = SCNNode(geometry: geo)
+                let mid = (placed.top + placed.bottom) / 2
+                pn.position = SCNVector3(CGFloat(placed.placement.offsetX), CGFloat((mid - origin.z) * exaggeration), CGFloat(-placed.placement.offsetY))
+                pn.eulerAngles.y = CGFloat(placed.placement.rotation * .pi / 180)
+                sNode.addChildNode(pn)
             }
-            node.addChildNode(pn)
+            sNode.position = SCNVector3(CGFloat(s.location.x - origin.x), 0, CGFloat(-(s.location.y - origin.y)))
+            sNode.eulerAngles.y = CGFloat(s.rotation * .pi / 180)
+            node.addChildNode(sNode)
+        }
+        for r in n.runs where r.points.count >= 2 {
+            guard let t = project.pipeCatalog.type(id: r.pipeTypeID) else { continue }
+            let sel = selectedRuns.contains(r.id) || { if case .pipe(_, let pid) = selection { return pid == r.id } else { return false } }()
+            let color = sel ? NSColor.systemBlue : CodeColors.aci(t.color)
+            let centre = t.insideRise / 2
+            for i in 1..<r.points.count {
+                let a = r.points[i - 1], b = r.points[i]
+                let pa = map(Point3D(x: a.x, y: a.y, z: a.z + centre), exaggeration: exaggeration)
+                let pb = map(Point3D(x: b.x, y: b.y, z: b.z + centre), exaggeration: exaggeration)
+                let dx = pb.x - pa.x, dy = pb.y - pa.y, dz = pb.z - pa.z
+                let len = (dx * dx + dy * dy + dz * dz).squareRoot()
+                guard len > 0 else { continue }
+                let geo: SCNGeometry = t.shape == .rectangular
+                    ? SCNBox(width: CGFloat(t.outerDiameter), height: len, length: CGFloat(t.outerHeight), chamferRadius: 0)
+                    : SCNCylinder(radius: CGFloat(max(t.outerDiameter / 2, 0.01)), height: len)
+                geo.firstMaterial?.diffuse.contents = color
+                let pn = SCNNode(geometry: geo)
+                pn.position = SCNVector3((pa.x + pb.x) / 2, (pa.y + pb.y) / 2, (pa.z + pb.z) / 2)
+                let dir = simd_normalize(SIMD3<Float>(Float(dx), Float(dy), Float(dz)))
+                let up = SIMD3<Float>(0, 1, 0)
+                let axis = simd_cross(up, dir)
+                let dot = simd_dot(up, dir)
+                if simd_length(axis) > 1e-6 {
+                    pn.simdOrientation = simd_quatf(angle: acos(max(-1, min(1, dot))), axis: simd_normalize(axis))
+                } else if dot < 0 {
+                    pn.eulerAngles = SCNVector3(Double.pi, 0, 0)
+                }
+                node.addChildNode(pn)
+            }
+            if t.shape == .circular, r.points.count > 2 {
+                for v in r.points.dropFirst().dropLast() {
+                    let sph = SCNSphere(radius: CGFloat(max(t.outerDiameter / 2, 0.01)))
+                    sph.firstMaterial?.diffuse.contents = color
+                    let jn = SCNNode(geometry: sph)
+                    jn.position = map(Point3D(x: v.x, y: v.y, z: v.z + centre), exaggeration: exaggeration)
+                    node.addChildNode(jn)
+                }
+            }
         }
         return node
     }

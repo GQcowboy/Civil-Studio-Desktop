@@ -73,11 +73,11 @@ struct InspectorView: View {
             if let i = document.networkIndex(id) { PipeNetworkEditor(document: document, viewState: viewState, commands: commands, index: i) }
         case .structure(let nid, let sid):
             if let ni = document.networkIndex(nid), let si = document.project.pipeNetworks[ni].structures.firstIndex(where: { $0.id == sid }) {
-                StructureEditor(document: document, viewState: viewState, networkIndex: ni, structureIndex: si)
+                StructureEditor(document: document, viewState: viewState, commands: commands, networkIndex: ni, structureIndex: si)
             }
         case .pipe(let nid, let pid):
-            if let ni = document.networkIndex(nid), let pi = document.project.pipeNetworks[ni].pipes.firstIndex(where: { $0.id == pid }) {
-                PipeEditor(document: document, viewState: viewState, networkIndex: ni, pipeIndex: pi)
+            if let ni = document.networkIndex(nid), let ri = document.project.pipeNetworks[ni].runs.firstIndex(where: { $0.id == pid }) {
+                PipeRunEditor(document: document, viewState: viewState, commands: commands, networkIndex: ni, runIndex: ri)
             }
         }
     }

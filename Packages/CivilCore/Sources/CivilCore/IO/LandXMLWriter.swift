@@ -113,23 +113,57 @@ public enum LandXMLWriter {
         if !project.pipeNetworks.isEmpty {
             x += "  <PipeNetworks>\n"
             for n in project.pipeNetworks {
-                x += "    <PipeNetwork name=\"\(esc(n.name))\" pipeNetType=\"storm\"\(n.description.isEmpty ? "" : " desc=\"\(esc(n.description))\"")>\n      <Structs>\n"
-                for s in n.structures {
-                    x += "        <Struct name=\"\(esc(s.name))\" elevRim=\"\(f(s.rimElevation))\" elevSump=\"\(f(s.sumpElevation))\">\n          <Center>\(f(s.location.northing)) \(f(s.location.easting))</Center>\n"
-                    if s.kind != .null {
-                        if s.kind == .catchBasin { x += "          <RectStruct length=\"\(f(s.diameter))\" width=\"\(f(s.diameter))\"></RectStruct>\n" }
-                        else { x += "          <CircStruct diameter=\"\(f(s.diameter))\"></CircStruct>\n" }
+                // LandXML pipes join structures, so each run vertex becomes a
+                // Struct: the placed structure there, or a null "node" at a bend.
+                struct Node { var name: String; var location: Point2D; var rim: Double; var sump: Double; var structure: NetworkStructure?; var inverts: [(elev: Double, dir: String, pipe: String)] = [] }
+                var nodes: [Node] = []
+                func nodeIndex(at p: Point2D, invert: Double) -> Int {
+                    if let i = nodes.firstIndex(where: { $0.location.distance(to: p) <= PipeNetwork.connectionTolerance }) { return i }
+                    if let s = n.structure(at: p) {
+                        nodes.append(Node(name: s.name, location: s.location, rim: s.rimElevation, sump: n.sumpElevation(of: s, catalog: project.structureCatalog), structure: s))
+                    } else {
+                        nodes.append(Node(name: "Node - (\(nodes.count + 1))", location: p, rim: invert + 1, sump: invert, structure: nil))
                     }
-                    for p in n.pipes where p.startStructureID == s.id { x += "          <Invert elev=\"\(f(p.startInvert))\" flowDir=\"out\" refPipe=\"\(esc(p.name))\"></Invert>\n" }
-                    for p in n.pipes where p.endStructureID == s.id { x += "          <Invert elev=\"\(f(p.endInvert))\" flowDir=\"in\" refPipe=\"\(esc(p.name))\"></Invert>\n" }
+                    return nodes.count - 1
+                }
+                struct Seg { var name: String; var a: Int; var b: Int; var type: PipeType?; var length: Double; var slope: Double }
+                var segs: [Seg] = []
+                for r in n.runs where r.points.count >= 2 {
+                    let t = project.pipeCatalog.type(id: r.pipeTypeID)
+                    let slopes = r.slopes()
+                    for i in 1..<r.points.count {
+                        let a = nodeIndex(at: r.points[i - 1].plan, invert: r.points[i - 1].z)
+                        let b = nodeIndex(at: r.points[i].plan, invert: r.points[i].z)
+                        let name = r.points.count == 2 ? r.name : "\(r.name)-\(i)"
+                        nodes[a].inverts.append((r.points[i - 1].z, "out", name))
+                        nodes[b].inverts.append((r.points[i].z, "in", name))
+                        segs.append(Seg(name: name, a: a, b: b, type: t, length: r.points[i - 1].plan.distance(to: r.points[i].plan), slope: slopes[i - 1]))
+                    }
+                }
+                for s in n.structures where !nodes.contains(where: { $0.structure?.id == s.id }) {
+                    nodes.append(Node(name: s.name, location: s.location, rim: s.rimElevation, sump: n.sumpElevation(of: s, catalog: project.structureCatalog), structure: s))
+                }
+                x += "    <PipeNetwork name=\"\(esc(n.name))\" pipeNetType=\"storm\"\(n.description.isEmpty ? "" : " desc=\"\(esc(n.description))\"")>\n      <Structs>\n"
+                for nd in nodes {
+                    x += "        <Struct name=\"\(esc(nd.name))\" elevRim=\"\(f(nd.rim))\" elevSump=\"\(f(nd.sump))\">\n          <Center>\(f(nd.location.northing)) \(f(nd.location.easting))</Center>\n"
+                    if let s = nd.structure, let t = project.structureCatalog.type(id: s.structureTypeID), t.category != .null {
+                        let fp = project.structureCatalog.footprint(of: t)
+                        if fp.round { x += "          <CircStruct diameter=\"\(f(fp.length))\"></CircStruct>\n" }
+                        else { x += "          <RectStruct length=\"\(f(fp.length))\" width=\"\(f(fp.width))\"></RectStruct>\n" }
+                    }
+                    for inv in nd.inverts { x += "          <Invert elev=\"\(f(inv.elev))\" flowDir=\"\(inv.dir)\" refPipe=\"\(esc(inv.pipe))\"></Invert>\n" }
                     x += "        </Struct>\n"
                 }
                 x += "      </Structs>\n      <Pipes>\n"
-                for p in n.pipes {
-                    guard let a = n.structure(id: p.startStructureID), let b = n.structure(id: p.endStructureID) else { continue }
-                    let len = PipeGeometry.length(p, in: n) ?? 0
-                    let slope = PipeGeometry.slopePercent(p, in: n) ?? 0
-                    x += "        <Pipe name=\"\(esc(p.name))\" refStart=\"\(esc(a.name))\" refEnd=\"\(esc(b.name))\" length=\"\(f(len))\" slope=\"\(f(slope))\">\n          <CircPipe diameter=\"\(f(p.innerDiameter))\" thickness=\"\(f(p.wallThickness))\" material=\"\(esc(p.material))\"></CircPipe>\n        </Pipe>\n"
+                for sg in segs {
+                    x += "        <Pipe name=\"\(esc(sg.name))\" refStart=\"\(esc(nodes[sg.a].name))\" refEnd=\"\(esc(nodes[sg.b].name))\" length=\"\(f(sg.length))\" slope=\"\(f(sg.slope))\">\n"
+                    let d = sg.type?.innerDiameter ?? 0.3, th = sg.type?.wallThickness ?? 0.03, mat = sg.type?.material ?? "Concrete"
+                    switch sg.type?.shape ?? .circular {
+                    case .circular: x += "          <CircPipe diameter=\"\(f(d))\" thickness=\"\(f(th))\" material=\"\(esc(mat))\"></CircPipe>\n"
+                    case .rectangular: x += "          <RectPipe width=\"\(f(d))\" height=\"\(f(sg.type!.innerHeight))\" thickness=\"\(f(th))\" material=\"\(esc(mat))\"></RectPipe>\n"
+                    case .elliptical: x += "          <ElliPipe span=\"\(f(d))\" rise=\"\(f(sg.type!.innerHeight))\" thickness=\"\(f(th))\" material=\"\(esc(mat))\"></ElliPipe>\n"
+                    }
+                    x += "        </Pipe>\n"
                 }
                 x += "      </Pipes>\n    </PipeNetwork>\n"
             }

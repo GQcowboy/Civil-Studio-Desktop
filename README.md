@@ -36,8 +36,8 @@ layout profile (daylighting to the surface, Top/Datum surfaces, Compute
 Materials), Parcels and Superlines (Civil 3D's feature lines) by picking
 vertices or converting lines, arcs and polylines (Create Superlines from
 Objects: site, name, erase originals, elevations from a surface or a value,
-intermediate grade breaks, weeding), a Grading from a superline, and a Pipe
-Network by placing structures. The Superline Elevation Editor (Modify ▸ Edit
+intermediate grade breaks, weeding), a Grading from a superline, and Pipe
+Networks drawn as pipe runs (see below). The Superline Elevation Editor (Modify ▸ Edit
 Elevations, the properties panel or the Toolspace context menu) is the
 Civil 3D panorama: station, elevation, length, grade ahead/back per vertex,
 editable in place, with raise/lower, increments, flatten, insert/delete
@@ -66,7 +66,9 @@ the grips; F3 toggles object snaps, F8 ortho, F12 dynamic input; ⌥-drag or
 middle-drag pans. The mouse wheel zooms 25 % per notch about the cursor,
 forward = in whatever the system's natural-scrolling setting; a trackpad or
 Magic Mouse swipe zooms too (View ▸ Navigation switches it to pan, and ⌘-scroll
-does the other one), and pinch always zooms. The OSNAP button in the status bar opens the running
+does the other one), and pinch always zooms. The 3D model view follows the
+same wheel rules and zooms toward the point under the cursor; middle-drag pans,
+Shift+middle-drag (or a plain drag) orbits, ⌥-drag pans. The OSNAP button in the status bar opens the running
 snap-mode menu, and Shift+right-click in the drawing pops up the object snap
 override menu for a one-shot snap on the next point. Measure (MEASUREGEOM,
 alias MEA; Analyze ▸ Inquiry and CAD ▸ Inquiry) measures distances along a
@@ -136,20 +138,75 @@ Packages/CivilCore/.build/release/civilstudio build-sample demo.civilstudio -o d
 `build-sample` adds a Basic Road assembly, a corridor, four parcels, a graded
 building pad and a storm network (plus a few plain entities) to a drawing that
 has a surface and an alignment; `info` then prints corridor and grading
-volumes, pipe slopes and the entity/layer counts. `export-dxf <in> -o out.dxf
-[--surfaces]` and `import-dxf <in.dxf> [-o out.civilstudio]` convert to and
-from DXF.
+volumes, pipe runs and structures and the entity/layer counts. `export-dxf <in>
+-o out.dxf [--surfaces]` and `import-dxf <in.dxf> [-o out.civilstudio]` convert
+to and from DXF; `import-ifc <in.ifc> [-o out]` and `export-ifc <in> -o out.ifc`
+do the same for pipe networks.
+
+## Pipe networks
+
+Pipe networks work the way you draw them, not the way Civil 3D's structure-to-
+structure layout does. A **pipe run** is a 3D polyline like a superline: `PIPERUN`
+(Home ▸ Draw Pipe Run) picks vertices in plan like PLINE, each vertex gets its
+invert from the reference surface minus the network's cover (or stays flat),
+and the inverts are then edited in the Pipe Run Elevation Editor (the same
+panorama as superlines: station, invert, grade ahead/back, insert/delete
+elevation point, raise/lower, flatten, elevations from surface), with `QEE`,
+`RAISELOWER`, `SETGRADE`, the properties panel or the vertex grips.
+`INSERTNODE` adds a vertex on a run where you click; `PIPERUNFROMOBJECTS`
+turns lines, polylines and superlines into runs.
+
+What a run *is* comes from the **Pipe Catalog** (`PIPECATALOG`, Analyze ▸ Pipe
+Networks, Toolspace Settings): service (storm, sanitary, water, fire, gas…),
+material, circular/rectangular/elliptical, nominal size, inside size, wall
+thickness, Manning n, colour and unit cost. A 2" water line is drawn as a 2"
+pipe: plan shows the outside edges at true width (dashed centreline, flow
+arrow, size and slope label), 3D shows a true-diameter cylinder, and the
+profile view shows the invert/crown band. The stock catalog has storm RCP and
+HDPE, sanitary PVC, water PVC and DIP, fire DIP and gas PE sizes in the drawing's
+units; add, duplicate or edit types freely.
+
+Structures come from the **Structure Catalog** (`STRUCTURECATALOG`), which has
+a parts builder and a structure builder. A part is a box, cylinder, cone, slab,
+grate or frame-and-cover with outside dimensions, wall thickness and material;
+a structure is a group of parts stacked from the rim down (a catch basin is a
+20" grate on a 24×24 box on a base slab; a manhole is a frame and cover, an
+eccentric cone, a riser and a base), with the part marked *stretches* growing
+to reach the sump, a sump depth below the lowest invert, and per-part plan
+offsets and rotation for eccentric cones or side inlets. The sheet previews
+the stack in elevation and plan. `STRUCTURE` (Home ▸ Place Structure) places
+the current structure type: on a run it snaps to the vertex under the cursor
+or inserts a node there, takes its rim from the surface and faces along the
+pipe; the properties panel lists its parts with elevations and its
+connections (run, in/out/through, invert, entrance angle relative to the
+structure's rotation, bearing), with the inverts editable in place. Moving a
+structure drags the run vertices on it and vice versa.
+
+`TAKEOFF` (Analyze ▸ Takeoff) reports pipe length by type (plan and slope
+length, runs, cost) and structures by type with their parts and total riser
+height, with Copy/Save as CSV. Networks save in the drawing (format 4; format 3
+structure-to-structure networks migrate into runs and catalog types), round
+trip through LandXML (bends become null-structure nodes), and export to
+**IFC4** (Insert/Output ▸ IFC): each run segment is an IfcPipeSegment with a
+hollow circular or rectangular profile, each structure an
+IfcDistributionChamberElement built from its parts, georeferenced with
+IfcMapConversion and tagged with property sets. IFC import reads
+IfcPipeSegment/IfcPipeFitting extrusions and swept-disk solids (Revit-style)
+and IfcDistributionChamberElement solids, with units, map conversion, mapped
+items and materials, so larger pipe parts (fire or water mains) from other
+BIM tools arrive as runs, pipe types and structure parts in the catalogs.
 
 ## Headless UI check
 
 Set `CIVILSTUDIO_SNAPSHOT=/path/out.png` (and optionally
-`CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe`,
+`CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe|structure`,
 `CIVILSTUDIO_SNAPSHOT_LAYOUT=plan|planAndModel|model`, `CIVILSTUDIO_SNAPSHOT_TAB=home|view|…`,
-`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
+`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings|pipeRunElevations|pipeCatalog|structureCatalog|takeoff` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_IMPORT=file.xml|.dxf|.ifc`, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
 document path; it renders the window (compositing the SceneKit view) to the
 PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
 first (one entry per line, blank line = Return, `@pick x,y` picks an object,
-`@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad)
+`@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
+`@wheel3d` does the same in the 3D model view)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so
 drawing and editing commands can be verified without a mouse:
 
@@ -168,10 +225,14 @@ with parabolic curves, sample lines and sections, grid volumes.
 Second slice: assemblies with stock subassemblies, corridors (feature lines,
 Top/Datum surfaces, average-end-area earthwork), sites with parcels (segment
 bearings, reports), feature lines with an elevation editor, grading criteria
-and grading-group surfaces with volumes, gravity pipe networks (layout tools,
-rules, profile projection, Manning capacity), LandXML parcels and pipe
-networks, and a SceneKit 3D model view with elevation shading. Corridor and
-grading surfaces are derived objects that rebuild automatically.
+and grading-group surfaces with volumes, gravity pipe networks, LandXML
+parcels and pipe networks, and a SceneKit 3D model view with elevation
+shading. Corridor and grading surfaces are derived objects that rebuild
+automatically.
+
+Fourth slice: pipe networks redone as pipe runs with a Pipe Catalog, a
+Structure Catalog with a parts builder, structure connections, takeoff, and
+IFC4 in/out (see Pipe networks above).
 
 Third slice: the AutoCAD command layer. Command line with prompts, options,
 aliases and autocomplete; drawing commands (LINE, PLINE with arcs, CIRCLE,

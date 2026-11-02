@@ -94,6 +94,11 @@ public final class LandXMLReader: NSObject, XMLParserDelegate {
     private var pipeDiameter: Double?
     private var pipeThickness: Double?
     private var pipeMaterial: String?
+    private var pipeShape: PipeType.Shape = .circular
+    private var pipeHeight: Double?
+    private var legacyStructs: [(id: UUID, name: String, kind: String, location: Point2D, rim: Double, sump: Double)] = []
+    private var legacyPipes: [(id: UUID, name: String, start: UUID, end: UUID, innerDiameter: Double, wall: Double, startInvert: Double, endInvert: Double, material: String)] = []
+    private var structKind = "Null Structure"
 
     private func finish() {}
 
@@ -136,28 +141,30 @@ public final class LandXMLReader: NSObject, XMLParserDelegate {
             inParcel = true
         case "PipeNetwork":
             network = PipeNetwork(name: attributes["name"] ?? "Network", description: attributes["desc"] ?? "")
-            structNames = [:]; pendingInverts = []
+            structNames = [:]; pendingInverts = []; legacyStructs = []; legacyPipes = []
         case "Struct":
             structName = attributes["name"] ?? "Structure"
             structAttrs = attributes
-            structCenter = nil; structDiameter = nil; structInverts = []
-        case "CircStruct": structDiameter = Double(attributes["diameter"] ?? "")
+            structCenter = nil; structDiameter = nil; structInverts = []; structKind = "Null Structure"
+        case "CircStruct": structDiameter = Double(attributes["diameter"] ?? ""); structKind = "Concentric Cylindrical Structure"
         case "RectStruct":
-            structDiameter = Double(attributes["length"] ?? attributes["width"] ?? "")
+            structDiameter = Double(attributes["length"] ?? attributes["width"] ?? ""); structKind = "Rectangular Structure"
         case "Invert":
             if let e = Double(attributes["elev"] ?? ""), let ref = attributes["refPipe"] { structInverts.append((ref, e)) }
         case "Pipe":
             pipeName = attributes["name"] ?? "Pipe"
             pipeAttrs = attributes
-            pipeDiameter = nil; pipeThickness = nil; pipeMaterial = nil
+            pipeDiameter = nil; pipeThickness = nil; pipeMaterial = nil; pipeShape = .circular; pipeHeight = nil
         case "CircPipe":
             pipeDiameter = Double(attributes["diameter"] ?? "")
             pipeThickness = Double(attributes["thickness"] ?? "")
             pipeMaterial = attributes["material"]
         case "RectPipe", "EggPipe", "ElliPipe":
-            pipeDiameter = Double(attributes["height"] ?? attributes["width"] ?? "")
+            pipeDiameter = Double(attributes["width"] ?? attributes["height"] ?? "")
+            pipeHeight = Double(attributes["height"] ?? attributes["width"] ?? "")
             pipeThickness = Double(attributes["thickness"] ?? "")
             pipeMaterial = attributes["material"]
+            pipeShape = elementName == "RectPipe" ? .rectangular : .elliptical
         default: break
         }
     }
@@ -256,30 +263,32 @@ public final class LandXMLReader: NSObject, XMLParserDelegate {
                 result.warnings.append("Parcel \(parcelName) has fewer than 3 vertices; skipped.")
             }
         case "Struct":
-            if var net = network, let c = structCenter {
+            if network != nil, let c = structCenter {
                 let rim = Double(structAttrs["elevRim"] ?? "") ?? 0
                 let sump = Double(structAttrs["elevSump"] ?? "") ?? rim - 2
-                let st = PipeStructure(name: structName, kind: structDiameter == nil ? .null : .manhole, location: c, rimElevation: rim, sumpElevation: sump, diameter: structDiameter ?? net.defaults.structureDiameter)
-                net.structures.append(st)
-                structNames[structName] = st.id
-                for inv in structInverts { pendingInverts.append((st.id, inv.pipe, inv.elev)) }
-                network = net
+                let id = UUID()
+                legacyStructs.append((id, structName, structKind, c, rim, sump))
+                structNames[structName] = id
+                for inv in structInverts { pendingInverts.append((id, inv.pipe, inv.elev)) }
             }
         case "Pipe":
-            if var net = network, let rs = pipeAttrs["refStart"], let re = pipeAttrs["refEnd"], let sid = structNames[rs], let eid = structNames[re] {
-                let d = pipeDiameter ?? net.defaults.pipeDiameter
-                var pipe = Pipe(name: pipeName, startStructureID: sid, endStructureID: eid, innerDiameter: d, wallThickness: pipeThickness ?? net.defaults.wallThickness, startInvert: 0, endInvert: 0, material: pipeMaterial ?? net.defaults.material)
+            if network != nil, let rs = pipeAttrs["refStart"], let re = pipeAttrs["refEnd"], let sid = structNames[rs], let eid = structNames[re] {
+                let d = pipeDiameter ?? 0.3
                 let invs = pendingInverts.filter { $0.pipe == pipeName }
-                let a = net.structure(id: sid)!, b = net.structure(id: eid)!
-                pipe.startInvert = invs.first { $0.structure == sid }?.elev ?? (a.sumpElevation + net.defaults.sumpDepth)
-                pipe.endInvert = invs.first { $0.structure == eid }?.elev ?? (b.sumpElevation + net.defaults.sumpDepth)
-                net.pipes.append(pipe)
-                network = net
+                let a = legacyStructs.first { $0.id == sid }!, b = legacyStructs.first { $0.id == eid }!
+                let si = invs.first { $0.structure == sid }?.elev ?? a.sump
+                let ei = invs.first { $0.structure == eid }?.elev ?? b.sump
+                legacyPipes.append((UUID(), pipeName, sid, eid, d, pipeThickness ?? d * 0.1, si, ei, pipeMaterial ?? "Concrete"))
+                if pipeShape != .circular { result.warnings.append("Pipe \(pipeName): \(pipeShape.rawValue) section imported as circular of its width.") }
             } else if network != nil {
                 result.warnings.append("Pipe \(pipeName) references unknown structures; skipped.")
             }
         case "PipeNetwork":
-            if let net = network { result.pipeNetworks.append(net) }
+            if var net = network {
+                let m = PipeNetwork.migrate(structures: legacyStructs, pipes: legacyPipes)
+                net.runs = m.runs; net.structures = m.structures; net.pendingPipeTypes = m.types
+                result.pipeNetworks.append(net)
+            }
             network = nil
         case "PI":
             if parent == "Curve" { curvePI = point2(text) } else if parent == "Spiral" { spiralPI = point2(text) }

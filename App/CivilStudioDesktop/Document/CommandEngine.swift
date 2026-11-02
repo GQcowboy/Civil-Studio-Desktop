@@ -12,6 +12,7 @@ enum EntityRef: Hashable {
     case featureLine(site: UUID, line: UUID)
     case alignment(UUID)
     case structure(network: UUID, structure: UUID)
+    case pipeRun(network: UUID, run: UUID)
 
     var drawingID: UUID? { if case .drawing(let id) = self { return id } else { return nil } }
 
@@ -24,6 +25,7 @@ enum EntityRef: Hashable {
         case .featureLine(let s, let l): return .featureLine(site: s, line: l)
         case .alignment(let id): return .alignment(id)
         case .structure(let n, let s): return .structure(network: n, structure: s)
+        case .pipeRun(let n, let r): return .pipe(network: n, pipe: r)
         }
     }
 
@@ -35,6 +37,7 @@ enum EntityRef: Hashable {
         case .featureLine(let s, let l): self = .featureLine(site: s, line: l)
         case .alignment(let id): self = .alignment(id)
         case .structure(let n, let s): self = .structure(network: n, structure: s)
+        case .pipe(let n, let r): self = .pipeRun(network: n, run: r)
         default: return nil
         }
     }
@@ -373,6 +376,7 @@ final class CommandEngine: ObservableObject {
         DistCommand.self, AreaCommand.self, IDCommand.self, ListCommand.self, MeasureGeomCommand.self,
         LayerCommand.self, LayerCLICommand.self, LayOnCommand.self, LayThwCommand.self, LayUnisoCommand.self, LayMcurCommand.self, LayOffCommand.self, LayIsoCommand.self, LayFrzCommand.self, LayLckCommand.self, LayUlkCommand.self, LayCurCommand.self, LayMchCommand.self, LayDelCommand.self,
         ZoomCommand.self, PanCommand.self, RegenCommand.self, UndoCommand.self, RedoCommand.self, SelectCommand.self, PropertiesCommand.self, OsnapCommand.self, OrthoCommand.self, HelpCommand.self, QuickElevationEditCommand.self, ElevationsFromSurfaceCommand.self, RaiseLowerCommand.self, SetGradeCommand.self, FeatureLineFromObjectsCommand.self, ParcelFromObjectsCommand.self, AlignmentFromObjectsCommand.self,
+        PipeRunCommand.self, PlaceStructureCommand.self, InsertNodeCommand.self, PipeRunFromObjectsCommand.self, PipeCatalogCommand.self, StructureCatalogCommand.self, TakeoffCommand.self,
     ]
 
     static func commandType(named raw: String) -> CadCommand.Type? {
@@ -599,7 +603,7 @@ final class CommandEngine: ObservableObject {
         out += p.points.map { .cogoPoint($0.id) }
         for s in p.sites { out += s.parcels.map { .parcel(site: s.id, parcel: $0.id) }; out += s.featureLines.map { .featureLine(site: s.id, line: $0.id) } }
         out += p.alignments.map { .alignment($0.id) }
-        for n in p.pipeNetworks { out += n.structures.map { .structure(network: n.id, structure: $0.id) } }
+        for n in p.pipeNetworks { out += n.structures.map { .structure(network: n.id, structure: $0.id) }; out += n.runs.map { .pipeRun(network: n.id, run: $0.id) } }
         return out
     }
 

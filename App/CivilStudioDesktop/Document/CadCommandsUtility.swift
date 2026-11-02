@@ -740,17 +740,14 @@ final class MeasureGeomCommand: CadCommand {
 // MARK: - Superline elevation commands (Modify ▸ Edit Elevations)
 
 /// Picks a superline near a point and returns its site/line ids and the nearest vertex.
-private func pickSuperline(_ ref: EntityRef, at p: Point2D, _ ctx: CommandContext) -> (site: UUID, line: UUID, vertex: Int, fl: FeatureLine)? {
-    guard case .featureLine(let sid, let lid) = ref, let fl = ctx.project.site(id: sid)?.featureLine(id: lid), !fl.points.isEmpty else { return nil }
+private func pickSuperline(_ ref: EntityRef, at p: Point2D, _ ctx: CommandContext) -> (ref: ElevatedRef, vertex: Int, fl: FeatureLine)? {
+    guard let e = ElevatedRef(ref), let fl = e.line(in: ctx.project), !fl.points.isEmpty else { return nil }
     let v = fl.points.indices.min { fl.points[$0].plan.distance(to: p) < fl.points[$1].plan.distance(to: p) }!
-    return (sid, lid, v, fl)
+    return (e, v, fl)
 }
 
-private func editSuperline(_ sid: UUID, _ lid: UUID, _ ctx: CommandContext, _ change: (inout FeatureLine) -> Void) {
-    ctx.edit { p in
-        guard let si = p.sites.firstIndex(where: { $0.id == sid }), let li = p.sites[si].featureLines.firstIndex(where: { $0.id == lid }) else { return }
-        change(&p.sites[si].featureLines[li])
-    }
+private func editSuperline(_ e: ElevatedRef, _ ctx: CommandContext, _ change: (inout FeatureLine) -> Void) {
+    ctx.edit { p in e.edit(&p, change) }
 }
 
 /// `AeccQuickEditFeatureElevs`: pick a superline vertex, type its elevation or the grade ahead.
@@ -758,34 +755,34 @@ final class QuickElevationEditCommand: CadCommand {
     static let names = ["QUICKELEVATIONEDIT", "AECCQUICKEDITFEATUREELEVS", "QEE"]
     static let title = "Quick Elevation Edit"
     static let help = "Picks a superline vertex and sets its elevation (or the grade to the next vertex)"
-    private var target: (UUID, UUID, Int)?
+    private var target: (ElevatedRef, Int)?
 
-    func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Select a superline vertex to edit", kind: .pick)) }
+    func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Select a superline or pipe run vertex to edit", kind: .pick)) }
 
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
         switch input {
         case .pick(let ref, let p):
-            guard let (sid, lid, v, fl) = pickSuperline(ref, at: p, ctx) else { ctx.error("Select a superline."); return begin(ctx) }
-            target = (sid, lid, v)
+            guard let (eref, v, fl) = pickSuperline(ref, at: p, ctx) else { ctx.error("Select a superline or pipe run."); return begin(ctx) }
+            target = (eref, v)
             let st = fl.stations()[v]
             ctx.log(String(format: "Vertex %d at station %@: elevation %.3f, grade ahead %@", v + 1, StationFormatter(unit: ctx.project.linearUnit).string(for: st), fl.points[v].z, fl.gradeAhead(v).map { String(format: "%.2f%%", $0) } ?? "—"))
             return .prompt(Prompt(message: "Specify elevation", kind: .real, options: [PromptOption("G", "Grade ahead"), PromptOption("S", "Surface")], defaultValue: ctx.fmt(fl.points[v].z)))
         case .keyword("G"):
             return .prompt(Prompt(message: "Specify grade ahead (percent)", kind: .real))
         case .keyword("S"):
-            guard let (sid, lid, v) = target else { return .done }
-            if let s = ctx.project.surfaces.first, let fl = ctx.project.site(id: sid)?.featureLine(id: lid), let z = ctx.document.cache.query(for: s).elevation(at: fl.points[v].plan) {
-                editSuperline(sid, lid, ctx) { $0.points[v].z = z }
+            guard let (eref, v) = target else { return .done }
+            if let s = ctx.project.surfaces.first, let fl = eref.line(in: ctx.project), let z = ctx.document.cache.query(for: s).elevation(at: fl.points[v].plan) {
+                editSuperline(eref, ctx) { $0.points[v].z = z }
                 ctx.log(String(format: "Elevation set to %.3f from %@.", z, s.name))
             }
             return begin(ctx)
         case .number(let value):
-            guard let (sid, lid, v) = target else { return .done }
+            guard let (eref, v) = target else { return .done }
             if ctx.engine.currentPrompt?.message.hasPrefix("Specify grade") == true {
-                editSuperline(sid, lid, ctx) { $0.setGradeAhead(v, percent: value) }
+                editSuperline(eref, ctx) { $0.setGradeAhead(v, percent: value) }
                 ctx.log(String(format: "Grade ahead of vertex %d set to %.2f%%.", v + 1, value))
             } else {
-                editSuperline(sid, lid, ctx) { $0.points[v].z = value }
+                editSuperline(eref, ctx) { $0.points[v].z = value }
                 ctx.log(String(format: "Vertex %d elevation set to %.3f.", v + 1, value))
             }
             return begin(ctx)
@@ -817,7 +814,7 @@ final class ElevationsFromSurfaceCommand: SelectionCommandBase, CadCommand {
         guard let s = ctx.project.surfaces.first else { return .done }
         let q = ctx.document.cache.query(for: s)
         var n = 0
-        for r in refs { if case .featureLine(let sid, let lid) = r { editSuperline(sid, lid, ctx) { n += $0.drape(on: q) } } }
+        for r in refs { if let eref = ElevatedRef(r) { editSuperline(eref, ctx) { n += $0.drape(on: q) } } }
         ctx.log("\(n) vertices set from \(s.name).")
         return .done
     }
@@ -841,7 +838,7 @@ final class RaiseLowerCommand: SelectionCommandBase, CadCommand {
         case .selection(let r): refs = r; return refs.isEmpty ? .done : amountPrompt
         case .number, .enter:
             let delta: Double = { if case .number(let v) = input { return v } else { return 1 } }()
-            for r in refs { if case .featureLine(let sid, let lid) = r { editSuperline(sid, lid, ctx) { $0.raise(by: delta) } } }
+            for r in refs { if let eref = ElevatedRef(r) { editSuperline(eref, ctx) { $0.raise(by: delta) } } }
             ctx.log(String(format: "Raised %d superline(s) by %.3f.", refs.count, delta))
             return .done
         default: return .done
@@ -854,7 +851,7 @@ final class SetGradeCommand: CadCommand {
     static let names = ["SETGRADE", "AECCSETFEATUREGRADE"]
     static let title = "Set Grade/Slope between Points"
     static let help = "Sets a constant grade from one superline vertex to another, holding the first"
-    private var first: (UUID, UUID, Int)?
+    private var first: (ElevatedRef, Int)?
     private var second: Int?
 
     func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Select the superline at the start vertex", kind: .pick)) }
@@ -862,19 +859,19 @@ final class SetGradeCommand: CadCommand {
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
         switch input {
         case .pick(let ref, let p):
-            guard let (sid, lid, v, fl) = pickSuperline(ref, at: p, ctx) else { ctx.error("Select a superline."); return begin(ctx) }
-            if let (fsid, flid, fv) = first {
-                guard sid == fsid, lid == flid, v != fv else { ctx.error("Pick a different vertex on the same superline."); return .prompt(Prompt(message: "Select the end vertex", kind: .pick)) }
+            guard let (eref, v, fl) = pickSuperline(ref, at: p, ctx) else { ctx.error("Select a superline or pipe run."); return begin(ctx) }
+            if let (feref, fv) = first {
+                guard eref == feref, v != fv else { ctx.error("Pick a different vertex on the same superline."); return .prompt(Prompt(message: "Select the end vertex", kind: .pick)) }
                 second = v
                 let st = fl.stations()
                 let g = (fl.points[v].z - fl.points[fv].z) / max(abs(st[v] - st[fv]), 1e-9) * 100
                 return .prompt(Prompt(message: "Specify grade (percent) from vertex \(fv + 1) to \(v + 1)", kind: .real, defaultValue: String(format: "%.2f", g)))
             }
-            first = (sid, lid, v)
+            first = (eref, v)
             return .prompt(Prompt(message: "Select the end vertex", kind: .pick))
         case .number(let g):
-            guard let (sid, lid, a) = first, let b = second else { return .done }
-            editSuperline(sid, lid, ctx) { fl in
+            guard let (eref, a) = first, let b = second else { return .done }
+            editSuperline(eref, ctx) { fl in
                 let st = fl.stations()
                 let lo = min(a, b), hi = max(a, b)
                 let dir: Double = b > a ? 1 : -1

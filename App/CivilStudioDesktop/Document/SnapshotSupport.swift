@@ -22,12 +22,22 @@ enum SnapshotSupport {
         if document.project.name == "Drawing1", document.project.bounds == nil, CommandLine.arguments.count > 1 { return }
         armed = true
         let title = document.project.name
+        // The layout goes first so a 3D pane exists by the time the script runs.
+        switch ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_LAYOUT"] {
+        case "planAndModel": document.viewState.modelLayout = .planAndModel
+        case "model": document.viewState.modelLayout = .model
+        default: break
+        }
         let select = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SELECT"]
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             // CIVILSTUDIO_SNAPSHOT_IMPORT: a DXF/LandXML/point file to import first.
             if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_IMPORT"] {
                 let url = URL(fileURLWithPath: path)
-                if url.pathExtension.lowercased() == "dxf" { document.commands.importDXF(from: url) } else { document.commands.importLandXML(from: url) }
+                switch url.pathExtension.lowercased() {
+                case "dxf": document.commands.importDXF(from: url)
+                case "ifc": document.commands.importIFC(from: url)
+                default: document.commands.importLandXML(from: url)
+                }
             }
             // CIVILSTUDIO_SNAPSHOT_SCRIPT: a file of command-line entries, one per
             // line, fed through the command engine (blank line = Return).
@@ -74,6 +84,27 @@ enum SnapshotSupport {
                         }
                         continue
                     }
+                    if line.hasPrefix("@wheel3d ") {
+                        // Same for the 3D model view; logs the camera distance.
+                        let parts = line.dropFirst(9).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                        let precise = parts.count > 1 && parts[1] == "precise"
+                        func view(in v: NSView?) -> ModelSCNView? {
+                            guard let v else { return nil }
+                            if let c = v as? ModelSCNView { return c }
+                            for s in v.subviews { if let c = view(in: s) { return c } }
+                            return nil
+                        }
+                        if let dy = Double(parts.first ?? ""),
+                           let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.first(where: { $0.isVisible }),
+                           let c = view(in: w.contentView),
+                           let cg = CGEvent(scrollWheelEvent2Source: nil, units: precise ? .pixel : .line, wheelCount: 1, wheel1: Int32(dy), wheel2: 0, wheel3: 0),
+                           let ev = NSEvent(cgEvent: cg) {
+                            let before = c.distance
+                            c.scrollWheel(with: ev)
+                            document.engine.log(String(format: "script: wheel3d %@ %g: distance %.4g → %.4g", precise ? "precise" : "notched", dy, before, c.distance))
+                        }
+                        continue
+                    }
                     if line.hasPrefix("@select ") {
                         document.viewState.selectedRefs = CommandSupport.refs(in: Bounds2D(minX: -1e12, minY: -1e12, maxX: 1e12, maxY: 1e12), crossing: true, document)
                         continue
@@ -93,7 +124,8 @@ enum SnapshotSupport {
             case "featureline": if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.viewState.selection = .featureLine(site: s.id, line: fl.id) }
             case "grading": if let s = p.sites.first(where: { !$0.gradingGroups.isEmpty }), let g = s.gradingGroups.first { document.viewState.selection = .gradingGroup(site: s.id, group: g.id) }
             case "network": if let n = p.pipeNetworks.first { document.viewState.selection = .pipeNetwork(n.id) }
-            case "pipe": if let n = p.pipeNetworks.first, let pp = n.pipes.first { document.viewState.selection = .pipe(network: n.id, pipe: pp.id) }
+            case "pipe": if let n = p.pipeNetworks.first, let pp = n.runs.first { document.viewState.selection = .pipe(network: n.id, pipe: pp.id) }
+            case "structure": if let n = p.pipeNetworks.first, let st = n.structures.first { document.viewState.selection = .structure(network: n.id, structure: st.id) }
             case "entity": if let e = p.entities.first { document.viewState.selectedRefs = [.drawing(e.id)] }
             case "entities": document.viewState.selectedRefs = p.entities.map { .drawing($0.id) }
             case "superline": if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.viewState.selection = .featureLine(site: s.id, line: fl.id) }
@@ -109,6 +141,10 @@ enum SnapshotSupport {
                 if case .featureLine(let sid, let lid)? = document.viewState.selection { document.commands.present(.elevationEditor(site: sid, line: lid)) }
                 else if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.commands.present(.elevationEditor(site: s.id, line: fl.id)) }
             case "superlinesFromObjects": document.commands.present(.superlinesFromObjects)
+            case "pipeRunElevations": if let n = p.pipeNetworks.first, let r = n.runs.first { document.commands.present(.pipeRunElevations(network: n.id, run: r.id)) }
+            case "pipeCatalog": document.commands.present(.pipeCatalog)
+            case "structureCatalog": document.commands.present(.structureCatalog)
+            case "takeoff": document.commands.present(.takeoff)
             case "layerProperties": document.commands.present(.layerProperties)
             case "draftingSettings": document.commands.present(.draftingSettings)
             default: break
@@ -119,11 +155,6 @@ enum SnapshotSupport {
                 if parts.count == 2, let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.filter({ $0.isVisible }).max(by: { $0.frame.width < $1.frame.width }) {
                     w.setFrame(NSRect(x: 40, y: 40, width: parts[0], height: parts[1]), display: true)
                 }
-            }
-            switch ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_LAYOUT"] {
-            case "planAndModel": document.viewState.modelLayout = .planAndModel
-            case "model": document.viewState.modelLayout = .model
-            default: break
             }
             if let tab = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_TAB"], let t = RibbonTab.allCases.first(where: { $0.rawValue.lowercased() == tab.lowercased() }) { document.viewState.ribbonTab = t }
             document.viewState.zoomExtentsRequested += 1

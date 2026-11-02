@@ -108,24 +108,74 @@ final class DesignTests: XCTestCase {
         XCTAssertEqual(SurfaceQuery(surface: gm.surface!).elevation(at: Point2D(x: 10, y: 10)) ?? 0, 103, accuracy: 1e-6)
     }
 
-    func testPipeNetworkLayout() {
-        var n = PipeNetwork(name: "Storm", defaults: PipeNetworkDefaults(pipeDiameter: 0.45, minimumCover: 1, minimumSlope: 0.5, sumpDepth: 0.3))
-        n.appendStructure(at: Point2D(x: 0, y: 0), rim: 100)
-        n.appendStructure(at: Point2D(x: 100, y: 0), rim: 100)
-        n.appendStructure(at: Point2D(x: 200, y: 0), rim: 99)
-        XCTAssertEqual(n.structures.count, 3)
-        XCTAssertEqual(n.pipes.count, 2)
-        let p1 = n.pipes[0]
-        XCTAssertEqual(p1.startInvert, 100 - 1 - 0.45, accuracy: 1e-9)
-        XCTAssertEqual(PipeGeometry.slopePercent(p1, in: n)!, 0.5, accuracy: 1e-9)
-        let p2 = n.pipes[1]
-        XCTAssertEqual(p2.startInvert, p1.endInvert, accuracy: 1e-9)
-        // Third rim is lower, so cover controls: invert ≤ 99 - 1 - 0.45.
-        XCTAssertLessThanOrEqual(p2.endInvert, 99 - 1.45 + 1e-9)
-        XCTAssertEqual(n.structures[2].sumpElevation, p2.endInvert - 0.3, accuracy: 1e-9)
-        XCTAssertNotNil(PipeGeometry.manningCapacity(p1, in: n, metric: true))
-        n.removeStructure(n.structures[1].id)
-        XCTAssertEqual(n.pipes.count, 0)
+    func testPipeRunsStructuresAndTakeoff() throws {
+        var p = Project(name: "Pipes", linearUnit: .meter)
+        let storm = p.pipeCatalog.types.first { $0.service == "Storm" && $0.nominalSize == "450 mm" }!
+        var n = PipeNetwork(name: "Storm", defaultCover: 1)
+        var run = PipeRun(name: "Pipe - (1)", pipeTypeID: storm.id, points: [Point3D(x: 0, y: 0, z: 98), Point3D(x: 100, y: 0, z: 97.5), Point3D(x: 100, y: 80, z: 97)])
+        XCTAssertEqual(run.length, 180, accuracy: 1e-9)
+        XCTAssertEqual(run.slopes()[0], 0.5, accuracy: 1e-9)
+        XCTAssertEqual(run.slopes()[1], 0.625, accuracy: 1e-9)
+        // Insert a node 40 along the first leg: interpolated invert.
+        let i = run.insertVertex(near: Point2D(x: 40, y: 0.0004))!
+        XCTAssertEqual(i, 1)
+        XCTAssertEqual(run.points[1].z, 97.8, accuracy: 1e-9)
+        XCTAssertEqual(run.points.count, 4)
+        n.runs.append(run)
+        n.structures.append(NetworkStructure(name: "CB 1", structureTypeID: StructureCatalog.Stock.catchBasin, location: Point2D(x: 0, y: 0), rimElevation: 100))
+        n.structures.append(NetworkStructure(name: "MH 1", structureTypeID: StructureCatalog.Stock.manhole, location: Point2D(x: 100, y: 0), rimElevation: 100.2, rotation: 90))
+        let c = n.connections(at: n.structures[1].id)
+        XCTAssertEqual(c.count, 1)
+        XCTAssertEqual(c[0].role, .through)
+        XCTAssertEqual(c[0].invert, 97.5, accuracy: 1e-9)
+        XCTAssertEqual(c[0].bearing, 90, accuracy: 1e-9)        // leaves northwards
+        XCTAssertEqual(c[0].entranceAngle, 0, accuracy: 1e-9)   // structure turned 90° too
+        XCTAssertEqual(n.connections(at: n.structures[0].id)[0].role, .outlet)
+        // Sump = lowest invert − type sump depth (0.3 m for the stock metric manhole).
+        XCTAssertEqual(n.sumpElevation(of: n.structures[1], catalog: p.structureCatalog), 97.2, accuracy: 1e-9)
+        // Moving the structure drags the run vertex with it.
+        n.moveStructure(n.structures[1].id, to: Point2D(x: 110, y: 0))
+        XCTAssertEqual(n.runs[0].points[2].x, 110, accuracy: 1e-9)
+        XCTAssertEqual(n.connections(at: n.structures[1].id).count, 1)
+        // The manhole stacks frame, cone, riser (stretching) and base from the rim.
+        let stack = p.structureCatalog.stack(p.structureCatalog.type(id: StructureCatalog.Stock.manhole)!, rim: 100.2, sump: 97.2)
+        XCTAssertEqual(stack.count, 4)
+        XCTAssertEqual(stack[0].top, 100.2, accuracy: 1e-9)
+        XCTAssertEqual(stack.last!.bottom, 97.2, accuracy: 1e-9)
+        XCTAssertTrue(stack[2].part.stretches)
+        p.pipeNetworks.append(n)
+        let report = TakeoffReport.build(project: p)
+        XCTAssertEqual(report.pipes.count, 1)
+        XCTAssertEqual(report.pipes[0].length, 110 + (100.0 + 6400.0).squareRoot(), accuracy: 1e-9)
+        XCTAssertEqual(report.structures.count, 2)
+        XCTAssertEqual(report.structures.first { $0.type.id == StructureCatalog.Stock.manhole }!.parts.count, 4)
+        XCTAssertTrue(report.csv(unit: .meter).contains("450 mm Storm RCP"))
+        // Save and reload keeps the catalogs and the run.
+        let data = try ProjectCodec.encode(p)
+        let back = try ProjectCodec.decode(data)
+        XCTAssertEqual(back.pipeNetworks[0].runs[0].points.count, 4)
+        XCTAssertEqual(back.pipeCatalog.types.count, p.pipeCatalog.types.count)
+    }
+
+    func testFormat3PipeNetworkMigrates() throws {
+        let json = """
+        {"formatVersion":3,"name":"Old","linearUnit":"meter","pipeNetworks":[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"Storm - (1)","description":"",
+        "structures":[{"id":"11111111-1111-4111-8111-111111111111","name":"S1","kind":"Concentric Cylindrical Structure","location":{"x":0,"y":0},"rimElevation":100,"sumpElevation":97.5,"diameter":1.2},
+                      {"id":"22222222-2222-4222-8222-222222222222","name":"S2","kind":"Rectangular Structure","location":{"x":50,"y":0},"rimElevation":99.5,"sumpElevation":97.2,"diameter":0.9}],
+        "pipes":[{"id":"33333333-3333-4333-8333-333333333333","name":"P1","startStructureID":"11111111-1111-4111-8111-111111111111","endStructureID":"22222222-2222-4222-8222-222222222222","innerDiameter":0.45,"wallThickness":0.05,"startInvert":97.8,"endInvert":97.5,"material":"Concrete"}],
+        "defaults":{"pipeDiameter":0.45,"wallThickness":0.05,"structureDiameter":1.2,"structureKind":"Concentric Cylindrical Structure","minimumCover":1.2,"minimumSlope":0.5,"sumpDepth":0.3,"material":"Concrete"}}]}
+        """
+        let p = try ProjectCodec.decode(Data(json.utf8))
+        let n = p.pipeNetworks[0]
+        XCTAssertEqual(n.runs.count, 1)
+        XCTAssertEqual(n.runs[0].points.map(\.z), [97.8, 97.5])
+        XCTAssertEqual(n.structures.map(\.structureTypeID), [StructureCatalog.Stock.manhole, StructureCatalog.Stock.catchBasin])
+        XCTAssertEqual(n.defaultCover, 1.2, accuracy: 1e-9)
+        // The migrated pipe size became a catalog type the run references.
+        let t = p.pipeCatalog.type(id: n.runs[0].pipeTypeID)
+        XCTAssertEqual(t?.innerDiameter ?? 0, 0.45, accuracy: 1e-9)
+        XCTAssertTrue(n.pendingPipeTypes.isEmpty)
+        XCTAssertEqual(n.connections(at: n.structures[0].id).first?.role, .outlet)
     }
 
     func testLandXMLParcelsAndPipesRoundTrip() throws {
@@ -134,8 +184,10 @@ final class DesignTests: XCTestCase {
         site.parcels.append(Parcel(number: 7, name: "Lot 7", style: "Single-Family", vertices: [Point2D(x: 10, y: 10), Point2D(x: 60, y: 10), Point2D(x: 60, y: 40), Point2D(x: 10, y: 40)]))
         p.sites.append(site)
         var n = PipeNetwork(name: "Storm")
-        n.appendStructure(at: Point2D(x: 0, y: 0), rim: 100)
-        n.appendStructure(at: Point2D(x: 50, y: 0), rim: 99.5)
+        let storm = p.pipeCatalog.types.first { $0.service == "Storm" }!
+        n.runs.append(PipeRun(name: "Pipe - (1)", pipeTypeID: storm.id, points: [Point3D(x: 0, y: 0, z: 98), Point3D(x: 25, y: 0, z: 97.8), Point3D(x: 50, y: 0, z: 97.5)]))
+        n.structures.append(NetworkStructure(name: "S1", structureTypeID: StructureCatalog.Stock.manhole, location: Point2D(x: 0, y: 0), rimElevation: 100))
+        n.structures.append(NetworkStructure(name: "S2", structureTypeID: StructureCatalog.Stock.catchBasin, location: Point2D(x: 50, y: 0), rimElevation: 99.5))
         p.pipeNetworks.append(n)
         let data = LandXMLWriter.write(project: p)
         let r = try LandXMLReader.read(data: data)
@@ -146,12 +198,15 @@ final class DesignTests: XCTestCase {
         XCTAssertEqual(r.parcels[0].style, "Single-Family")
         XCTAssertEqual(r.pipeNetworks.count, 1)
         let rn = r.pipeNetworks[0]
-        XCTAssertEqual(rn.structures.count, 2)
-        XCTAssertEqual(rn.pipes.count, 1)
-        XCTAssertEqual(rn.pipes[0].startInvert, n.pipes[0].startInvert, accuracy: 1e-6)
-        XCTAssertEqual(rn.pipes[0].endInvert, n.pipes[0].endInvert, accuracy: 1e-6)
-        XCTAssertEqual(rn.pipes[0].innerDiameter, n.pipes[0].innerDiameter, accuracy: 1e-6)
-        XCTAssertEqual(rn.structures[1].rimElevation, 99.5, accuracy: 1e-6)
+        // The bend at 25 became a null node, so the run comes back as two pipes
+        // between three structs; the real structures keep their rims.
+        XCTAssertEqual(rn.structures.count, 3)
+        XCTAssertEqual(rn.runs.count, 2)
+        XCTAssertEqual(rn.runs[0].points.first!.z, 98, accuracy: 1e-6)
+        XCTAssertEqual(rn.runs[1].points.last!.z, 97.5, accuracy: 1e-6)
+        XCTAssertEqual(rn.pendingPipeTypes.first?.innerDiameter ?? 0, storm.innerDiameter, accuracy: 1e-6)
+        XCTAssertEqual(rn.structures.first { $0.name == "S2" }!.rimElevation, 99.5, accuracy: 1e-6)
+        XCTAssertEqual(rn.structures.first { $0.name == "S2" }!.structureTypeID, StructureCatalog.Stock.catchBasin)
         // Alignments must be untouched by parcel CoordGeom.
         XCTAssertEqual(r.alignments.count, 0)
     }

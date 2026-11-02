@@ -20,7 +20,7 @@ func fail(_ msg: String) -> Never {
 }
 
 var args = Array(CommandLine.arguments.dropFirst())
-guard let command = args.first else { fail("usage: civilstudio import|info|export-landxml|export-dxf|import-dxf|build-sample …") }
+guard let command = args.first else { fail("usage: civilstudio import|info|export-landxml|export-dxf|import-dxf|import-ifc|export-ifc|build-sample …") }
 args.removeFirst()
 
 func option(_ name: String) -> String? {
@@ -37,7 +37,7 @@ func load(into project: inout Project, url: URL) {
     if ext == "xml" {
         do {
             let r = try LandXMLReader.read(url: url)
-            if let u = r.unit, project.points.isEmpty, project.surfaces.isEmpty { project.linearUnit = u }
+            if let u = r.unit, project.points.isEmpty, project.surfaces.isEmpty { project.setLinearUnit(u) }
             let added = project.addPoints(r.points)
             for var s in r.surfaces { s.name = project.uniqueName(s.name, existing: project.surfaces.map(\.name)); project.surfaces.append(s) }
             for var a in r.alignments { a.name = project.uniqueName(a.name, existing: project.alignments.map(\.name)); project.alignments.append(a) }
@@ -45,15 +45,24 @@ func load(into project: inout Project, url: URL) {
                 let si = project.defaultSiteIndex()
                 for var pc in r.parcels { pc.number = project.sites[si].nextParcelNumber; project.sites[si].parcels.append(pc) }
             }
-            for var n in r.pipeNetworks { n.name = project.uniqueName(n.name, existing: project.pipeNetworks.map(\.name)); project.pipeNetworks.append(n) }
+            for n in r.pipeNetworks { project.add(network: n) }
             print("\(url.lastPathComponent): \(added) points, \(r.surfaces.count) surfaces, \(r.alignments.count) alignments, \(r.parcels.count) parcels, \(r.pipeNetworks.count) pipe networks" + (r.warnings.isEmpty ? "" : "\n  " + r.warnings.joined(separator: "\n  ")))
         } catch { fail("LandXML read failed: \(error.localizedDescription)") }
     } else if ext == "civilstudio" {
         do { project = try ProjectCodec.decode(Data(contentsOf: url)) } catch { fail("Cannot read project: \(error.localizedDescription)") }
+    } else if ext == "ifc" {
+        do {
+            let r = try IFCReader.read(url: url).scaled(to: project.linearUnit)
+            var n = r.network
+            n.name = url.deletingPathExtension().lastPathComponent
+            n.referenceSurfaceID = project.surfaces.first?.id
+            project.add(network: n)
+            print("\(url.lastPathComponent) (\(r.schema)): \(r.pipeSegments) pipe segments → \(n.runs.count) runs, \(r.structures) structures, \(r.network.pendingPipeTypes.count) pipe types, \(r.network.pendingStructureTypes.count) structure types" + (r.skipped.isEmpty ? "" : "; skipped \(r.skipped.count)") + (r.warnings.isEmpty ? "" : "\n  " + r.warnings.joined(separator: "\n  ")))
+        } catch { fail("IFC read failed: \(error)") }
     } else if ext == "dxf" {
         do {
             let r = try DXFReader.read(url: url)
-            if let u = r.unit, project.bounds == nil { project.linearUnit = u }
+            if let u = r.unit, project.bounds == nil { project.setLinearUnit(u) }
             for l in r.layers where project.layer(named: l.name) == nil { project.layers.append(l) }
             for e in r.entities { project.ensureLayer(e.layer); project.entities.append(e) }
             for var s in r.surfaces { s.name = project.uniqueName(s.name, existing: project.surfaces.map(\.name)); project.surfaces.append(s) }
@@ -80,7 +89,7 @@ case "import":
     guard !args.isEmpty else { fail("import: no input files") }
     var project = Project(name: URL(fileURLWithPath: output).deletingPathExtension().lastPathComponent)
     for a in args { load(into: &project, url: URL(fileURLWithPath: a)) }
-    if metric { project.linearUnit = .meter } else if imperial { project.linearUnit = .foot }
+    if metric { project.setLinearUnit(.meter) } else if imperial { project.setLinearUnit(.foot) }
     if let name = surfaceName, let group = project.pointGroups.last(where: { !$0.includeAll }) ?? project.pointGroups.first {
         let members = group.members(in: project.points).map(\.location)
         let r = DelaunayTriangulator.triangulate(members)
@@ -129,8 +138,15 @@ case "info":
         }
     }
     for n in project.pipeNetworks {
-        print("Pipe network \(n.name): \(n.structures.count) structures, \(n.pipes.count) pipes")
-        for p in n.pipes { print(String(format: "  %@: Ø%.3f, L %.2f, slope %.2f%%, inverts %.3f → %.3f", p.name, p.innerDiameter, PipeGeometry.length(p, in: n) ?? 0, PipeGeometry.slopePercent(p, in: n) ?? 0, p.startInvert, p.endInvert)) }
+        print("Pipe network \(n.name): \(n.structures.count) structures, \(n.runs.count) pipe runs")
+        for r in n.runs {
+            let t = project.pipeCatalog.type(id: r.pipeTypeID)
+            print(String(format: "  %@: %@, %d vertices, L %.2f, inverts %.3f → %.3f", r.name, t?.name ?? "?", r.points.count, r.length, r.points.first?.z ?? 0, r.points.last?.z ?? 0))
+        }
+        for s in n.structures {
+            let t = project.structureCatalog.type(id: s.structureTypeID)
+            print(String(format: "  %@: %@, rim %.3f, sump %.3f, %d connections", s.name, t?.name ?? "?", s.rimElevation, n.sumpElevation(of: s, catalog: project.structureCatalog), n.connections(at: s.id).count))
+        }
     }
 
 case "export-landxml":
@@ -158,6 +174,23 @@ case "import-dxf":
         do { try ProjectCodec.encode(project).write(to: URL(fileURLWithPath: output)) } catch { fail("Write failed: \(error.localizedDescription)") }
         print("Wrote \(output)")
     }
+
+case "import-ifc":
+    guard let input = args.first else { fail("usage: civilstudio import-ifc <file.ifc> [-o out.civilstudio]") }
+    var project = Project(name: URL(fileURLWithPath: input).deletingPathExtension().lastPathComponent)
+    load(into: &project, url: URL(fileURLWithPath: input))
+    if let output = option("-o") {
+        do { try ProjectCodec.encode(project).write(to: URL(fileURLWithPath: output)) } catch { fail("Write failed: \(error.localizedDescription)") }
+        print("Wrote \(output)")
+    }
+
+case "export-ifc":
+    guard let input = args.first else { fail("usage: civilstudio export-ifc <file> -o out.ifc") }
+    let output = option("-o") ?? "out.ifc"
+    var project = Project(name: URL(fileURLWithPath: input).deletingPathExtension().lastPathComponent)
+    load(into: &project, url: URL(fileURLWithPath: input))
+    do { try IFCWriter.write(project: project).write(to: URL(fileURLWithPath: output), atomically: true, encoding: .utf8) } catch { fail("Write failed: \(error.localizedDescription)") }
+    print("Wrote \(output): \(project.pipeNetworks.reduce(0) { $0 + $1.runs.count }) pipe runs, \(project.pipeNetworks.reduce(0) { $0 + $1.structures.count }) structures")
 
 case "build-sample":
     guard let path = args.first else { fail("build-sample: missing project") }
@@ -212,16 +245,22 @@ case "build-sample":
         let grading = Grading(name: "Pad 1 daylight", featureLineID: pad.id, side: pad.outsideSide ?? .right, criteria: GradingCriteria(target: .surface, cutSlope: 2, fillSlope: 3, maximumDistance: 60 * m), targetSurfaceID: surface.id, projectionInterval: 4 * m)
         project.sites[si].gradingGroups.append(GradingGroup(name: "Grading Group 1", gradings: [grading]))
     }
-    // Storm network along the right curb line.
-    var net = PipeNetwork(name: "Storm - (1)", referenceSurfaceID: surface.id, referenceAlignmentID: project.alignments[ai].id, defaults: .stock(metric: metric))
+    // Storm network along the right curb line: one run with a catch basin at
+    // every vertex and a manhole at the outfall end.
+    var net = PipeNetwork(name: "Storm - (1)", referenceSurfaceID: surface.id, referenceAlignmentID: project.alignments[ai].id, defaultCover: metric ? 1 : 3)
+    let storm = project.pipeCatalog.types.first { $0.service == "Storm" && $0.nominalSize == (metric ? "450 mm" : "18\"") } ?? project.pipeCatalog.types[0]
+    var run = PipeRun(name: "Pipe - (1)", pipeTypeID: storm.id)
     let count = 6
     for i in 0...count {
         let s = g.startingStation + g.length * (0.2 + 0.6 * Double(i) / Double(count))
         guard let (p, d) = g.point(at: s) else { continue }
         let loc = p + Vector2D(dx: d.dy, dy: -d.dx) * (4.5 * m)
         let rim = (ProfileGeometry.elevation(of: fg!, at: s) ?? query.elevation(at: loc) ?? 0) - 0.09 * m
-        net.appendStructure(at: loc, rim: rim)
+        let invert = rim - net.defaultCover - storm.outerHeight - Double(i) * 0.15 * m
+        run.points.append(Point3D(x: loc.x, y: loc.y, z: invert))
+        net.structures.append(NetworkStructure(name: "Structure - (\(i + 1))", structureTypeID: i == count ? StructureCatalog.Stock.manhole : StructureCatalog.Stock.catchBasin, location: loc, rimElevation: rim, rotation: d.angle * 180 / .pi))
     }
+    net.runs.append(run)
     project.pipeNetworks.append(net)
     // Plain AutoCAD entities: a lot-line layer with a rectangle, a circle, text and an arc.
     project.ensureLayer("C-PROP-LINE", color: 2)

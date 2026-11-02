@@ -118,6 +118,7 @@ struct MultiSelectionEditor: View {
             case .featureLine: return "Superline"
             case .alignment: return "Alignment"
             case .structure: return "Structure"
+            case .pipeRun: return "Pipe Run"
             }
         }
         ForEach(counts.keys.sorted(), id: \.self) { k in LabeledContent(k, value: "\(counts[k]!.count)") }
