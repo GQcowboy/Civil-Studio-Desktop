@@ -42,6 +42,8 @@ struct RibbonBar: View {
                 HStack(alignment: .top, spacing: 0) {
                     switch viewState.ribbonTab {
                     case .home: homePanels
+                    case .design: designPanels
+                    case .survey: surveyPanels
                     case .cad: cadPanels
                     case .insert: insertPanels
                     case .modify: modifyPanels
@@ -71,8 +73,10 @@ struct RibbonBar: View {
             }
         }
         RibbonPanel("Create Ground Data") {
-            RibbonButton("Surfaces", system: "mountain.2", large: true) { commands.present(.createSurface) }.disabled(!hasPoints)
+            RibbonButton("Surfaces", system: "mountain.2", large: true) { commands.present(.createSurface) }
+                .contextMenu { surfaceMenuItems }
             VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Create Point", system: "plus.circle") { commands.run("CREATEPOINT") }
                 RibbonButton("Import Points", system: "square.and.arrow.down") { commands.importPoints() }
                 RibbonButton("Import LandXML", system: "doc.badge.arrow.up") { commands.importLandXML() }
             }
@@ -80,34 +84,137 @@ struct RibbonBar: View {
         RibbonPanel("Create Design") {
             RibbonButton("Alignment", system: "point.topleft.down.to.point.bottomright.curvepath", large: true) { commands.present(.createAlignment) }
             RibbonButton("Profile", system: "chart.line.uptrend.xyaxis", large: true) { commands.present(.createSurfaceProfile) }.disabled(!hasAlignment || !hasSurface)
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Profile Creation Tools", system: "pencil.and.ruler") { commands.present(.createLayoutProfile) }.disabled(!hasAlignment)
-                RibbonButton("Sample Lines", system: "rectangle.split.3x1") { commands.present(.createSampleLines) }.disabled(!hasAlignment)
-            }
-            RibbonButton("Assembly", system: "square.split.diagonal", large: true) { commands.present(.createAssembly) }
             RibbonButton("Corridor", system: "road.lanes", large: true) { commands.present(.createCorridor) }.disabled(!hasAlignment || !hasAssembly)
             VStack(alignment: .leading, spacing: 2) {
                 RibbonButton("Parcel", system: "square.dashed") { commands.present(.createParcel) }
                 RibbonButton("Superline", system: "scribble") { commands.present(.createFeatureLine) }
-                    .contextMenu { Button("Create Superlines from Objects…") { commands.present(.superlinesFromObjects) } }
                 RibbonButton("Grading", system: "triangle.lefthalf.filled") { commands.present(.createGrading) }.disabled(!hasFeatureLine)
             }
             RibbonButton("Pipe Network", system: "pipe.and.drop", large: true) { commands.present(.createPipeNetwork) }
-                .contextMenu {
-                    Button("Pipe Catalog…") { commands.present(.pipeCatalog) }
-                    Button("Structure Catalog…") { commands.present(.structureCatalog) }
-                    Button("Takeoff Report…") { commands.present(.takeoff) }
-                }
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Draw Pipe Run", system: "scribble.variable") { commands.run("PIPERUN") }
-                RibbonButton("Place Structure", system: "circle.circle") { commands.run("STRUCTURE") }
-                RibbonButton("Pipe Runs from Objects", system: "arrow.triangle.2.circlepath") { commands.run("PIPERUNFROMOBJECTS") }
-            }
+            RibbonButton("More…", system: "ellipsis.circle", large: true) { viewState.ribbonTab = .design }
         }
         RibbonPanel("Profile & Section Views") {
             RibbonButton("Profile View", system: "chart.xyaxis.line", large: true) { viewState.showProfileView.toggle() }
             RibbonButton("3D Model", system: "cube", large: true) { viewState.modelLayout = viewState.modelLayout == .plan ? .planAndModel : .plan }
             RibbonButton("Zoom Extents", system: "arrow.up.left.and.down.right.magnifyingglass", large: true) { commands.zoomExtents() }
+        }
+    }
+
+    @ViewBuilder private var surfaceMenuItems: some View {
+        Button("Create Surface…") { commands.present(.createSurface) }
+        Button("Create Surface from Selection…") { commands.present(.createSurface) }.disabled(commands.definitionFromSelection().isEmpty)
+        Menu("Add Selection to Surface") {
+            ForEach(document.project.surfaces) { s in Button(s.name) { commands.addToSurface(s.id, items: commands.definitionFromSelection()) } }
+            if document.project.surfaces.isEmpty { Text("No surfaces") }
+        }.disabled(commands.definitionFromSelection().isEmpty)
+        Menu("Rebuild Surface") {
+            ForEach(document.project.surfaces.filter(\.isRebuildable)) { s in Button(s.name) { commands.rebuildSurface(s.id) } }
+        }
+    }
+
+    /// Design tab: every creation tool, grouped as Civil 3D's Create Design menus.
+    @ViewBuilder private var designPanels: some View {
+        RibbonPanel("Surfaces") {
+            RibbonButton("Create Surface", system: "mountain.2", large: true) { commands.present(.createSurface) }
+                .contextMenu { surfaceMenuItems }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("From Selection", system: "cursorarrow.click.2") { commands.present(.createSurface) }.disabled(commands.definitionFromSelection().isEmpty)
+                Menu { ForEach(document.project.surfaces) { s in Button(s.name) { commands.addToSurface(s.id, items: commands.definitionFromSelection()) } }; if document.project.surfaces.isEmpty { Text("No surfaces") } } label: { Label("Add Selection to Surface", systemImage: "plus.square.on.square") }
+                    .menuStyle(.borderlessButton).font(.caption).disabled(commands.definitionFromSelection().isEmpty).fixedSize()
+                Menu { ForEach(document.project.surfaces.filter(\.isRebuildable)) { s in Button(s.name) { commands.rebuildSurface(s.id) } }; if document.project.surfaces.isEmpty { Text("No surfaces") } } label: { Label("Rebuild", systemImage: "arrow.clockwise") }
+                    .menuStyle(.borderlessButton).font(.caption).fixedSize()
+            }
+        }
+        RibbonPanel("Alignments & Profiles") {
+            RibbonButton("Alignment", system: "point.topleft.down.to.point.bottomright.curvepath", large: true) { commands.present(.createAlignment) }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Alignment from Objects", system: "arrow.triangle.2.circlepath") { commands.run("ALIGNMENTFROMOBJECTS") }
+                RibbonButton("Surface Profile", system: "chart.line.uptrend.xyaxis") { commands.present(.createSurfaceProfile) }.disabled(!hasAlignment || !hasSurface)
+                RibbonButton("Profile Creation Tools", system: "pencil.and.ruler") { commands.present(.createLayoutProfile) }.disabled(!hasAlignment)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Sample Lines", system: "rectangle.split.3x1") { commands.present(.createSampleLines) }.disabled(!hasAlignment)
+                RibbonButton("Profile View", system: "chart.xyaxis.line") { viewState.showProfileView.toggle() }
+            }
+        }
+        RibbonPanel("Corridors") {
+            RibbonButton("Assembly", system: "square.split.diagonal", large: true) { commands.present(.createAssembly) }
+            RibbonButton("Corridor", system: "road.lanes", large: true) { commands.present(.createCorridor) }.disabled(!hasAlignment || !hasAssembly)
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Compute Materials", system: "function") { if let id = viewState.selection?.corridorID ?? document.project.corridors.first?.id { commands.present(.corridorVolumes(id)) } }.disabled(document.project.corridors.isEmpty)
+                RibbonButton("Volumes Dashboard", system: "chart.bar") { commands.present(.volumes) }
+            }
+        }
+        RibbonPanel("Sites") {
+            RibbonButton("Parcel", system: "square.dashed", large: true) { commands.present(.createParcel) }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Parcel from Objects", system: "arrow.triangle.2.circlepath") { commands.run("PARCELFROMOBJECTS") }
+                RibbonButton("Superline", system: "scribble") { commands.present(.createFeatureLine) }
+                RibbonButton("Superlines from Objects", system: "arrow.triangle.2.circlepath") { commands.present(.superlinesFromObjects) }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Elevation Editor", system: "tablecells") { if case .featureLine(let sid, let lid)? = viewState.selection { commands.present(.elevationEditor(site: sid, line: lid)) } }.disabled({ if case .featureLine = viewState.selection { return false } else { return true } }())
+                RibbonButton("Grading", system: "triangle.lefthalf.filled") { commands.present(.createGrading) }.disabled(!hasFeatureLine)
+            }
+        }
+        RibbonPanel("Pipe Networks") {
+            RibbonButton("Pipe Network", system: "pipe.and.drop", large: true) { commands.present(.createPipeNetwork) }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Draw Pipe Run", system: "scribble.variable") { commands.run("PIPERUN") }
+                RibbonButton("Place Structure", system: "circle.circle") { commands.run("STRUCTURE") }
+                RibbonButton("Pipe Runs from Objects", system: "arrow.triangle.2.circlepath") { commands.run("PIPERUNFROMOBJECTS") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Pipe Catalog", system: "cylinder") { commands.present(.pipeCatalog) }
+                RibbonButton("Structure Catalog", system: "shippingbox") { commands.present(.structureCatalog) }
+                RibbonButton("Takeoff", system: "list.bullet.rectangle") { commands.present(.takeoff) }
+            }
+        }
+    }
+
+    /// Survey tab: points, COGO, feature codes and surfaces from survey data.
+    @ViewBuilder private var surveyPanels: some View {
+        RibbonPanel("Points") {
+            RibbonButton("Create Point", system: "plus.circle", large: true) { commands.run("CREATEPOINT") }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Bearing/Distance", system: "location.north.line") { commands.run("POINTBYBEARING") }
+                RibbonButton("Points from Objects", system: "arrow.triangle.2.circlepath") { commands.run("POINTSFROMENTITIES") }
+                RibbonButton("Import Points", system: "square.and.arrow.down") { commands.importPoints() }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Export Points", system: "square.and.arrow.up") { commands.exportPoints() }.disabled(!hasPoints)
+                RibbonButton("Create Point Group", system: "folder.badge.plus") { commands.present(.createPointGroup) }
+                RibbonButton("Import LandXML", system: "doc.badge.arrow.up") { commands.importLandXML() }
+            }
+        }
+        RibbonPanel("COGO") {
+            RibbonButton("Inverse", system: "arrow.left.and.right", large: true) { commands.run("COGOINVERSE") }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Measure", system: "ruler") { commands.run("MEASUREGEOM") }
+                RibbonButton("Distance", system: "arrow.left.and.right") { commands.run("DIST") }
+                RibbonButton("ID Point", system: "mappin.and.ellipse") { commands.run("ID") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Area", system: "square.dashed") { commands.run("AREA") }
+                RibbonButton("Line by Bearing ('BD)", system: "line.diagonal") { commands.run("LINE") }
+                RibbonButton("Create Line", system: "line.diagonal") { commands.run("LINE") }
+            }
+        }
+        RibbonPanel("Feature Codes") {
+            RibbonButton("Description Keys", system: "tag", large: true) { commands.present(.descriptionKeys) }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Apply Keys", system: "wand.and.stars") { commands.run("APPLYDESCKEYS") }.disabled(!hasPoints)
+                RibbonButton("Point Groups", system: "folder.badge.gearshape") { if let g = document.project.pointGroups.first { viewState.selection = .pointGroup(g.id) } }
+            }
+        }
+        RibbonPanel("Surfaces") {
+            RibbonButton("Create Surface", system: "mountain.2", large: true) { commands.present(.createSurface) }
+                .contextMenu { surfaceMenuItems }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("From Selection", system: "cursorarrow.click.2") { commands.present(.createSurface) }.disabled(commands.definitionFromSelection().isEmpty)
+                Menu { ForEach(document.project.surfaces) { s in Button(s.name) { commands.addToSurface(s.id, items: commands.definitionFromSelection()) } }; if document.project.surfaces.isEmpty { Text("No surfaces") } } label: { Label("Add Selection to Surface", systemImage: "plus.square.on.square") }
+                    .menuStyle(.borderlessButton).font(.caption).disabled(commands.definitionFromSelection().isEmpty).fixedSize()
+            }
         }
     }
 

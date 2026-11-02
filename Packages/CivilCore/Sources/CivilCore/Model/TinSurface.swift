@@ -13,32 +13,69 @@ public struct TinTriangle: Hashable, Codable, Sendable {
     public var indices: [Int] { [a, b, c] }
 }
 
+/// One entry of a surface's definition (Civil 3D's Definition tree: point
+/// groups, point files, breaklines, drawing objects).
+public enum SurfaceDefinitionItem: Hashable, Codable, Sendable, Identifiable {
+    case pointGroup(UUID)
+    /// COGO points by number (survey points added directly).
+    case points([Int])
+    /// A superline used as a breakline.
+    case breakline(site: UUID, line: UUID)
+    /// A drawing line/polyline (at its elevation) used as a breakline.
+    case entityBreakline(UUID)
+    /// Drawing point entities (at their elevation) as surface points.
+    case entityPoints([UUID])
+
+    public var id: String {
+        switch self {
+        case .pointGroup(let g): return "group:\(g)"
+        case .points(let n): return "points:\(n.count):\(n.first ?? 0)-\(n.last ?? 0)"
+        case .breakline(_, let l): return "breakline:\(l)"
+        case .entityBreakline(let e): return "entity:\(e)"
+        case .entityPoints(let e): return "entitypoints:\(e.count):\(e.first?.uuidString ?? "")"
+        }
+    }
+}
+
 /// Mirrors `TinSurface`: vertices + faces, with a definition that records
-/// where the data came from (a point group or imported LandXML).
-public struct TinSurface: Identifiable, Hashable, Codable, Sendable {
+/// where the data came from (point groups, points, breaklines, drawing objects)
+/// so the surface can be rebuilt when they change.
+public struct TinSurface: Identifiable, Hashable, Sendable {
     public var id: UUID
     public var name: String
     public var description: String
     public var vertices: [Point3D]
     public var triangles: [TinTriangle]
-    public var sourcePointGroupID: UUID?
+    public var definition: [SurfaceDefinitionItem]
     public var majorContourInterval: Double
     public var minorContourInterval: Double
     /// Civil 3D's "Maximum triangle length" build option: edges longer than
     /// this on the hull are removed. `nil` keeps every Delaunay triangle.
     public var maximumTriangleLength: Double?
 
-    public init(id: UUID = UUID(), name: String, description: String = "", vertices: [Point3D] = [], triangles: [TinTriangle] = [], sourcePointGroupID: UUID? = nil, majorContourInterval: Double = 5, minorContourInterval: Double = 1, maximumTriangleLength: Double? = nil) {
+    public init(id: UUID = UUID(), name: String, description: String = "", vertices: [Point3D] = [], triangles: [TinTriangle] = [], sourcePointGroupID: UUID? = nil, definition: [SurfaceDefinitionItem] = [], majorContourInterval: Double = 5, minorContourInterval: Double = 1, maximumTriangleLength: Double? = nil) {
         self.id = id
         self.name = name
         self.description = description
         self.vertices = vertices
         self.triangles = triangles
-        self.sourcePointGroupID = sourcePointGroupID
+        self.definition = definition
+        if let g = sourcePointGroupID, !definition.contains(.pointGroup(g)) { self.definition.insert(.pointGroup(g), at: 0) }
         self.majorContourInterval = majorContourInterval
         self.minorContourInterval = minorContourInterval
         self.maximumTriangleLength = maximumTriangleLength
     }
+
+    /// The first point group in the definition (what older code called the source).
+    public var sourcePointGroupID: UUID? {
+        for item in definition { if case .pointGroup(let g) = item { return g } }
+        return nil
+    }
+
+    /// Whether the surface can be rebuilt from its definition.
+    public var isRebuildable: Bool { !definition.isEmpty }
+
+    private enum CodingKeys: String, CodingKey { case id, name, description, vertices, triangles, sourcePointGroupID, definition, majorContourInterval, minorContourInterval, maximumTriangleLength }
 
     public var bounds: Bounds2D? { Bounds2D(points: vertices.map(\.plan)) }
 
@@ -99,5 +136,30 @@ public struct TinSurface: Identifiable, Hashable, Codable, Sendable {
             maximumTriangleArea: maxA,
             maximumTriangleLength: maxLen
         )
+    }
+}
+
+extension TinSurface: Codable {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        vertices = try c.decodeIfPresent([Point3D].self, forKey: .vertices) ?? []
+        triangles = try c.decodeIfPresent([TinTriangle].self, forKey: .triangles) ?? []
+        definition = try c.decodeIfPresent([SurfaceDefinitionItem].self, forKey: .definition) ?? []
+        if definition.isEmpty, let g = try c.decodeIfPresent(UUID.self, forKey: .sourcePointGroupID) { definition = [.pointGroup(g)] }
+        majorContourInterval = try c.decodeIfPresent(Double.self, forKey: .majorContourInterval) ?? 5
+        minorContourInterval = try c.decodeIfPresent(Double.self, forKey: .minorContourInterval) ?? 1
+        maximumTriangleLength = try c.decodeIfPresent(Double.self, forKey: .maximumTriangleLength)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id); try c.encode(name, forKey: .name); try c.encode(description, forKey: .description)
+        try c.encode(vertices, forKey: .vertices); try c.encode(triangles, forKey: .triangles)
+        try c.encode(definition, forKey: .definition)
+        try c.encode(majorContourInterval, forKey: .majorContourInterval); try c.encode(minorContourInterval, forKey: .minorContourInterval)
+        try c.encodeIfPresent(maximumTriangleLength, forKey: .maximumTriangleLength)
     }
 }

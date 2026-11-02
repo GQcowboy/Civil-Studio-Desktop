@@ -27,36 +27,6 @@ struct SheetFrame<Content: View>: View {
 
 // MARK: Create Surface (Home ▸ Create Ground Data ▸ Surfaces)
 
-struct CreateSurfaceSheet: View {
-    @ObservedObject var document: ProjectDocument
-    @ObservedObject var commands: AppCommands
-    @State private var name = "EG"
-    @State private var groupID: UUID?
-    @State private var maxLength = 0.0
-
-    var body: some View {
-        SheetFrame(title: "Create Surface", primary: "Create", canSubmit: groupID != nil && !name.isEmpty, onSubmit: {
-            commands.createSurface(name: name, pointGroupID: groupID!, maximumTriangleLength: maxLength > 0 ? maxLength : nil)
-        }) {
-            Form {
-                TextField("Name", text: $name)
-                Picker("Point group", selection: $groupID) {
-                    Text("Choose…").tag(UUID?.none)
-                    ForEach(document.project.pointGroups) { g in
-                        Text("\(g.name) (\(g.members(in: document.project.points).count) points)").tag(UUID?.some(g.id))
-                    }
-                }
-                NumberField(label: "Maximum triangle length (0 = none)", value: $maxLength, format: "%.1f")
-            }
-            .formStyle(.columns)
-            Text("Type: TIN surface. Build: Delaunay triangulation of the point group, as Civil 3D's Create Surface ▸ Definition ▸ Point Groups.").font(.caption).foregroundStyle(.secondary)
-        }
-        .onAppear {
-            groupID = document.project.pointGroups.first?.id
-            name = document.project.uniqueName("EG", existing: document.project.surfaces.map(\.name))
-        }
-    }
-}
 
 // MARK: Create Alignment (Home ▸ Create Design ▸ Alignment ▸ Alignment Creation Tools)
 

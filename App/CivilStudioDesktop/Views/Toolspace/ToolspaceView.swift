@@ -31,11 +31,31 @@ struct ToolspaceView: View {
                         Label("\(pt.number)  \(pt.rawDescription)", systemImage: "circle.dotted").tag(Selection.point(pt.id))
                     }
                     if p.points.count > 500 { Text("… \(p.points.count - 500) more").font(.caption).foregroundStyle(.secondary) }
-                } label: { Label("Points (\(p.points.count))", systemImage: "circle.grid.3x3") }
+                } label: {
+                    Label("Points (\(p.points.count))", systemImage: "circle.grid.3x3")
+                        .contextMenu {
+                            Button("Create Point") { commands.run("CREATEPOINT") }
+                            Button("Create Point: Bearing/Distance") { commands.run("POINTBYBEARING") }
+                            Button("Create Points from Objects") { commands.run("POINTSFROMENTITIES") }
+                            Button("Import Points…") { commands.importPoints() }
+                            Divider()
+                            Button("Create Point Group…") { commands.present(.createPointGroup) }
+                            Button("Description Keys…") { commands.present(.descriptionKeys) }
+                            Button("Apply Description Keys") { commands.run("APPLYDESCKEYS") }
+                        }
+                }
 
                 DisclosureGroup {
                     ForEach(p.pointGroups) { g in
                         Label("\(g.name) (\(g.members(in: p.points).count))", systemImage: "folder").tag(Selection.pointGroup(g.id))
+                            .contextMenu {
+                                Button("Create Surface from Group…") { viewState.selection = .pointGroup(g.id); commands.present(.createSurface) }
+                                Menu("Add to Surface") {
+                                    ForEach(p.surfaces) { s in Button(s.name) { commands.addToSurface(s.id, items: [.pointGroup(g.id)]) } }
+                                    if p.surfaces.isEmpty { Text("No surfaces") }
+                                }
+                                Button("Delete", role: .destructive) { commands.delete(.pointGroup(g.id)) }
+                            }
                     }
                 } label: { Label("Point Groups", systemImage: "folder.badge.gearshape") }
 
@@ -45,7 +65,8 @@ struct ToolspaceView: View {
                         Label(s.name, systemImage: "mountain.2").tag(Selection.surface(s.id))
                             .contextMenu {
                                 Button("Surface Properties…") { commands.present(.surfaceProperties(s.id)) }
-                                Button("Rebuild") { commands.rebuildSurface(s.id) }.disabled(s.sourcePointGroupID == nil)
+                                Button("Rebuild") { commands.rebuildSurface(s.id) }.disabled(!s.isRebuildable)
+                                Button("Add Selection to Surface") { commands.addToSurface(s.id, items: commands.definitionFromSelection()) }.disabled(commands.definitionFromSelection().isEmpty)
                                 Button("Delete", role: .destructive) { commands.delete(.surface(s.id)) }
                             }
                     }
@@ -149,6 +170,11 @@ struct ToolspaceView: View {
                     Label(fl.name, systemImage: "scribble").tag(Selection.featureLine(site: s.id, line: fl.id))
                         .contextMenu {
                             Button("Elevation Editor…") { viewState.selection = .featureLine(site: s.id, line: fl.id); commands.present(.elevationEditor(site: s.id, line: fl.id)) }
+                            Button("Create Surface with this Breakline…") { viewState.selection = .featureLine(site: s.id, line: fl.id); commands.present(.createSurface) }
+                            Menu("Add to Surface as Breakline") {
+                                ForEach(p.surfaces) { surf in Button(surf.name) { commands.addToSurface(surf.id, items: [.breakline(site: s.id, line: fl.id)]) } }
+                                if p.surfaces.isEmpty { Text("No surfaces") }
+                            }
                             Button("Zoom to") { viewState.selection = .featureLine(site: s.id, line: fl.id); commands.zoomExtents() }
                             Button("Delete", role: .destructive) { commands.delete(.featureLine(site: s.id, line: fl.id)) }
                         }

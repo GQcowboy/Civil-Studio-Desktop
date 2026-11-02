@@ -10,6 +10,7 @@ enum SheetKind: Identifiable {
     case layerProperties, draftingSettings
     case elevationEditor(site: UUID, line: UUID), superlinesFromObjects
     case pipeRunElevations(network: UUID, run: UUID), pipeCatalog, structureCatalog, takeoff
+    case createPointGroup, descriptionKeys
 
     var id: String {
         switch self {
@@ -39,6 +40,8 @@ enum SheetKind: Identifiable {
         case .pipeCatalog: return "pipeCatalog"
         case .structureCatalog: return "structureCatalog"
         case .takeoff: return "takeoff"
+        case .createPointGroup: return "createPointGroup"
+        case .descriptionKeys: return "descriptionKeys"
         }
     }
 }
@@ -85,15 +88,18 @@ final class AppCommands: ObservableObject {
             if let groupName, !groupName.isEmpty {
                 group = PointGroup(name: project.uniqueName(groupName, existing: project.pointGroups.map(\.name)), explicitPointNumbers: [])
             }
+            var keyed = 0
             document.mutate("Import Points") { p in
                 let before = Set(p.points.map(\.id))
                 _ = p.addPoints(result.points)
+                let added = Set(p.points.filter { !before.contains($0.id) }.map(\.id))
                 if var g = group {
-                    g.explicitPointNumbers = Set(p.points.filter { !before.contains($0.id) }.map(\.number))
+                    g.explicitPointNumbers = Set(p.points.filter { added.contains($0.id) }.map(\.number))
                     p.pointGroups.append(g)
                 }
+                keyed = p.applyDescriptionKeys(to: added)
             }
-            vs.log("Imported \(result.points.count) points from \(url.lastPathComponent) (\(format.name)); \(result.skippedLines) lines skipped.")
+            vs.log("Imported \(result.points.count) points from \(url.lastPathComponent) (\(format.name)); \(result.skippedLines) lines skipped; \(keyed) matched description keys.")
             vs.zoomExtentsRequested += 1
         } catch {
             vs.log("Import failed: \(error.localizedDescription)")
@@ -316,26 +322,90 @@ final class AppCommands: ObservableObject {
 
     // MARK: Create Ground Data / Create Design
 
-    func createSurface(name: String, pointGroupID: UUID, maximumTriangleLength: Double?) {
-        guard let group = project.pointGroup(id: pointGroupID) else { return }
-        let members = group.members(in: project.points).map(\.location)
-        guard members.count >= 3 else { vs.log("Point group \(group.name) has fewer than 3 points."); return }
-        let r = DelaunayTriangulator.triangulate(members, maximumTriangleLength: maximumTriangleLength)
-        var s = TinSurface(name: project.uniqueName(name, existing: project.surfaces.map(\.name)), description: "From point group \(group.name)", vertices: r.vertices, triangles: r.triangles, sourcePointGroupID: pointGroupID, majorContourInterval: project.linearUnit.defaultMajorContourInterval, minorContourInterval: project.linearUnit.defaultMinorContourInterval, maximumTriangleLength: maximumTriangleLength)
-        s.description = "From point group \(group.name)"
+    /// Builds a surface from a definition (point groups, points, breaklines,
+    /// drawing objects), as Civil 3D's Create Surface followed by adding data.
+    func createSurface(name: String, definition: [SurfaceDefinitionItem], maximumTriangleLength: Double?) {
+        let r = SurfaceBuilder.build(definition: definition, project: project, maximumTriangleLength: maximumTriangleLength)
+        guard r.triangles.count >= 1 else { vs.log("Surface not created: " + (r.warnings.first ?? "fewer than 3 points.")); return }
+        let s = TinSurface(name: project.uniqueName(name, existing: project.surfaces.map(\.name)), description: describe(definition), vertices: r.vertices, triangles: r.triangles, definition: definition, majorContourInterval: project.linearUnit.defaultMajorContourInterval, minorContourInterval: project.linearUnit.defaultMinorContourInterval, maximumTriangleLength: maximumTriangleLength)
         document.mutate("Create Surface") { $0.surfaces.append(s) }
         vs.selection = .surface(s.id)
-        vs.log("Created surface \(s.name): \(r.vertices.count) points, \(r.triangles.count) triangles.")
+        vs.showContours = true
+        var msg = "Created surface \(s.name): \(r.vertices.count) points, \(r.triangles.count) triangles"
+        if r.breaklineSegments > 0 { msg += ", \(r.enforcedSegments)/\(r.breaklineSegments) breakline segments enforced" }
+        if !r.warnings.isEmpty { msg += ". " + r.warnings.joined(separator: " ") }
+        vs.log(msg + ".")
+        document.engine.log(msg + ".")
     }
 
     func rebuildSurface(_ id: UUID) {
-        guard let s = project.surface(id: id), let gid = s.sourcePointGroupID, let g = project.pointGroup(id: gid) else { return }
-        let r = DelaunayTriangulator.triangulate(g.members(in: project.points).map(\.location), maximumTriangleLength: s.maximumTriangleLength)
+        guard let s = project.surface(id: id), s.isRebuildable else { vs.log("That surface has no definition to rebuild from."); return }
+        let r = SurfaceBuilder.build(definition: s.definition, project: project, maximumTriangleLength: s.maximumTriangleLength)
+        guard !r.triangles.isEmpty else { vs.log("Rebuild of \(s.name) produced no triangles: " + (r.warnings.first ?? "")); return }
         document.mutate("Rebuild Surface") { p in
             guard let i = p.surfaces.firstIndex(where: { $0.id == id }) else { return }
             p.surfaces[i].vertices = r.vertices; p.surfaces[i].triangles = r.triangles
         }
-        vs.log("Rebuilt \(s.name).")
+        vs.log("Rebuilt \(s.name): \(r.vertices.count) points, \(r.triangles.count) triangles" + (r.breaklineSegments > 0 ? ", \(r.enforcedSegments)/\(r.breaklineSegments) breakline segments" : "") + ".")
+    }
+
+    /// Adds definition items (from the selection or a menu) to a surface and rebuilds it.
+    func addToSurface(_ id: UUID, items: [SurfaceDefinitionItem]) {
+        guard let s = project.surface(id: id) else { return }
+        let fresh = items.filter { !s.definition.contains($0) }
+        guard !fresh.isEmpty else { vs.log("Nothing new to add to \(s.name)."); return }
+        document.mutate("Add to Surface") { p in
+            guard let i = p.surfaces.firstIndex(where: { $0.id == id }) else { return }
+            p.surfaces[i].definition += fresh
+            let r = SurfaceBuilder.build(definition: p.surfaces[i].definition, project: p, maximumTriangleLength: p.surfaces[i].maximumTriangleLength)
+            if !r.triangles.isEmpty { p.surfaces[i].vertices = r.vertices; p.surfaces[i].triangles = r.triangles }
+            p.surfaces[i].description = self.describe(p.surfaces[i].definition)
+        }
+        vs.log("Added \(fresh.count) item(s) to \(s.name) and rebuilt it: " + fresh.map { describe([$0]) }.joined(separator: ", ") + ".")
+    }
+
+    func removeFromSurface(_ id: UUID, item: SurfaceDefinitionItem) {
+        document.mutate("Remove from Surface") { p in
+            guard let i = p.surfaces.firstIndex(where: { $0.id == id }) else { return }
+            p.surfaces[i].definition.removeAll { $0 == item }
+            let r = SurfaceBuilder.build(definition: p.surfaces[i].definition, project: p, maximumTriangleLength: p.surfaces[i].maximumTriangleLength)
+            if !r.triangles.isEmpty { p.surfaces[i].vertices = r.vertices; p.surfaces[i].triangles = r.triangles }
+        }
+    }
+
+    /// Definition items for the current selection: COGO points, superlines
+    /// (as breaklines), drawing lines/polylines (as breaklines) and drawing points.
+    func definitionFromSelection() -> [SurfaceDefinitionItem] {
+        var out: [SurfaceDefinitionItem] = []
+        var numbers: [Int] = [], breaklines: [UUID] = [], pointEntities: [UUID] = []
+        for r in vs.selectedRefs {
+            switch r {
+            case .cogoPoint(let id): if let pt = project.points.first(where: { $0.id == id }) { numbers.append(pt.number) }
+            case .featureLine(let sid, let lid): out.append(.breakline(site: sid, line: lid))
+            case .drawing(let id):
+                guard let e = project.entity(id: id) else { continue }
+                if case .point = e.geometry { pointEntities.append(id) } else if !e.segments.isEmpty { breaklines.append(id) }
+            default: break
+            }
+        }
+        if case .pointGroup(let g)? = vs.selection { out.append(.pointGroup(g)) }
+        if case .featureLine(let sid, let lid)? = vs.selection, !out.contains(.breakline(site: sid, line: lid)) { out.append(.breakline(site: sid, line: lid)) }
+        if !numbers.isEmpty { out.append(.points(numbers)) }
+        out += breaklines.map { .entityBreakline($0) }
+        if !pointEntities.isEmpty { out.append(.entityPoints(pointEntities)) }
+        return out
+    }
+
+    func describe(_ items: [SurfaceDefinitionItem]) -> String {
+        items.map { item -> String in
+            switch item {
+            case .pointGroup(let g): return "point group \(project.pointGroup(id: g)?.name ?? "?")"
+            case .points(let n): return "\(n.count) points"
+            case .breakline(let sid, let lid): return "breakline \(project.site(id: sid)?.featureLine(id: lid)?.name ?? "?")"
+            case .entityBreakline(let e): return "breakline \(project.entity(id: e)?.typeName.lowercased() ?? "entity")"
+            case .entityPoints(let ids): return "\(ids.count) drawing points"
+            }
+        }.joined(separator: ", ")
     }
 
     /// Saves a derived (corridor/grading) surface as a regular surface object.

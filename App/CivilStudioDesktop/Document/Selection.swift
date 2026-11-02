@@ -175,7 +175,7 @@ final class ViewState: ObservableObject {
 }
 
 enum RibbonTab: String, CaseIterable, Identifiable {
-    case home = "Home", cad = "CAD", insert = "Insert", modify = "Modify", analyze = "Analyze", view = "View", output = "Output"
+    case home = "Home", design = "Design", survey = "Survey", cad = "CAD", insert = "Insert", modify = "Modify", analyze = "Analyze", view = "View", output = "Output"
     var id: String { rawValue }
 }
 

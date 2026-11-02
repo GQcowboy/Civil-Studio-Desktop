@@ -635,23 +635,31 @@ final class PlanNSView: NSView {
         let visible = CGRect(origin: .zero, size: bounds.size).insetBy(dx: -20, dy: -20)
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: theme.isDark ? NSColor(calibratedWhite: 0.85, alpha: 1) : theme.dim]
         let showLabels = labels && scale > 1.5
-        ctx.setStrokeColor(theme.pointMarker.cgColor)
         ctx.setLineWidth(1)
         var drawn = 0
+        let table = document?.project.layerTable ?? [:]
+        var byColor: [Int: [CGPoint]] = [:]
         for p in points {
             let v = toView(p.location.plan)
             guard visible.contains(v) else { continue }
             drawn += 1
             if drawn > 20000 { break }
-            ctx.move(to: CGPoint(x: v.x - 3, y: v.y)); ctx.addLine(to: CGPoint(x: v.x + 3, y: v.y))
-            ctx.move(to: CGPoint(x: v.x, y: v.y - 3)); ctx.addLine(to: CGPoint(x: v.x, y: v.y + 3))
+            let color = p.layer.isEmpty ? -1 : (table[p.layer.lowercased()]?.color ?? -1)
+            byColor[color, default: []].append(v)
         }
-        ctx.strokePath()
+        for (color, pts) in byColor {
+            ctx.setStrokeColor(color < 0 ? theme.pointMarker.cgColor : theme.aci(color).cgColor)
+            for v in pts {
+                ctx.move(to: CGPoint(x: v.x - 3, y: v.y)); ctx.addLine(to: CGPoint(x: v.x + 3, y: v.y))
+                ctx.move(to: CGPoint(x: v.x, y: v.y - 3)); ctx.addLine(to: CGPoint(x: v.x, y: v.y + 3))
+            }
+            ctx.strokePath()
+        }
         if showLabels {
             for p in points.prefix(5000) {
                 let v = toView(p.location.plan)
                 guard visible.contains(v) else { continue }
-                NSAttributedString(string: "\(p.number)\n\(String(format: "%.2f", p.elevation))\n\(p.rawDescription)", attributes: attrs).draw(at: CGPoint(x: v.x + 4, y: v.y - 24))
+                NSAttributedString(string: "\(p.number)\n\(String(format: "%.2f", p.elevation))\n\(p.displayDescription)", attributes: attrs).draw(at: CGPoint(x: v.x + 4, y: v.y - 24))
             }
         }
         if case .point(let id) = selection, let p = points.first(where: { $0.id == id }) {
@@ -1144,6 +1152,17 @@ final class PlanNSView: NSView {
         if !doc.viewState.selectedRefs.isEmpty {
             for n in ["ERASE", "MOVE", "COPY", "ROTATE", "SCALE", "MIRROR", "LIST"] { menu.addItem(withTitle: n.capitalized, action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = n }
             menu.addItem(.separator())
+            if let cmd = commands, !cmd.definitionFromSelection().isEmpty {
+                menu.addItem(withTitle: "Create Surface from Selection…", action: #selector(menuCreateSurface), keyEquivalent: "")
+                if !doc.project.surfaces.isEmpty {
+                    let sub = NSMenu()
+                    for surf in doc.project.surfaces { let it = sub.addItem(withTitle: surf.name, action: #selector(menuAddToSurface(_:)), keyEquivalent: ""); it.representedObject = surf.id.uuidString; it.target = self }
+                    let item = NSMenuItem(title: "Add Selection to Surface", action: nil, keyEquivalent: "")
+                    menu.addItem(item); menu.setSubmenu(sub, for: item)
+                }
+                menu.addItem(withTitle: "Create Points from Objects", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = "POINTSFROMENTITIES"
+                menu.addItem(.separator())
+            }
             menu.addItem(withTitle: "Deselect All", action: #selector(menuDeselect), keyEquivalent: "")
         } else {
             for n in ["LINE", "PLINE", "CIRCLE", "ARC", "RECTANG", "TEXT"] { menu.addItem(withTitle: n.capitalized, action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = n }
@@ -1161,6 +1180,11 @@ final class PlanNSView: NSView {
     }
 
     @objc private func menuDeselect() { document?.viewState.selectedRefs = [] }
+    @objc private func menuCreateSurface() { commands?.present(.createSurface) }
+    @objc private func menuAddToSurface(_ sender: NSMenuItem) {
+        guard let cmd = commands, let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
+        cmd.addToSurface(id, items: cmd.definitionFromSelection())
+    }
 
     @objc private func menuSnapOverride(_ sender: NSMenuItem) {
         guard let eng = engine, let raw = sender.representedObject as? String else { return }

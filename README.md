@@ -143,6 +143,36 @@ volumes, pipe runs and structures and the entity/layer counts. `export-dxf <in>
 to and from DXF; `import-ifc <in.ifc> [-o out]` and `export-ifc <in> -o out.ifc`
 do the same for pipe networks.
 
+## Surfaces, survey points and the Design and Survey tabs
+
+Create Surface (Home, Design or Survey ▸ Surfaces, `CREATESURFACE`) builds a
+TIN from a **definition** you assemble in the dialog: any point groups, the
+selected COGO points, superlines as **breaklines**, and selected drawing
+lines/polylines (breaklines) or point entities. Breakline segments are
+enforced as triangle edges (constrained Delaunay), so a swale or curb line
+drawn as a superline shapes the surface instead of being bridged by the
+triangles. The definition stays with the surface: Rebuild follows later edits,
+the properties panel lists and removes items, and more data is added from the
+context menus: right-click a superline (Add to Surface as Breakline, Create
+Surface with this Breakline), a point group (Create Surface from Group, Add to
+Surface), a surface (Add Selection to Surface) or a plan selection (Create
+Surface from Selection, Add Selection to Surface).
+
+The ribbon gains a **Design** tab with every creation tool (surfaces,
+alignments and profiles, assemblies and corridors, parcels, superlines and
+grading, pipe networks) and a **Survey** tab: Create Point (`CREATEPOINT`),
+Bearing/Distance (`POINTBYBEARING`: base point, quadrant bearing or azimuth,
+distance, description, elevation, repeating from each new point), Points from
+Objects (`POINTSFROMENTITIES`), import/export, Create Point Group (name,
+description wildcard, selected points), COGO Inverse (`COGOINVERSE`: bearing,
+azimuth, horizontal and slope distance, ΔZ and grade), Measure/Distance/ID/Area,
+and **Feature Codes**: the Description Keys editor (`DESCRIPTIONKEYS`), a
+stock set of codes (GRND, EP, BC, TC, CL, TREE, MH, CB, WV, FH, PP, BLDG, FNC,
+IP, CP) that set a point's layer, full description (`$*`, `$1`…) and point
+group as points are created or imported, and Apply Keys (`APPLYDESCKEYS`) for
+existing points. Points draw in their layer's colour and label with the full
+description. The Civil menu lists the same commands.
+
 ## Pipe networks
 
 Pipe networks work the way you draw them, not the way Civil 3D's structure-to-
@@ -210,12 +240,13 @@ BIM tools arrive as runs, pipe types and structure parts in the catalogs.
 Set `CIVILSTUDIO_SNAPSHOT=/path/out.png` (and optionally
 `CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe|structure`,
 `CIVILSTUDIO_SNAPSHOT_LAYOUT=plan|planAndModel|model`, `CIVILSTUDIO_SNAPSHOT_TAB=home|view|…`,
-`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings|pipeRunElevations|pipeCatalog|structureCatalog|takeoff` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_IMPORT=file.xml|.dxf|.ifc`, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
+`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings|pipeRunElevations|pipeCatalog|structureCatalog|takeoff|createSurface|createPointGroup|descriptionKeys` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_IMPORT=file.xml|.dxf|.ifc`, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
 document path; it renders the window (compositing the SceneKit view) to the
 PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
 first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
-`@wheel3d` does the same in the 3D model view; `@wait` lets the UI render before the
+`@wheel3d` does the same in the 3D model view; `@surface name` creates a surface from the
+selection; `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a
 value, `@describe` logs the selected object)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so
@@ -242,8 +273,10 @@ shading. Corridor and grading surfaces are derived objects that rebuild
 automatically.
 
 Fourth slice: pipe networks redone as pipe runs with a Pipe Catalog, a
-Structure Catalog with a parts builder, structure connections, takeoff, and
-IFC4 in/out (see Pipe networks above).
+Structure Catalog with a parts builder, structure inverts, takeoff, and IFC4
+in/out; surfaces built from definitions with breaklines (constrained
+Delaunay) and add-to-surface menus; Design and Survey ribbon tabs with COGO
+commands and description keys.
 
 Third slice: the AutoCAD command layer. Command line with prompts, options,
 aliases and autocomplete; drawing commands (LINE, PLINE with arcs, CIRCLE,

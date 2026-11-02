@@ -19,6 +19,8 @@ public struct Project: Codable, Hashable, Sendable {
     /// The Pipe Catalog and Structure Catalog the networks draw from.
     public var pipeCatalog: PipeCatalog
     public var structureCatalog: StructureCatalog
+    /// Description keys (feature code management) applied to survey points.
+    public var descriptionKeys: [DescriptionKey]
     /// AutoCAD layers (layer "0" always exists).
     public var layers: [Layer]
     public var currentLayer: String
@@ -39,13 +41,14 @@ public struct Project: Codable, Hashable, Sendable {
         self.pipeNetworks = []
         self.pipeCatalog = .stock(metric: linearUnit.isMetric)
         self.structureCatalog = .stock(metric: linearUnit.isMetric)
+        self.descriptionKeys = DescriptionKey.stock()
         self.layers = [Layer.zero()]
         self.currentLayer = "0"
         self.entities = []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, layers, currentLayer, entities
+        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, layers, currentLayer, entities
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -64,6 +67,7 @@ public struct Project: Codable, Hashable, Sendable {
         pipeNetworks = try c.decodeIfPresent([PipeNetwork].self, forKey: .pipeNetworks) ?? []
         pipeCatalog = try c.decodeIfPresent(PipeCatalog.self, forKey: .pipeCatalog) ?? .stock(metric: linearUnit.isMetric)
         structureCatalog = try c.decodeIfPresent(StructureCatalog.self, forKey: .structureCatalog) ?? .stock(metric: linearUnit.isMetric)
+        descriptionKeys = try c.decodeIfPresent([DescriptionKey].self, forKey: .descriptionKeys) ?? DescriptionKey.stock()
         layers = try c.decodeIfPresent([Layer].self, forKey: .layers) ?? [Layer.zero()]
         if !layers.contains(where: { $0.name == "0" }) { layers.insert(Layer.zero(), at: 0) }
         currentLayer = try c.decodeIfPresent(String.self, forKey: .currentLayer) ?? "0"
@@ -71,6 +75,24 @@ public struct Project: Codable, Hashable, Sendable {
         formatVersion = Project.formatVersion
         // Format 3 networks arrive with the pipe types their pipes were drawn with.
         for i in pipeNetworks.indices { absorbPendingTypes(networkIndex: i) }
+    }
+
+    /// Applies the description keys to points (all, or the given ids): layer,
+    /// full description and point-group membership. Returns how many matched.
+    @discardableResult
+    public mutating func applyDescriptionKeys(to ids: Set<UUID>? = nil) -> Int {
+        var matched = 0
+        for i in points.indices where ids == nil || ids!.contains(points[i].id) {
+            guard let key = descriptionKeys.first(where: { $0.matches(points[i]) }) else { continue }
+            matched += 1
+            points[i].fullDescription = key.expand(points[i].rawDescription)
+            if !key.layer.isEmpty { points[i].layer = key.layer; _ = ensureLayer(key.layer) }
+            if !key.pointGroup.isEmpty {
+                if let gi = pointGroups.firstIndex(where: { $0.name == key.pointGroup }) { pointGroups[gi].explicitPointNumbers.insert(points[i].number) }
+                else { pointGroups.append(PointGroup(name: key.pointGroup, explicitPointNumbers: [points[i].number])) }
+            }
+        }
+        return matched
     }
 
     /// Moves a network's pending (imported/migrated) pipe types into the catalog

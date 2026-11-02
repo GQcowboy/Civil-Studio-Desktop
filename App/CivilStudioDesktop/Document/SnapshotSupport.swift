@@ -111,6 +111,14 @@ enum SnapshotSupport {
                         }
                         continue
                     }
+                    if line.hasPrefix("@surface") {
+                        // Create a surface from the selection (plus _All Points when nothing selected provides points).
+                        var def = document.commands.definitionFromSelection()
+                        if !def.contains(where: { if case .points = $0 { return true }; if case .pointGroup = $0 { return true }; return false }), let g = document.project.pointGroups.first { def.insert(.pointGroup(g.id), at: 0) }
+                        let name = line.dropFirst(8).trimmingCharacters(in: .whitespaces)
+                        document.commands.createSurface(name: name.isEmpty ? "EG" : name, definition: def, maximumTriangleLength: nil)
+                        continue
+                    }
                     if line == "@describe" {
                         if let r = document.viewState.selectedRefs.first { document.engine.log("script: model: " + CommandSupport.describe(r, document)) }
                         continue
@@ -181,6 +189,9 @@ enum SnapshotSupport {
             case "pipeCatalog": document.commands.present(.pipeCatalog)
             case "structureCatalog": document.commands.present(.structureCatalog)
             case "takeoff": document.commands.present(.takeoff)
+            case "createSurface": document.commands.present(.createSurface)
+            case "createPointGroup": document.commands.present(.createPointGroup)
+            case "descriptionKeys": document.commands.present(.descriptionKeys)
             case "layerProperties": document.commands.present(.layerProperties)
             case "draftingSettings": document.commands.present(.draftingSettings)
             default: break

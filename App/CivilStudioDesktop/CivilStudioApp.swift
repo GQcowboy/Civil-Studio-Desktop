@@ -67,6 +67,13 @@ struct CivilMenu: View {
 
     var body: some View {
         Button("Create Surface…") { document?.commands.present(.createSurface) }.disabled(document == nil)
+        Button("Create COGO Point") { document?.commands.run("CREATEPOINT") }.disabled(document == nil)
+        Button("Create Point by Bearing/Distance") { document?.commands.run("POINTBYBEARING") }.disabled(document == nil)
+        Button("Create Points from Objects") { document?.commands.run("POINTSFROMENTITIES") }.disabled(document == nil)
+        Button("Create Point Group…") { document?.commands.present(.createPointGroup) }.disabled(document == nil)
+        Button("Description Keys…") { document?.commands.present(.descriptionKeys) }.disabled(document == nil)
+        Button("COGO Inverse") { document?.commands.run("COGOINVERSE") }.disabled(document == nil)
+        Divider()
         Button("Create Alignment…") { document?.commands.present(.createAlignment) }.disabled(document == nil)
         Button("Create Surface Profile…") { document?.commands.present(.createSurfaceProfile) }.disabled(document == nil)
         Button("Profile Creation Tools…") { document?.commands.present(.createLayoutProfile) }.disabled(document == nil)

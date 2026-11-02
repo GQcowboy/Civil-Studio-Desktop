@@ -145,8 +145,14 @@ struct PointEditor: View {
             NumberField(label: "Northing", value: Binding(get: { p.northing }, set: { v in document.mutate("Edit Point") { $0.points[index].location.y = v } }))
             NumberField(label: "Elevation", value: Binding(get: { p.elevation }, set: { v in document.mutate("Edit Point") { $0.points[index].location.z = v } }))
             TextField("Raw description", text: Binding(get: { p.rawDescription }, set: { v in document.mutate("Edit Point") { $0.points[index].rawDescription = v } }))
+            TextField("Full description", text: Binding(get: { p.fullDescription }, set: { v in document.mutate("Edit Point") { $0.points[index].fullDescription = v } }))
+            Picker("Layer", selection: Binding(get: { p.layer }, set: { v in document.mutate("Point Layer") { $0.points[index].layer = v } })) {
+                Text("Default").tag("")
+                ForEach(document.project.layers) { l in Text(l.name).tag(l.name) }
+            }
         }
         .formStyle(.grouped).scrollDisabled(true)
+        Button("Apply description keys to this point") { document.mutate("Apply Description Keys") { $0.applyDescriptionKeys(to: [p.id]) } }.controlSize(.small)
         Text("Member of: " + document.project.pointGroups.filter { $0.contains(p) }.map(\.name).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
     }
 }
@@ -210,14 +216,28 @@ struct SurfaceEditor: View {
             }.font(.system(size: 11, design: .monospaced))
         }
         HStack {
-            Button("Rebuild") { commands.rebuildSurface(s.id) }.disabled(s.sourcePointGroupID == nil)
+            Button("Rebuild") { commands.rebuildSurface(s.id) }.disabled(!s.isRebuildable)
             Button("Properties…") { commands.present(.surfaceProperties(s.id)) }
-        }
-        if let gid = s.sourcePointGroupID, let g = document.project.pointGroup(id: gid) {
-            Text("Definition: point group \(g.name)").font(.caption).foregroundStyle(.secondary)
-        } else {
-            Text("Definition: imported TIN (no rebuild source)").font(.caption).foregroundStyle(.secondary)
-        }
+        }.controlSize(.small)
+        SectionHeader("Definition")
+        if s.definition.isEmpty { Text("Imported TIN with no definition. Add point groups, selected points, superlines (breaklines) or drawing objects below; the surface then rebuilds from them.").font(.caption).foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(s.definition) { item in
+                HStack(spacing: 4) {
+                    Image(systemName: { if case .breakline = item { return "scribble" }; if case .entityBreakline = item { return "line.diagonal" }; return "circle.grid.3x3" }()).foregroundStyle(.secondary).frame(width: 14)
+                    Text(commands.describe([item])).lineLimit(1)
+                    Spacer()
+                    Button { commands.removeFromSurface(s.id, item: item) } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).foregroundStyle(.secondary)
+                }
+            }
+        }.font(.system(size: 11))
+        let sel = commands.definitionFromSelection()
+        HStack {
+            Button("Add selection (\(sel.count))") { commands.addToSurface(s.id, items: sel) }.disabled(sel.isEmpty)
+            Menu("Add point group") {
+                ForEach(document.project.pointGroups) { g in Button(g.name) { commands.addToSurface(s.id, items: [.pointGroup(g.id)]) } }
+            }.frame(width: 130)
+        }.controlSize(.small)
     }
 
     private func stat(_ k: String, _ v: String) -> some View { GridRow { Text(k).foregroundStyle(.secondary); Text(v) } }

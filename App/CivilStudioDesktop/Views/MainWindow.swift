@@ -196,6 +196,8 @@ struct SheetRouter: View {
         case .pipeCatalog: PipeCatalogSheet(document: document, commands: commands)
         case .structureCatalog: StructureCatalogSheet(document: document, commands: commands)
         case .takeoff: TakeoffSheet(document: document)
+        case .createPointGroup: CreatePointGroupSheet(document: document, viewState: viewState)
+        case .descriptionKeys: DescriptionKeysSheet(document: document, commands: commands)
         case .superlinesFromObjects: CreateSuperlinesFromObjectsSheet(document: document, viewState: viewState, commands: commands)
         }
     }
