@@ -11,20 +11,26 @@ struct EntityEditor: View {
     private var p: Project { document.project }
 
     var body: some View {
-        let e = p.entities[index]
+        // The index can be stale for one pass while model space is replaced (Block Editor, undo).
+        if index < p.entities.count { editor(p.entities[index]) }
+    }
+
+    @ViewBuilder private func editor(_ e: DrawingEntity) -> some View {
         SectionHeader(e.typeName)
         Form {
             Section("General") {
                 Picker("Layer", selection: Binding(get: { e.layer }, set: { v in edit { $0.layer = v } })) {
                     ForEach(p.layers) { l in Text(l.name).tag(l.name) }
                 }
-                Picker("Color", selection: Binding(get: { e.color ?? 0 }, set: { v in edit { $0.color = v == 0 ? nil : v } })) {
-                    Text("ByLayer").tag(0)
+                Picker("Color", selection: Binding(get: { e.color ?? -1 }, set: { v in edit { $0.color = v == -1 ? nil : v } })) {
+                    Text("ByLayer").tag(-1)
+                    Text("ByBlock").tag(0)
                     ForEach(1...9, id: \.self) { i in Text(ACIPalette.names[i] ?? "\(i)").tag(i) }
                     if let c = e.color, c > 9 { Text("\(c)").tag(c) }
                 }
                 Picker("Linetype", selection: Binding(get: { e.linetype ?? "ByLayer" }, set: { v in edit { $0.linetype = v == "ByLayer" ? nil : v } })) {
                     Text("ByLayer").tag("ByLayer")
+                    Text("ByBlock").tag(DrawingEntity.byBlockLinetype)
                     ForEach(Layer.linetypes, id: \.self) { Text($0).tag($0) }
                 }
                 NumberField(label: "Elevation", value: Binding(get: { e.elevation }, set: { v in edit { $0.elevation = v } }))
@@ -38,6 +44,13 @@ struct EntityEditor: View {
             Button("Rotate") { engine.run("ROTATE") }
             Button("Erase", role: .destructive) { engine.run("ERASE") }
         }.controlSize(.small)
+        if e.geometry.isInsert {
+            HStack {
+                Button("Edit Block") { engine.run("BEDIT") }
+                Button("Edit Attributes…") { engine.run("EATTEDIT") }.disabled(p.block(id: e.geometry.blockID)?.attributes.isEmpty ?? true)
+                Button("Explode") { engine.run("EXPLODE") }
+            }.controlSize(.small)
+        }
     }
 
     @ViewBuilder private func geometry(_ e: DrawingEntity) -> some View {
@@ -86,6 +99,38 @@ struct EntityEditor: View {
         case .ray(let q, let d):
             point("Start", q) { np in edit { $0.geometry = .ray(start: np, direction: d) } }
             NumberField(label: "Direction", value: Binding(get: { CadGeometry.normalizeAngle(d.angle) * 180 / .pi }, set: { v in edit { $0.geometry = .ray(start: q, direction: Vector2D(dx: cos(v * .pi / 180), dy: sin(v * .pi / 180))) } }))
+        case .insert(let b, let pl, let values):
+            Picker("Block", selection: Binding(get: { b }, set: { nb in edit { $0.geometry = .insert(block: nb, placement: pl, attributes: p.block(id: nb)?.defaultAttributeValues ?? []) } })) {
+                ForEach(p.namedBlocks) { Text($0.name).tag($0.id) }
+                if p.block(id: b)?.isAnonymous == true { Text(p.block(id: b)?.name ?? "?").tag(b) }
+            }
+            point("Position", pl.position) { np in var n = pl; n.position = np; edit { $0.geometry = .insert(block: b, placement: n, attributes: values) } }
+            NumberField(label: "X scale", value: Binding(get: { pl.scale.dx }, set: { v in guard v != 0 else { return }; var n = pl; n.scale.dx = v; edit { $0.geometry = .insert(block: b, placement: n, attributes: values) } }))
+            NumberField(label: "Y scale", value: Binding(get: { pl.scale.dy }, set: { v in guard v != 0 else { return }; var n = pl; n.scale.dy = v; edit { $0.geometry = .insert(block: b, placement: n, attributes: values) } }))
+            NumberField(label: "Rotation", value: Binding(get: { pl.rotation * 180 / .pi }, set: { v in var n = pl; n.rotation = v * .pi / 180; edit { $0.geometry = .insert(block: b, placement: n, attributes: values) } }))
+            if let def = p.block(id: b) {
+                LabeledContent("Objects", value: "\(def.entities.count)")
+                ForEach(def.attributes) { a in
+                    if a.isConstant {
+                        LabeledContent(a.tag, value: a.defaultValue)
+                    } else {
+                        TextField(a.tag + (a.isInvisible ? " (invisible)" : ""), text: Binding(get: { values.first { $0.tag == a.tag }?.value ?? a.defaultValue }, set: { s in
+                            var nv = values.filter { $0.tag != a.tag }; nv.append(AttributeValue(tag: a.tag, value: s))
+                            let ordered = def.attributes.compactMap { d in nv.first { $0.tag == d.tag } }
+                            edit { $0.geometry = .insert(block: b, placement: pl, attributes: ordered) }
+                        }))
+                    }
+                }
+            }
+        case .attributeDefinition(let a):
+            TextField("Tag", text: Binding(get: { a.tag }, set: { s in var n = a; n.tag = AttributeDefinition.normalized(s); edit { $0.geometry = .attributeDefinition(n) } }))
+            TextField("Prompt", text: Binding(get: { a.prompt }, set: { s in var n = a; n.prompt = s; edit { $0.geometry = .attributeDefinition(n) } }))
+            TextField("Default", text: Binding(get: { a.defaultValue }, set: { s in var n = a; n.defaultValue = s; edit { $0.geometry = .attributeDefinition(n) } }))
+            point("Insertion", a.insertion) { np in var n = a; n.insertion = np; edit { $0.geometry = .attributeDefinition(n) } }
+            NumberField(label: "Height", value: Binding(get: { a.height }, set: { v in var n = a; n.height = max(v, 1e-6); edit { $0.geometry = .attributeDefinition(n) } }))
+            NumberField(label: "Rotation", value: Binding(get: { a.rotation * 180 / .pi }, set: { v in var n = a; n.rotation = v * .pi / 180; edit { $0.geometry = .attributeDefinition(n) } }))
+            Toggle("Invisible", isOn: Binding(get: { a.isInvisible }, set: { v in var n = a; n.isInvisible = v; edit { $0.geometry = .attributeDefinition(n) } }))
+            Toggle("Constant", isOn: Binding(get: { a.isConstant }, set: { v in var n = a; n.isConstant = v; edit { $0.geometry = .attributeDefinition(n) } }))
         }
     }
 
@@ -95,6 +140,7 @@ struct EntityEditor: View {
     }
 
     private func edit(_ change: @escaping (inout DrawingEntity) -> Void) {
+        guard index < p.entities.count else { return }
         let id = p.entities[index].id
         document.mutate("Edit \(p.entities[index].typeName)") { proj in if let i = proj.entityIndex(id) { change(&proj.entities[i]) } }
     }

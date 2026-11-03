@@ -36,7 +36,14 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
         project = try ProjectCodec.decode(data)
     }
 
-    func snapshot(contentType: UTType) throws -> Project { project }
+    func snapshot(contentType: UTType) throws -> Project {
+        if viewState.blockEdit != nil { throw BlockEditorOpenError() }
+        return project
+    }
+
+    struct BlockEditorOpenError: LocalizedError {
+        var errorDescription: String? { "The Block Editor is open. Save the block (BSAVE) and close it (BCLOSE) before saving the drawing." }
+    }
 
     func fileWrapper(snapshot: Project, configuration: WriteConfiguration) throws -> FileWrapper {
         let data = configuration.contentType == .civilStudioProject ? try ProjectCodec.encodeJSON(snapshot) : try ProjectCodec.encode(snapshot)

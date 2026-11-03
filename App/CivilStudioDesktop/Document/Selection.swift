@@ -19,8 +19,10 @@ enum Selection: Hashable {
     case pipeNetwork(UUID)
     case structure(network: UUID, structure: UUID)
     case pipe(network: UUID, pipe: UUID)
-    /// A plain AutoCAD entity (line, polyline, circle, arc, point, text).
+    /// A plain AutoCAD entity (line, polyline, circle, arc, point, text, block reference).
     case entity(UUID)
+    /// A block definition picked in the Toolspace.
+    case block(UUID)
 
     var entityID: UUID? {
         if case .entity(let id) = self { return id }
@@ -108,8 +110,21 @@ enum ZoomRequest {
     case pan(Vector2D)
 }
 
+/// The Block Editor (BEDIT) session: model space is stashed while the block's
+/// own entities are edited in its place with the ordinary commands.
+struct BlockEditSession: Equatable {
+    var blockID: UUID
+    var name: String
+    var stashedEntities: [DrawingEntity]
+    var stashedCurrentLayer: String
+    /// Entities when the session opened, to notice unsaved changes.
+    var opened: [DrawingEntity]
+}
+
 /// Non-persistent UI state shared by the views.
 final class ViewState: ObservableObject {
+    /// Open Block Editor session, if any.
+    @Published var blockEdit: BlockEditSession?
     /// The single object the Toolspace and properties palette work on.
     @Published var selection: Selection? {
         didSet {

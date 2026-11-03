@@ -72,9 +72,10 @@ func load(into project: inout Project, url: URL) {
             let r = try DXFReader.read(url: url)
             if let u = r.unit, project.bounds == nil { project.setLinearUnit(u) }
             for l in r.layers where project.layer(named: l.name) == nil { project.layers.append(l) }
+            for var b in r.blocks { if project.block(named: b.name) != nil { b.name = project.uniqueBlockName(b.name) }; project.blocks.append(b) }
             for e in r.entities { project.ensureLayer(e.layer); project.entities.append(e) }
             for var s in r.surfaces { s.name = project.uniqueName(s.name, existing: project.surfaces.map(\.name)); project.surfaces.append(s) }
-            print("\(url.lastPathComponent) (\(r.version)): \(r.entities.count) entities, \(r.layers.count) layers, \(r.blockCount) blocks, \(r.insertCount) inserts\(r.surfaces.isEmpty ? "" : ", \(r.surfaces.count) surfaces")" + (r.warnings.isEmpty ? "" : "\n  " + r.warnings.joined(separator: "\n  ")))
+            print("\(url.lastPathComponent) (\(r.version)): \(r.entities.count) entities, \(r.layers.count) layers, \(r.blocks.count) block definitions, \(r.insertCount) block references\(r.surfaces.isEmpty ? "" : ", \(r.surfaces.count) surfaces")" + (r.warnings.isEmpty ? "" : "\n  " + r.warnings.joined(separator: "\n  ")))
         } catch { fail("DXF read failed: \(error)") }
     } else {
         guard let data = try? Data(contentsOf: url) else { fail("Cannot read \(url.path)") }
@@ -131,6 +132,10 @@ case "info":
     print("Layers: \(project.layers.count) (current \(project.currentLayer)); entities: \(project.entities.count)")
     let byType = Dictionary(grouping: project.entities, by: \.typeName).mapValues(\.count)
     for (t, n) in byType.sorted(by: { $0.key < $1.key }) { print("  \(t): \(n)") }
+    if !project.blocks.isEmpty {
+        print("Blocks: \(project.blocks.count)")
+        for b in project.blocks { print("  \(b.name): \(b.entities.count) objects, \(b.attributes.count) attributes, \(project.insertCount(of: b.id)) references") }
+    }
     for s in project.surfaces {
         if let st = s.statistics() {
             print(String(format: "Surface %@: %d pts, %d tris, z %.3f–%.3f, 2D area %.1f", s.name, st.pointCount, st.triangleCount, st.minimumElevation, st.maximumElevation, st.area2D))

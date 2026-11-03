@@ -173,7 +173,8 @@ final class PlanNSView: NSView {
         case .structure(let nid, let sid):
             return doc.pipeNetwork(nid)?.structure(id: sid).flatMap { Bounds2D(points: [$0.location])?.expanded(by: 15) }
         case .pipe(let nid, let pid): return doc.pipeNetwork(nid)?.run(id: pid)?.bounds?.expanded(by: 10)
-        case .entity(let id): return doc.entity(id)?.bounds?.expanded(by: 5)
+        case .entity(let id): return doc.entity(id).flatMap { doc.cache.bounds(of: $0, project: doc.project) }?.expanded(by: 5)
+        case .block(let id): return doc.project.block(id: id)?.bounds?.expanded(by: 5)
         }
     }
 
@@ -272,6 +273,7 @@ final class PlanNSView: NSView {
         drawGrips(ctx, doc)
         drawSelectionWindow(ctx)
         drawSnapMarker(ctx)
+        drawBlockEditorBanner(ctx, doc)
         drawDynamicInput(ctx, doc)
         if let sta = vs.hoveredStation, let aid = doc.contextAlignmentID, let g = doc.geometry(for: aid), let (p, d) = g.point(at: sta) {
             // Station marker driven by the profile view hover.
@@ -407,16 +409,16 @@ final class PlanNSView: NSView {
         let visible = visibleWorld.expanded(by: 10 / Double(scale))
         let selected = Set(document?.viewState.selectedRefs.compactMap(\.drawingID) ?? [])
         let table = project.layerTable
-        for e in project.entities {
-            guard let layer = table[e.layer.lowercased()], layer.isVisible else { continue }
-            if let b = e.bounds, case .xline = e.geometry {} else if let b = e.bounds, b.maxX < visible.minX || b.minX > visible.maxX || b.maxY < visible.minY || b.minY > visible.maxY { continue }
-            var color = theme.aci(e.color ?? layer.color)
+        let cache = document?.cache
+        func drawOne(_ e: DrawingEntity, selectedOverride: Bool? = nil) {
+            guard let layer = table[e.layer.lowercased()], layer.isVisible else { return }
+            var color = theme.aci(project.effectiveColor(of: e))
             if layer.isLocked { color = color.withAlphaComponent(0.5) }
-            let isSelected = selected.contains(e.id)
+            let isSelected = selectedOverride ?? selected.contains(e.id)
             ctx.setStrokeColor(color.cgColor)
             ctx.setFillColor(color.cgColor)
             ctx.setLineWidth(isSelected ? 2 : 1.1)
-            applyLinetype(ctx, e.linetype ?? layer.linetype)
+            applyLinetype(ctx, project.effectiveLinetype(of: e))
             switch e.geometry {
             case .point(let p):
                 let v = toView(p)
@@ -425,23 +427,61 @@ final class PlanNSView: NSView {
                 ctx.strokePath()
                 ctx.fillEllipse(in: CGRect(x: v.x - 1.5, y: v.y - 1.5, width: 3, height: 3))
             case .text(let p, let h, let rot, let value):
-                let px = CGFloat(h) * scale
-                if px >= 2.5 {
-                    let font = NSFont.systemFont(ofSize: px * 1.25)
-                    drawText(ctx, NSAttributedString(string: value, attributes: [.font: font, .foregroundColor: color]), at: toView(p), angle: rot, color: color, centered: false)
-                } else {
-                    // Too small to read: draw the text box outline.
-                    ctx.setLineWidth(0.5)
-                    let v = toView(p); let w = CGFloat(Double(value.count) * h * 0.7) * scale
-                    ctx.saveGState(); ctx.translateBy(x: v.x, y: v.y); ctx.rotate(by: rot)
-                    ctx.stroke(CGRect(x: 0, y: 0, width: w, height: px)); ctx.restoreGState()
+                drawTextEntity(ctx, p, h, rot, value, color)
+            case .attributeDefinition(let a):
+                // Definitions show their tag, dimmed, until BLOCK collects them.
+                drawTextEntity(ctx, a.insertion, a.height, a.rotation, a.tag, color.withAlphaComponent(0.7))
+            case .insert(_, let pl, _):
+                guard let cache else { return }
+                let pieces = cache.resolved(e, project: project)
+                if pieces.isEmpty {
+                    // Missing block: a small box at the insertion point.
+                    let v = toView(pl.position)
+                    ctx.stroke(CGRect(x: v.x - 4, y: v.y - 4, width: 8, height: 8))
+                    return
                 }
+                for piece in pieces { drawOne(piece, selectedOverride: isSelected) }
             default:
                 addEntityPath(ctx, e)
                 ctx.strokePath()
             }
         }
+        for e in project.entities {
+            guard let layer = table[e.layer.lowercased()], layer.isVisible else { continue }
+            if case .xline = e.geometry {} else if let b = cache?.bounds(of: e, project: project) ?? e.bounds, b.maxX < visible.minX || b.minX > visible.maxX || b.maxY < visible.minY || b.minY > visible.maxY { continue }
+            drawOne(e)
+        }
         ctx.setLineDash(phase: 0, lengths: [])
+    }
+
+    private func drawTextEntity(_ ctx: CGContext, _ p: Point2D, _ h: Double, _ rot: Double, _ value: String, _ color: NSColor) {
+        let px = CGFloat(h) * scale
+        if px >= 2.5 {
+            let font = NSFont.systemFont(ofSize: px * 1.25)
+            drawText(ctx, NSAttributedString(string: value, attributes: [.font: font, .foregroundColor: color]), at: toView(p), angle: rot, color: color, centered: false)
+        } else {
+            // Too small to read: draw the text box outline.
+            ctx.setLineWidth(0.5)
+            let v = toView(p); let w = CGFloat(Double(value.count) * h * 0.7) * scale
+            ctx.saveGState(); ctx.translateBy(x: v.x, y: v.y); ctx.rotate(by: rot)
+            ctx.stroke(CGRect(x: 0, y: 0, width: w, height: px)); ctx.restoreGState()
+        }
+    }
+
+    /// Block Editor banner and the block's base point marker.
+    private func drawBlockEditorBanner(_ ctx: CGContext, _ doc: ProjectDocument) {
+        guard let s = doc.viewState.blockEdit else { return }
+        let o = toView(.zero)
+        ctx.setStrokeColor(NSColor.systemOrange.cgColor); ctx.setLineWidth(1)
+        ctx.move(to: CGPoint(x: o.x - 14, y: o.y)); ctx.addLine(to: CGPoint(x: o.x + 14, y: o.y))
+        ctx.move(to: CGPoint(x: o.x, y: o.y - 14)); ctx.addLine(to: CGPoint(x: o.x, y: o.y + 14)); ctx.strokePath()
+        ctx.strokeEllipse(in: CGRect(x: o.x - 5, y: o.y - 5, width: 10, height: 10))
+        let text = NSAttributedString(string: "  Block Editor: \(s.name)   —   base point at the orange marker · BSAVE saves · BCLOSE closes  ", attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.black])
+        let size = text.size()
+        let rect = CGRect(x: 0, y: bounds.height - size.height - 8, width: bounds.width, height: size.height + 8)
+        ctx.setFillColor(NSColor(calibratedRed: 1, green: 0.85, blue: 0.3, alpha: 0.92).cgColor)
+        ctx.fill(rect)
+        text.draw(at: CGPoint(x: 8, y: rect.minY + 4))
     }
 
     /// Dashed blue highlight on everything in the selection set / pending set.
@@ -549,6 +589,10 @@ final class PlanNSView: NSView {
                     out += [Grip(ref: r, kind: .arcEnd(0), point: ends[0]), Grip(ref: r, kind: .arcEnd(1), point: ends[1]), Grip(ref: r, kind: .arcMid, point: e.midpoints[0]), Grip(ref: r, kind: .move, point: c)]
                 case .point(let q), .text(let q, _, _, _), .xline(let q, _), .ray(let q, _):
                     out.append(Grip(ref: r, kind: .move, point: q))
+                case .insert(_, let pl, _):
+                    out.append(Grip(ref: r, kind: .move, point: pl.position))
+                case .attributeDefinition(let a):
+                    out.append(Grip(ref: r, kind: .move, point: a.insertion))
                 }
             case .cogoPoint(let id):
                 if let pt = p.points.first(where: { $0.id == id }) { out.append(Grip(ref: r, kind: .move, point: pt.location.plan)) }
@@ -1329,6 +1373,12 @@ final class PlanNSView: NSView {
                 gripSticky = false; hotGrip = nil; gripCurrent = nil; currentSnap = nil
                 commitGrip(mode, to: target)
                 needsDisplay = true
+                return
+            }
+            // Double-click a block reference: edit its attributes (or the block itself).
+            if event.clickCount == 2, let hit = CommandSupport.hit(at: w, tolerance: pickTolerance, doc), let id = hit.drawingID, let e = doc.entity(id), let bid = e.geometry.blockID {
+                doc.viewState.selectedRefs = [hit]
+                if doc.project.block(id: bid)?.attributes.isEmpty == false { cmd.present(.editAttributes(id)) } else { cmd.beginBlockEdit(bid) }
                 return
             }
             // Idle: grips, object selection, window selection.

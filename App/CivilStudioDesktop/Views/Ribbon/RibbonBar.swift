@@ -40,6 +40,7 @@ struct RibbonBar: View {
             .background(Color(nsColor: .windowBackgroundColor))
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 0) {
+                    if viewState.blockEdit != nil { blockEditorPanel }
                     switch viewState.ribbonTab {
                     case .home: homePanels
                     case .design: designPanels
@@ -222,6 +223,7 @@ struct RibbonBar: View {
     @ViewBuilder private var cadPanels: some View {
         drawPanel
         modifyPanel
+        blockPanel
         layersPanel
         inquiryPanel
         utilitiesPanel
@@ -350,7 +352,39 @@ struct RibbonBar: View {
         }
     }
 
+    /// Block panel (AutoCAD's Insert ▸ Block / Block Definition).
+    @ViewBuilder private var blockPanel: some View {
+        RibbonPanel("Block") {
+            RibbonButton("Insert", system: "square.on.square.dashed", large: true) { commands.present(.insertBlock) }
+            RibbonButton("Create Block", system: "square.on.square", large: true) { commands.run("BLOCK") }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Edit Block", system: "pencil.and.outline") { commands.run("BEDIT") }
+                RibbonButton("Define Attribute", system: "tag") { commands.run("ATTDEF") }
+                RibbonButton("Edit Attributes", system: "tag.fill") { commands.run("EATTEDIT") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Attribute Manager", system: "list.bullet.rectangle") { commands.run("BATTMAN") }
+                RibbonButton("Write Block", system: "square.and.arrow.up") { commands.run("WBLOCK") }
+                RibbonButton("Explode", system: "burst") { commands.run("EXPLODE") }
+            }
+        }
+    }
+
+    /// Contextual panel while the Block Editor is open.
+    @ViewBuilder private var blockEditorPanel: some View {
+        RibbonPanel("Block Editor: \(viewState.blockEdit?.name ?? "")") {
+            RibbonButton("Save Block", system: "checkmark.square", large: true) { commands.run("BSAVE") }
+            RibbonButton("Close Editor", system: "xmark.square", large: true) { commands.run("BCLOSE") }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Define Attribute", system: "tag") { commands.run("ATTDEF") }
+                RibbonButton("Zoom Extents", system: "arrow.up.left.and.arrow.down.right") { commands.zoomExtents() }
+            }
+        }
+        .background(Color.yellow.opacity(0.18))
+    }
+
     @ViewBuilder private var insertPanels: some View {
+        blockPanel
         RibbonPanel("Import") {
             RibbonButton("LandXML", system: "doc.badge.arrow.up", large: true) { commands.importLandXML() }
             RibbonButton("Points from File", system: "square.and.arrow.down", large: true) { commands.importPoints() }

@@ -150,6 +150,13 @@ enum CommandSupport {
                 s += String(format: "\n  start point, X=%.4f  Y=%.4f  height %.4f  rotation %.2f°\n  text: %@", q.x, q.y, h, rot * 180 / .pi, value)
             case .xline(let q, let d), .ray(let q, let d):
                 s += String(format: "\n  base point, X=%.4f  Y=%.4f  direction %.4f°", q.x, q.y, CadGeometry.normalizeAngle(d.angle) * 180 / .pi)
+            case .insert(let b, let pl, let values):
+                let def = p.block(id: b)
+                s = "INSERT  Layer: \"\(e.layer)\"  Color: \(e.color.map { $0 == 0 ? "BYBLOCK" : "\($0)" } ?? "BYLAYER")"
+                s += String(format: "\n  Block name: \"%@\"  (%d object(s))\n  at point, X=%.4f  Y=%.4f  Z=%.4f\n  X scale factor %.4f  Y scale factor %.4f  rotation angle %.4f°", def?.name ?? "?", def?.entities.count ?? 0, pl.position.x, pl.position.y, e.elevation, pl.scale.dx, pl.scale.dy, pl.rotation * 180 / .pi)
+                for v in values { s += "\n  \(v.tag) = \"\(v.value)\"" }
+            case .attributeDefinition(let a):
+                s += String(format: "\n  tag %@  prompt \"%@\"  default \"%@\"\n  start point, X=%.4f  Y=%.4f  height %.4f  rotation %.2f°%@%@", a.tag, a.prompt, a.defaultValue, a.insertion.x, a.insertion.y, a.height, a.rotation * 180 / .pi, a.isInvisible ? "  invisible" : "", a.isConstant ? "  constant" : "")
             }
             return s
         case .cogoPoint(let id):
@@ -188,10 +195,18 @@ enum CommandSupport {
         // Drawing entities (visible, unlocked layers); text by its box.
         let visible = p.visibleLayerNames, locked = p.lockedLayerNames
         for e in p.entities where visible.contains(e.layer.lowercased()) && !locked.contains(e.layer.lowercased()) {
-            guard let b = e.bounds, b.expanded(by: tol).minX <= w.x, b.expanded(by: tol).maxX >= w.x, b.expanded(by: tol).minY <= w.y, b.expanded(by: tol).maxY >= w.y else { continue }
+            guard let b = doc.cache.bounds(of: e, project: p), b.expanded(by: tol).minX <= w.x, b.expanded(by: tol).maxX >= w.x, b.expanded(by: tol).minY <= w.y, b.expanded(by: tol).maxY >= w.y else { continue }
             switch e.geometry {
-            case .text:
+            case .text, .attributeDefinition:
                 consider(0, .drawing(e.id))
+            case .insert:
+                // Nearest piece of the resolved block (text pieces by their box).
+                var d = e.distance(to: w)
+                for r in doc.cache.resolved(e, project: p) {
+                    if case .text = r.geometry, let rb = r.bounds, rb.minX <= w.x, rb.maxX >= w.x, rb.minY <= w.y, rb.maxY >= w.y { d = 0; break }
+                    d = min(d, r.distance(to: w))
+                }
+                consider(d, .drawing(e.id))
             default:
                 consider(e.distance(to: w), .drawing(e.id))
             }
@@ -250,6 +265,21 @@ enum CommandSupport {
                 if let b = e.bounds, polyTest([Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)], closed: true) { out.append(.drawing(e.id)) }
             case .xline, .ray:
                 if let s = e.cuttingSegments.first, crossing, polyTest([s.start, s.end], closed: false) { out.append(.drawing(e.id)) }
+            case .attributeDefinition:
+                if let b = e.bounds, polyTest([Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)], closed: true) { out.append(.drawing(e.id)) }
+            case .insert:
+                // Window: every piece inside; crossing: any piece touched.
+                let pieces = doc.cache.resolved(e, project: p)
+                guard !pieces.isEmpty else { if inside(e.endpoints[0]) { out.append(.drawing(e.id)) }; break }
+                var all = true, any = false
+                for r in pieces {
+                    let pts: [Point2D]
+                    if case .text = r.geometry, let b = r.bounds { pts = [Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)] }
+                    else { pts = r.polylinePoints(chordTolerance: 0.2) }
+                    if pts.isEmpty { continue }
+                    if pts.allSatisfy(inside) { any = true } else { all = false; if crossing, polyTest(pts, closed: r.isClosed) { any = true } }
+                }
+                if all && any || (crossing && any) { out.append(.drawing(e.id)) }
             default:
                 if polyTest(e.polylinePoints(chordTolerance: 0.2), closed: e.isClosed) { out.append(.drawing(e.id)) }
             }
@@ -288,7 +318,15 @@ enum CommandSupport {
         for e in p.entities where visible.contains(e.layer.lowercased()) {
             if case .xline = e.geometry { nearEntities.append(e); continue }
             if case .ray = e.geometry { nearEntities.append(e); continue }
-            guard let b = e.bounds, b.expanded(by: tol).minX <= c.x, b.expanded(by: tol).maxX >= c.x, b.expanded(by: tol).minY <= c.y, b.expanded(by: tol).maxY >= c.y else { continue }
+            guard let b = doc.cache.bounds(of: e, project: p), b.expanded(by: tol).minX <= c.x, b.expanded(by: tol).maxX >= c.x, b.expanded(by: tol).minY <= c.y, b.expanded(by: tol).maxY >= c.y else { continue }
+            if case .insert(_, let pl, _) = e.geometry {
+                // INSertion snap on the reference itself, then its resolved pieces.
+                if modes.contains(.node) || modes.contains(.endpoint) { add(pl.position, .node, 0.1) }
+                for r in doc.cache.resolved(e, project: p) {
+                    if let rb = r.bounds, rb.expanded(by: tol).minX <= c.x, rb.expanded(by: tol).maxX >= c.x, rb.expanded(by: tol).minY <= c.y, rb.expanded(by: tol).maxY >= c.y { nearEntities.append(r) }
+                }
+                continue
+            }
             nearEntities.append(e)
         }
         for e in nearEntities {

@@ -51,6 +51,12 @@ enum SnapshotSupport {
                     if raw.trimmingCharacters(in: .whitespaces) == "@wait" { let r = rest; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { runScript(r) }; return }
                     let line = raw.trimmingCharacters(in: .whitespaces)
                     if line.hasPrefix("#") { continue }
+                    if line == "@zoom" {
+                        // Zoom to the whole drawing (clears the selection first, since Zoom Extents follows it).
+                        document.viewState.selectedRefs = []; document.viewState.selection = nil
+                        document.viewState.zoomExtentsRequested += 1
+                        continue
+                    }
                     if line.hasPrefix("@cursor ") {
                         // Pretend the cursor sits at x,y (for side picks and previews).
                         let parts = line.dropFirst(8).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
@@ -204,6 +210,8 @@ enum SnapshotSupport {
             case "structure": if let n = p.pipeNetworks.first, let st = n.structures.first { document.viewState.selection = .structure(network: n.id, structure: st.id) }
             case "entity": if let e = p.entities.first { document.viewState.selectedRefs = [.drawing(e.id)] }
             case "entities": document.viewState.selectedRefs = p.entities.map { .drawing($0.id) }
+            case "insert": if let e = p.entities.first(where: { $0.geometry.isInsert }) { document.viewState.selectedRefs = [.drawing(e.id)] }
+            case "block": if let b = p.namedBlocks.first { document.viewState.selectedRefs = []; document.viewState.selection = .block(b.id) }
             case "superline": if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.viewState.selection = .featureLine(site: s.id, line: fl.id) }
             default: break
             }
@@ -227,6 +235,9 @@ enum SnapshotSupport {
             case "setLocation": document.commands.present(.setLocation)
             case "layerProperties": document.commands.present(.layerProperties)
             case "draftingSettings": document.commands.present(.draftingSettings)
+            case "insertBlock": document.commands.present(.insertBlock)
+            case "editAttributes": if let e = p.entities.first(where: { $0.geometry.isInsert }) { document.commands.present(.editAttributes(e.id)) }
+            case "blockAttributes": if let b = p.namedBlocks.first { document.commands.present(.blockAttributes(b.id)) }
             default: break
             }
             // CIVILSTUDIO_SNAPSHOT_SIZE=WxH resizes the document window first.

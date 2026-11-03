@@ -71,6 +71,21 @@ public enum EntityGeometry: Hashable, Codable, Sendable {
     /// Construction line through `point` in both directions.
     case xline(point: Point2D, direction: Vector2D)
     case ray(start: Point2D, direction: Vector2D)
+    /// Block reference (`AcDbBlockReference`, INSERT). Its world geometry comes
+    /// from `BlockResolver`, so the entity-level helpers below treat it as a
+    /// point at the insertion.
+    case insert(block: UUID, placement: BlockPlacement, attributes: [AttributeValue])
+    /// Attribute definition sitting in model space until BLOCK sweeps it into a
+    /// block (ATTDEF). Drawn as its tag.
+    case attributeDefinition(AttributeDefinition)
+}
+
+extension EntityGeometry {
+    public var isInsert: Bool { if case .insert = self { return true } else { return false } }
+    public var isAttributeDefinition: Bool { if case .attributeDefinition = self { return true } else { return false } }
+    /// Block id of an insert.
+    public var blockID: UUID? { if case .insert(let b, _, _) = self { return b } else { return nil } }
+    public var placement: BlockPlacement? { if case .insert(_, let p, _) = self { return p } else { return nil } }
 }
 
 /// A plain AutoCAD entity in model space (`AcDbLine`, `AcDbPolyline`,
@@ -78,9 +93,9 @@ public enum EntityGeometry: Hashable, Codable, Sendable {
 public struct DrawingEntity: Identifiable, Hashable, Codable, Sendable {
     public var id: UUID
     public var layer: String
-    /// Explicit ACI colour; nil means ByLayer.
+    /// Explicit ACI colour; nil means ByLayer, 0 means ByBlock.
     public var color: Int?
-    /// Explicit linetype; nil means ByLayer.
+    /// Explicit linetype; nil means ByLayer, "ByBlock" follows the insert.
     public var linetype: String?
     /// Z of the entity's plane (AutoCAD elevation).
     public var elevation: Double
@@ -106,8 +121,15 @@ public struct DrawingEntity: Identifiable, Hashable, Codable, Sendable {
         case .text: return "TEXT"
         case .xline: return "XLINE"
         case .ray: return "RAY"
+        case .insert: return "INSERT"
+        case .attributeDefinition: return "ATTDEF"
         }
     }
+
+    public static let byBlockColor = 0
+    public static let byBlockLinetype = "ByBlock"
+    public var isByBlockColor: Bool { color == DrawingEntity.byBlockColor }
+    public var isByBlockLinetype: Bool { linetype?.caseInsensitiveCompare(DrawingEntity.byBlockLinetype) == .orderedSame }
 
     public var isClosed: Bool {
         switch geometry {
@@ -180,6 +202,10 @@ public struct DrawingEntity: Identifiable, Hashable, Codable, Sendable {
             return Bounds2D(points: [p, p + d * w, p + n * h, p + d * w + n * h])
         case .xline(let p, _), .ray(let p, _):
             return Bounds2D(points: [p])
+        case .insert(_, let pl, _):
+            return Bounds2D(points: [pl.position])
+        case .attributeDefinition(let a):
+            return DrawingEntity(geometry: .text(insertion: a.insertion, height: a.height, rotation: a.rotation, value: a.tag)).bounds
         default:
             var b: Bounds2D? = nil
             for s in segments { b = Bounds2D.union(b, s.bounds) }
@@ -198,6 +224,8 @@ public struct DrawingEntity: Identifiable, Hashable, Codable, Sendable {
         case .arc(let c, let r, let a0, let a1):
             return [Point2D(x: c.x + r * cos(a0), y: c.y + r * sin(a0)), Point2D(x: c.x + r * cos(a1), y: c.y + r * sin(a1))]
         case .point(let p), .text(let p, _, _, _), .xline(let p, _), .ray(let p, _): return [p]
+        case .insert(_, let pl, _): return [pl.position]
+        case .attributeDefinition(let a): return [a.insertion]
         case .circle: return []
         }
     }
@@ -223,6 +251,10 @@ public struct DrawingEntity: Identifiable, Hashable, Codable, Sendable {
         switch geometry {
         case .point(let q), .text(let q, _, _, _):
             return (q, q.distance(to: p))
+        case .insert(_, let pl, _):
+            return (pl.position, pl.position.distance(to: p))
+        case .attributeDefinition(let a):
+            return (a.insertion, a.insertion.distance(to: p))
         case .xline, .ray:
             guard let s = cuttingSegments.first else { return nil }
             let q = s.point(at: s.closestParameter(to: p))

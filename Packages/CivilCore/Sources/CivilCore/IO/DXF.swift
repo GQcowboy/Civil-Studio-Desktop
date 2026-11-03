@@ -54,7 +54,6 @@ public enum DXFWriter {
         pair(0, "ENDTAB")
         pair(0, "ENDSEC")
 
-        pair(0, "SECTION"); pair(2, "ENTITIES")
         func common(_ layer: String, color: Int?, linetype: String?) {
             pair(8, layer)
             if let c = color { pair(62, "\(c)") }
@@ -72,7 +71,11 @@ public enum DXFWriter {
             }
             pair(0, "SEQEND"); pair(8, layer)
         }
-        for e in p.entities {
+        func attdef(_ a: AttributeDefinition, layer: String, z: Double) {
+            pair(0, "ATTDEF"); pair(8, layer); point(a.insertion, z: z); num(40, a.height); pair(1, a.defaultValue); pair(3, a.prompt); pair(2, a.tag)
+            pair(70, "\((a.isInvisible ? 1 : 0) | (a.isConstant ? 2 : 0))"); num(50, a.rotation * 180 / .pi)
+        }
+        func entity(_ e: DrawingEntity) {
             switch e.geometry {
             case .line(let a, let b):
                 pair(0, "LINE"); common(e.layer, color: e.color, linetype: e.linetype); point(a, z: e.elevation); point(b, z: e.elevation, offset: 1)
@@ -90,8 +93,40 @@ public enum DXFWriter {
                 pair(0, "XLINE"); common(e.layer, color: e.color, linetype: e.linetype); point(q, z: e.elevation); num(11, d.dx); num(21, d.dy); num(31, 0)
             case .ray(let q, let d):
                 pair(0, "RAY"); common(e.layer, color: e.color, linetype: e.linetype); point(q, z: e.elevation); num(11, d.dx); num(21, d.dy); num(31, 0)
+            case .insert(let blockID, let pl, let values):
+                guard let def = p.block(id: blockID) else { return }
+                let hasAttributes = !def.attributes.isEmpty
+                pair(0, "INSERT"); common(e.layer, color: e.color, linetype: e.linetype)
+                if hasAttributes { pair(66, "1") }
+                pair(2, def.name); point(pl.position, z: e.elevation); num(41, pl.scale.dx); num(42, pl.scale.dy); num(43, 1); num(50, pl.rotation * 180 / .pi)
+                if hasAttributes {
+                    let t = pl.transform(basePoint: def.basePoint)
+                    for a in def.attributes {
+                        let value = a.isConstant ? a.defaultValue : (values.first { $0.tag == a.tag }?.value ?? a.defaultValue)
+                        let text = t.apply(DrawingEntity(geometry: .text(insertion: a.insertion, height: a.height, rotation: a.rotation, value: value)))
+                        guard case .text(let q, let h, let rot, _) = text.geometry else { continue }
+                        pair(0, "ATTRIB"); pair(8, e.layer); point(q, z: e.elevation); num(40, h); pair(1, value); pair(2, a.tag)
+                        pair(70, "\((a.isInvisible ? 1 : 0) | (a.isConstant ? 2 : 0))"); num(50, rot * 180 / .pi)
+                    }
+                    pair(0, "SEQEND"); pair(8, e.layer)
+                }
+            case .attributeDefinition(let a):
+                attdef(a, layer: e.layer, z: e.elevation)
             }
         }
+
+        pair(0, "SECTION"); pair(2, "BLOCKS")
+        for b in p.blocks {
+            pair(0, "BLOCK"); pair(8, "0"); pair(2, b.name); pair(70, b.attributes.isEmpty ? "0" : "2"); point(b.basePoint); pair(3, b.name)
+            if !b.description.isEmpty { pair(4, b.description) }
+            for e in b.entities { entity(e) }
+            for a in b.attributes { attdef(a, layer: "0", z: 0) }
+            pair(0, "ENDBLK"); pair(8, "0")
+        }
+        pair(0, "ENDSEC")
+
+        pair(0, "SECTION"); pair(2, "ENTITIES")
+        for e in p.entities { entity(e) }
         if options.includeCogoPoints {
             for pt in p.points {
                 pair(0, "POINT"); pair(8, "COGO Points"); point(pt.location.plan, z: pt.location.z)

@@ -378,6 +378,7 @@ final class CommandEngine: ObservableObject {
         ZoomCommand.self, PanCommand.self, RegenCommand.self, UndoCommand.self, RedoCommand.self, SelectCommand.self, PropertiesCommand.self, OsnapCommand.self, OrthoCommand.self, HelpCommand.self, QuickElevationEditCommand.self, ElevationsFromSurfaceCommand.self, RaiseLowerCommand.self, SetGradeCommand.self, FeatureLineFromObjectsCommand.self, ParcelFromObjectsCommand.self, AlignmentFromObjectsCommand.self,
         PipeRunCommand.self, PlaceStructureCommand.self, InsertNodeCommand.self, PipeRunFromObjectsCommand.self, PipeCatalogCommand.self, StructureCatalogCommand.self, TakeoffCommand.self,
         CogoInverseCommand.self, PointByBearingCommand.self, PointsFromEntitiesCommand.self, ApplyDescriptionKeysCommand.self, DescriptionKeysCommand.self, CreateSurfaceCommand.self,
+        BlockCommand.self, InsertCommand.self, BlockEditCommand.self, BlockSaveCommand.self, BlockCloseCommand.self, AttDefCommand.self, EditAttributesCommand.self, BlockAttributeManagerCommand.self, WriteBlockCommand.self, PurgeCommand.self,
     ]
 
     static func commandType(named raw: String) -> CadCommand.Type? {

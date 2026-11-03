@@ -231,6 +231,42 @@ Convert to Arc (drag the midpoint to set the bulge) or Convert to Line.
 Superlines and pipe runs get the same vertex and midpoint grips (Add Vertex
 interpolates the elevation). Esc cancels a grip picked from the menu.
 
+## Blocks
+
+AutoCAD-style blocks (`Packages/CivilCore/Sources/CivilCore/Model/Block.swift`,
+`Algorithms/BlockResolver.swift`): a **block definition** is named geometry
+in its own coordinate space with a base point and attribute definitions; a
+**block reference** is an ordinary entity (`EntityGeometry.insert`) with a
+position, X/Y scale, rotation and attribute values, so MOVE/COPY/ROTATE/
+SCALE/MIRROR/STRETCH/ERASE, grips, layers, undo and selection all apply to it
+unchanged. References are resolved into world-space entities for drawing,
+hit testing, object snaps (INSertion point and every piece), the 3D view and
+EXPLODE; layer "0" and ByBlock colour/linetype inside a block follow the
+reference, and a non-uniform scale tessellates circles and arcs as AutoCAD
+does. Commands (CAD and Insert tabs ▸ Block panel, Draw ▸ Block menu):
+
+| command | does |
+|---|---|
+| `BLOCK` / `-BLOCK` / `B` | name, base point, objects (noun-verb or ALL), then Retain / Convert to block / Delete the originals |
+| `INSERT` / `I` | block name (or `File…` to insert another `.civil`/`.civilstudio`/`.dxf` as a block named after the file), insertion point, X scale (`XYZ` for separate X and Y), rotation, one prompt per attribute; the ribbon's **Insert** opens a gallery sheet with previews, scale/rotation and Explode-after-insert |
+| `BEDIT` / `BE`, `BSAVE`, `BCLOSE` | the Block Editor: model space is stashed, the block's objects (base point at 0,0, attribute definitions as ATTDEF entities) are edited with the normal commands under a yellow banner and a contextual ribbon panel; BSAVE writes them back (every reference updates), BCLOSE asks to save; the drawing refuses to save while the editor is open |
+| `ATTDEF` / `ATT` | tag, prompt, default, insertion, height, rotation, Invisible/Constant; BLOCK sweeps definitions into the block's attributes |
+| `EATTEDIT` / `ATTEDIT` | edits one reference's values (also double-click a reference, or edit them in the Properties palette) |
+| `BATTMAN` | Block Attribute Manager: add/rename/reorder/remove tags, then every reference is synced (ATTSYNC) |
+| `EXPLODE` | a reference becomes its objects (attribute values become text) |
+| `WBLOCK` / `W` | writes a block, or the selection, to its own `.civil` file |
+| `PURGE` | drops unreferenced block definitions |
+
+The Toolspace Prospector lists **Blocks** (insert count, context menu to
+insert, edit, write, delete) and selecting one shows the definition's
+preview and properties; the Properties palette edits a reference's block,
+position, scales, rotation and attribute values. DXF keeps blocks on both
+sides: `DXFReader` returns named blocks as definitions with their ATTDEFs and
+turns INSERTs (arrays expanded per cell, ATTRIB values attached) into
+references (`expandInserts: true` restores the old flattening), and
+`DXFWriter` emits a BLOCKS section plus INSERT/ATTRIB/SEQEND. Drawing
+format 5 adds `blocks`.
+
 ## Pipe networks
 
 Pipe networks work the way you draw them, not the way Civil 3D's structure-to-
@@ -296,13 +332,13 @@ BIM tools arrive as runs, pipe types and structure parts in the catalogs.
 ## Headless UI check
 
 Set `CIVILSTUDIO_SNAPSHOT=/path/out.png` (and optionally
-`CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe|structure`,
+`CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe|structure|entity|entities|insert|block`,
 `CIVILSTUDIO_SNAPSHOT_LAYOUT=plan|planAndModel|model`, `CIVILSTUDIO_SNAPSHOT_TAB=home|view|…`,
 `CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings|pipeRunElevations|pipeCatalog|structureCatalog|takeoff|createSurface|createPointGroup|descriptionKeys|setLocation` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_TOOLSPACE=settings`, `CIVILSTUDIO_SNAPSHOT_IMPORT=file.xml|.dxf|.ifc`, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
 document path; it renders the window (compositing the SceneKit view) to the
 PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
 first (one entry per line, blank line = Return, `@pick x,y` picks an object,
-`@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
+`@zoom` zooms to the drawing's extents with nothing selected; `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
 `@wheel3d` does the same in the 3D model view; `@surface name` creates a surface from the
 selection; `@cs CODE` ties the drawing to a catalog coordinate system (e.g. `CO83-C`), `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
 (`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load); `@wait` lets the UI render before the

@@ -22,6 +22,12 @@ public struct Transform2D: Hashable, Sendable {
         Transform2D(a: k, b: 0, c: 0, d: k, tx: p.x - k * p.x, ty: p.y - k * p.y)
     }
 
+    /// Separate X and Y scales (block inserts); circles and arcs need
+    /// `applyExact` under such a transform.
+    public static func scaling(x kx: Double, y ky: Double, about p: Point2D) -> Transform2D {
+        Transform2D(a: kx, b: 0, c: 0, d: ky, tx: p.x - kx * p.x, ty: p.y - ky * p.y)
+    }
+
     /// Reflection across the line through `p1` and `p2`.
     public static func mirror(_ p1: Point2D, _ p2: Point2D) -> Transform2D {
         let d = (p2 - p1).normalized
@@ -60,6 +66,36 @@ public struct Transform2D: Hashable, Sendable {
     public var scaleFactor: Double { abs(determinant).squareRoot() }
     /// Rotation applied to directions (undefined for reflections).
     public var rotationAngle: Double { atan2(b, a) }
+    /// True for similarity transforms (rotation, uniform scale, reflection,
+    /// translation): circles stay circles.
+    public var isConformal: Bool {
+        abs(a * a + b * b - (c * c + d * d)) < 1e-9 * max(1, a * a + b * b) && abs(a * c + b * d) < 1e-9 * max(1, a * a + b * b)
+    }
+
+    public var inverted: Transform2D? {
+        let det = determinant
+        guard abs(det) > 1e-18 else { return nil }
+        let ia = d / det, ib = -b / det, ic = -c / det, id = a / det
+        return Transform2D(a: ia, b: ib, c: ic, d: id, tx: -(ia * tx + ic * ty), ty: -(ib * tx + id * ty))
+    }
+
+    /// `apply`, but circles and arcs are tessellated first when the transform
+    /// is not conformal (a non-uniformly scaled block distorts them).
+    public func applyExact(_ e: DrawingEntity) -> DrawingEntity {
+        switch e.geometry {
+        case .circle, .arc, .polyline:
+            if isConformal { return apply(e) }
+            var out = e
+            let pts = e.polylinePoints(chordTolerance: 0.02)
+            guard pts.count >= 2 else { return apply(e) }
+            var v = pts.map { PolylineVertex($0) }
+            if e.isClosed, v.count > 1, v.first!.point.distance(to: v.last!.point) < 1e-9 { v.removeLast() }
+            out.geometry = .polyline(vertices: v, closed: e.isClosed)
+            return apply(out)
+        default:
+            return apply(e)
+        }
+    }
 
     public func apply(_ e: DrawingEntity) -> DrawingEntity {
         var out = e
@@ -86,6 +122,12 @@ public struct Transform2D: Hashable, Sendable {
             out.geometry = .xline(point: apply(p), direction: apply(d).normalized)
         case .ray(let p, let d):
             out.geometry = .ray(start: apply(p), direction: apply(d).normalized)
+        case .insert(let b, let pl, let attrs):
+            out.geometry = .insert(block: b, placement: pl.applying(self), attributes: attrs)
+        case .attributeDefinition(var a):
+            let dir = apply(Vector2D(dx: cos(a.rotation), dy: sin(a.rotation)))
+            a.insertion = apply(a.insertion); a.height *= k; a.rotation = dir.angle
+            out.geometry = .attributeDefinition(a)
         }
         return out
     }

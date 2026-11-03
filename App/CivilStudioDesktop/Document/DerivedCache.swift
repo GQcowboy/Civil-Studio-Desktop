@@ -18,6 +18,7 @@ final class DerivedCache {
     private var alignments: [UUID: (Int, AlignmentGeometry)] = [:]
     private var corridors: [UUID: (Int, CorridorModel)] = [:]
     private var gradings: [UUID: (Int, GradingGroupModel)] = [:]
+    private var inserts: [UUID: (Int, [DrawingEntity], Bounds2D?)] = [:]
 
     private func fingerprint(_ s: TinSurface) -> Int {
         var h = Hasher()
@@ -48,6 +49,35 @@ final class DerivedCache {
         surfaces[s.id] = e
         return c
     }
+
+    /// World-space entities of a block reference (resolved through nested
+    /// blocks), cached on the insert and the block table.
+    func resolved(_ e: DrawingEntity, project: Project) -> [DrawingEntity] {
+        guard e.geometry.isInsert else { return [e] }
+        return entry(e, project).1
+    }
+
+    /// Plan extents of any entity; block references use their resolved geometry.
+    func bounds(of e: DrawingEntity, project: Project) -> Bounds2D? {
+        guard e.geometry.isInsert else { return e.bounds }
+        return entry(e, project).2
+    }
+
+    private func entry(_ e: DrawingEntity, _ project: Project) -> (Int, [DrawingEntity], Bounds2D?) {
+        var h = Hasher()
+        h.combine(e); h.combine(project.blocks)
+        let fp = h.finalize()
+        if let hit = inserts[e.id], hit.0 == fp { return hit }
+        let r = BlockResolver.resolve(e, in: project)
+        var b: Bounds2D? = nil
+        for x in r { b = Bounds2D.union(b, x.bounds) }
+        let v = (fp, r, b ?? e.bounds)
+        if inserts.count > 5000 { inserts.removeAll() }
+        inserts[e.id] = v
+        return v
+    }
+
+    func invalidateBlocks() { inserts.removeAll() }
 
     func geometry(for a: Alignment) -> AlignmentGeometry {
         var h = Hasher()

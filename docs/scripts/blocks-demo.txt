@@ -1,0 +1,51 @@
+# Blocks demo: draw a manhole symbol with an ID attribute, make it a block,
+# insert it three times, then explode one reference.
+CIRCLE
+0,0
+1
+LINE
+-1,0
+1,0
+
+ATTDEF
+ID
+Structure ID
+MH-?
+-1,1.5
+0.5
+
+-BLOCK
+MH
+0,0
+ALL
+
+C
+INSERT
+MH
+20,0
+1
+0
+MH-1
+INSERT
+MH
+40,0
+2
+45
+MH-2
+INSERT
+MH
+60,10
+XYZ
+3
+1
+0
+MH-3
+@wait
+EXPLODE
+@pick 60,11
+
+@wait
+@zoom
+@wait
+@select all
+@describe

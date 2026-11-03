@@ -2,11 +2,12 @@ import Foundation
 
 /// DXF import (DXFIN). Reads ASCII DXF with any line endings and code page,
 /// and binary DXF (R12 one-byte and R13+ two-byte group codes), from R12
-/// through AutoCAD 2018. Model-space entities, block definitions expanded
-/// through INSERT (nested, arrayed, scaled, rotated, mirrored), dimension
-/// blocks, hatch boundaries, solids, 3D faces (also collected into surfaces),
-/// text, attributes and the layer table are imported; paper-space entities
-/// are skipped.
+/// through AutoCAD 2018. Model-space entities, the block table (named blocks
+/// become `BlockDefinition`s and INSERTs become block references with their
+/// attribute values; anonymous dimension/hatch blocks are expanded in place),
+/// hatch boundaries, solids, 3D faces (also collected into surfaces), text
+/// and the layer table are imported; paper-space entities are skipped. Pass
+/// `expandInserts: true` to flatten every INSERT into plain entities instead.
 public enum DXFReader {
     public struct Result: Sendable {
         public var layers: [Layer] = []
@@ -17,7 +18,11 @@ public enum DXFReader {
         public var version: String = ""
         public var skipped: [String: Int] = [:]
         public var warnings: [String] = []
+        /// Named block definitions (anonymous `*…` blocks are expanded, not kept).
+        public var blocks: [BlockDefinition] = []
+        /// Number of block definitions in the file (named and anonymous).
         public var blockCount = 0
+        /// Block references read (one per array cell).
         public var insertCount = 0
     }
 
@@ -29,16 +34,16 @@ public enum DXFReader {
 
     // MARK: Entry points
 
-    public static func read(url: URL) throws -> Result {
-        try read(data: try Data(contentsOf: url))
+    public static func read(url: URL, expandInserts: Bool = false) throws -> Result {
+        try read(data: try Data(contentsOf: url), expandInserts: expandInserts)
     }
 
-    public static func read(text: String) throws -> Result {
-        try read(pairs: tokenize(text))
+    public static func read(text: String, expandInserts: Bool = false) throws -> Result {
+        try read(pairs: tokenize(text), expandInserts: expandInserts)
     }
 
-    public static func read(data: Data) throws -> Result {
-        if data.starts(with: Array("AutoCAD Binary DXF".utf8)) { return try read(pairs: try tokenizeBinary(data)) }
+    public static func read(data: Data, expandInserts: Bool = false) throws -> Result {
+        if data.starts(with: Array("AutoCAD Binary DXF".utf8)) { return try read(pairs: try tokenizeBinary(data), expandInserts: expandInserts) }
         // ASCII: AutoCAD writes CRLF and, before 2007, the ANSI code page.
         let text: String
         if let s = String(data: data, encoding: .utf8) { text = s }
@@ -46,7 +51,7 @@ public enum DXFReader {
         else if let s = String(data: data, encoding: .isoLatin1) { text = s }
         else if let s = String(data: data, encoding: .utf16) { text = s }
         else { throw Failure(description: "Cannot decode the file as text.") }
-        return try read(pairs: tokenize(text))
+        return try read(pairs: tokenize(text), expandInserts: expandInserts)
     }
 
     // MARK: Tokenizers
@@ -149,8 +154,9 @@ public enum DXFReader {
         func i(_ c: Int, _ def: Int = 0) -> Int { first(c).flatMap { Int($0) ?? Double($0).map { Int($0) } } ?? def }
         func point(_ c: Int) -> Point2D { Point2D(x: d(c), y: d(c + 10)) }
         var layer: String { first(8) ?? "0" }
-        var color: Int? { first(62).flatMap { Int($0) }.flatMap { $0 == 256 || $0 == 0 ? nil : abs($0) } }
-        var linetype: String? { first(6).map { $0.capitalized }.flatMap { $0 == "Bylayer" || $0 == "Byblock" ? nil : $0 } }
+        /// nil = ByLayer (256), 0 = ByBlock.
+        var color: Int? { first(62).flatMap { Int($0) }.flatMap { $0 == 256 ? nil : ($0 == 0 ? 0 : abs($0)) } }
+        var linetype: String? { first(6).map { $0.capitalized }.flatMap { $0 == "Bylayer" ? nil : ($0 == "Byblock" ? DrawingEntity.byBlockLinetype : $0) } }
         var isPaperSpace: Bool { i(67) == 1 }
         /// Extrusion direction Z; -1 means a mirrored object coordinate system.
         var extrusionZ: Double { d(230, 1) }
@@ -159,21 +165,31 @@ public enum DXFReader {
     struct Block {
         var name: String
         var base: Point2D
+        var flags: Int = 0
+        var description: String = ""
         var entities: [Raw]
+        var isAnonymous: Bool { name.hasPrefix("*") }
+        var isXref: Bool { flags & 4 != 0 }
     }
 
     final class Context {
         var result = Result()
         var blocks: [String: Block] = [:]
+        /// Ids given to the named blocks kept as definitions.
+        var blockIDs: [String: UUID] = [:]
+        /// Where converted entities go: model space, or the block being defined.
+        var sink: [DrawingEntity] = []
+        var expandInserts = false
         var faces: [String: [(Point3D, Point3D, Point3D)]] = [:]
         var layersSeen: Set<String> = []
     }
 
     // MARK: Parsing
 
-    static func read(pairs: [Pair]) throws -> Result {
+    static func read(pairs: [Pair], expandInserts: Bool = false) throws -> Result {
         guard !pairs.isEmpty else { throw Failure(description: "Not a DXF file: no group codes found (the file is neither ASCII DXF nor binary DXF).") }
         let ctx = Context()
+        ctx.expandInserts = expandInserts
         var k = 0
         var section = ""
         func trimmed(_ p: Pair) -> String { p.value.trimmingCharacters(in: .whitespaces) }
@@ -231,7 +247,7 @@ public enum DXFReader {
             case "BLOCKS":
                 if p.code == 0, v == "BLOCK" {
                     let header = collectEntity()
-                    var block = Block(name: header.first(2) ?? "", base: header.point(10), entities: [])
+                    var block = Block(name: header.first(2) ?? "", base: header.point(10), flags: header.i(70), description: header.first(4) ?? "", entities: [])
                     while k < pairs.count {
                         let t = trimmed(pairs[k]).uppercased()
                         if t == "ENDBLK" { _ = collectEntity(); break }
@@ -251,9 +267,30 @@ public enum DXFReader {
         }
         ctx.result.blockCount = ctx.blocks.count
 
+        // Named blocks become definitions (ids first, so nested references resolve).
+        if !expandInserts {
+            let kept = ctx.blocks.values.filter { !$0.isAnonymous && !$0.isXref && !["*MODEL_SPACE", "*PAPER_SPACE"].contains($0.name.uppercased()) && !$0.name.uppercased().hasPrefix("*PAPER_SPACE") }
+            for b in kept { ctx.blockIDs[b.name] = UUID() }
+            for b in kept.sorted(by: { $0.name < $1.name }) {
+                var def = BlockDefinition(id: ctx.blockIDs[b.name]!, name: b.name, description: b.description, basePoint: b.base)
+                ctx.sink = []
+                for child in b.entities where !child.isPaperSpace {
+                    if child.type == "ATTDEF" {
+                        def.attributes.append(attributeDefinition(child))
+                    } else {
+                        convert(child, transform: .identity, zOffset: 0, scale: (1, 1), depth: 1, ctx)
+                    }
+                }
+                def.entities = ctx.sink
+                ctx.result.blocks.append(def)
+            }
+            for b in ctx.blocks.values where b.isXref { ctx.result.skipped["BLOCK (xref)", default: 0] += 1 }
+        }
+        ctx.sink = []
         for raw in modelSpace where !raw.isPaperSpace {
             convert(raw, transform: .identity, zOffset: 0, scale: (1, 1), depth: 0, ctx)
         }
+        ctx.result.entities = ctx.sink
         // Surfaces from 3DFACE meshes.
         for (layer, tris) in ctx.faces.sorted(by: { $0.key < $1.key }) where tris.count >= 3 {
             var verts: [Point3D] = []
@@ -291,7 +328,7 @@ public enum DXFReader {
             var e = DrawingEntity(layer: raw.layer, color: raw.color, linetype: raw.linetype, elevation: z + zOffset, geometry: geom)
             if nonUniform, case .circle = geom { e = tessellated(e) }
             if nonUniform, case .arc = geom { e = tessellated(e) }
-            ctx.result.entities.append(t.apply(e))
+            ctx.sink.append(t.apply(e))
         }
         func addPolyline(_ v: [PolylineVertex], closed: Bool, z: Double = 0) {
             guard v.count >= 2 else { return }
@@ -407,14 +444,33 @@ public enum DXFReader {
         case "HATCH":
             for (verts, closed) in hatchBoundaries(raw) { addPolyline(verts, closed: closed, z: raw.d(30)) }
         case "INSERT":
-            ctx.result.insertCount += 1
-            guard let name = raw.first(2), let block = ctx.blocks[name] else { ctx.result.skipped["INSERT (missing block)", default: 0] += 1; break }
+            guard let name = raw.first(2), let block = ctx.blocks[name] else { ctx.result.insertCount += 1; ctx.result.skipped["INSERT (missing block)", default: 0] += 1; break }
             guard depth < 12 else { ctx.result.skipped["INSERT (nested too deep)", default: 0] += 1; break }
             let sx = raw.d(41, 1), sy = raw.d(42, 1)
             let rot = raw.d(50) * .pi / 180
             let ins = ocs(raw.point(10))
             let cols = max(raw.i(70, 1), 1), rows = max(raw.i(71, 1), 1)
             let colSpacing = raw.d(44), rowSpacing = raw.d(45)
+            if let blockID = ctx.blockIDs[name] {
+                // Kept as block references, one per array cell.
+                let values = raw.children.filter { $0.type == "ATTRIB" }.compactMap { a -> AttributeValue? in
+                    guard let tag = a.first(2), !tag.isEmpty else { return nil }
+                    return AttributeValue(tag: tag, value: a.first(1) ?? "")
+                }
+                for row in 0..<rows {
+                    for col in 0..<cols {
+                        let offset = Vector2D(dx: Double(col) * colSpacing, dy: Double(row) * rowSpacing)
+                        var placement = BlockPlacement(position: ins + offset, scale: Vector2D(dx: sx, dy: sy), rotation: rot)
+                        if mirroredOCS { placement = placement.applying(Transform2D(a: -1, b: 0, c: 0, d: 1)) }
+                        placement = placement.applying(t)
+                        ctx.layersSeen.insert(raw.layer)
+                        ctx.sink.append(DrawingEntity(layer: raw.layer, color: raw.color, linetype: raw.linetype, elevation: zOffset + raw.d(30), geometry: .insert(block: blockID, placement: placement, attributes: values)))
+                        ctx.result.insertCount += 1
+                    }
+                }
+                break
+            }
+            ctx.result.insertCount += 1
             for row in 0..<rows {
                 for col in 0..<cols {
                     let offset = Vector2D(dx: Double(col) * colSpacing, dy: Double(row) * rowSpacing)
@@ -444,6 +500,14 @@ public enum DXFReader {
         default:
             ctx.result.skipped[raw.type, default: 0] += 1
         }
+    }
+
+    /// ATTDEF → attribute definition (tag 2, prompt 3, default 1, flags 70: 1 invisible, 2 constant).
+    static func attributeDefinition(_ raw: Raw) -> AttributeDefinition {
+        var ins = raw.point(10)
+        if raw.i(72) != 0 || raw.i(74) != 0, raw.first(11) != nil { ins = raw.point(11) }
+        let flags = raw.i(70)
+        return AttributeDefinition(tag: raw.first(2) ?? "TAG", prompt: raw.first(3) ?? "", defaultValue: raw.first(1) ?? "", insertion: ins, height: raw.d(40, 1), rotation: raw.d(50) * .pi / 180, isInvisible: flags & 1 != 0, isConstant: flags & 2 != 0)
     }
 
     /// Replaces a circle or arc by a polyline so a non-uniform block scale can distort it.

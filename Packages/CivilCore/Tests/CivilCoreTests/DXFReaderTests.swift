@@ -40,7 +40,32 @@ final class DXFReaderTests: XCTestCase {
         g += [(0, "LINE"), (8, "PS"), (67, "1"), (10, "0"), (20, "0"), (11, "1"), (21, "1")]
         g += [(0, "DIMENSION"), (8, "DIM"), (2, "*D1"), (10, "0"), (20, "0")]
         g += [(0, "ENDSEC"), (0, "EOF")]
-        let r = try DXFReader.read(text: dxf(g))
+        // Default: named blocks are kept as definitions and INSERTs become references.
+        let kept = try DXFReader.read(text: dxf(g))
+        XCTAssertEqual(kept.blockCount, 3)
+        XCTAssertEqual(kept.blocks.map(\.name).sorted(), ["NEST", "SQ"])
+        XCTAssertEqual(kept.insertCount, 1 + 1 + 2)  // the reference inside NEST, SQ at (100,100), the two NEST array cells
+        let inserts = kept.entities.filter { $0.geometry.isInsert }
+        XCTAssertEqual(inserts.count, 3)
+        XCTAssertEqual(kept.entities.count, 3 + 1)  // + the dimension's line (anonymous blocks still expand)
+        let sq = try XCTUnwrap(kept.blocks.first { $0.name == "SQ" })
+        XCTAssertEqual(sq.entities.count, 2)
+        let nest = try XCTUnwrap(kept.blocks.first { $0.name == "NEST" })
+        XCTAssertEqual(nest.entities.first?.geometry.blockID, sq.id)
+        guard case .insert(let bid, let pl, _) = inserts[0].geometry else { return XCTFail() }
+        XCTAssertEqual(bid, sq.id)
+        XCTAssertEqual(pl.position.x, 100); XCTAssertEqual(pl.scale.dx, 2); XCTAssertEqual(pl.rotation, .pi / 2, accuracy: 1e-9)
+        var project = Project()
+        project.blocks = kept.blocks
+        let resolved = BlockResolver.resolve(inserts[0], in: project)
+        guard case .line(let ra, let rb) = resolved[0].geometry else { return XCTFail() }
+        XCTAssertEqual(ra.x, 100, accuracy: 1e-9); XCTAssertEqual(rb.y, 102, accuracy: 1e-9)
+        XCTAssertFalse(kept.entities.contains { $0.layer == "PS" })
+        XCTAssertTrue(kept.entities.contains { $0.layer == "DIM" })
+
+        // expandInserts flattens everything, as the importer did before blocks existed.
+        let r = try DXFReader.read(text: dxf(g), expandInserts: true)
+        XCTAssertTrue(r.blocks.isEmpty)
         XCTAssertEqual(r.blockCount, 3)
         XCTAssertEqual(r.insertCount, 1 + 1 + 2)  // top-level, the nested block's insert evaluated once per array column
         // 2 from the first insert, 2×2 from the nested arrayed insert, 1 from the dimension.

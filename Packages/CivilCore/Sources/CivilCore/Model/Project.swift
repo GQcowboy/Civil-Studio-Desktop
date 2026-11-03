@@ -3,7 +3,7 @@ import Foundation
 /// The drawing-level container. In Civil 3D these collections live in the DWG
 /// and are shown in the Toolspace Prospector tree in this order.
 public struct Project: Codable, Hashable, Sendable {
-    public static let formatVersion = 4
+    public static let formatVersion = 5
 
     public var formatVersion: Int
     public var name: String
@@ -29,8 +29,10 @@ public struct Project: Codable, Hashable, Sendable {
     /// AutoCAD layers (layer "0" always exists).
     public var layers: [Layer]
     public var currentLayer: String
-    /// Plain AutoCAD entities (lines, polylines, circles, arcs, points, text).
+    /// Plain AutoCAD entities (lines, polylines, circles, arcs, points, text, block references).
     public var entities: [DrawingEntity]
+    /// Block definitions (the block table).
+    public var blocks: [BlockDefinition]
 
     public init(name: String = "Drawing1", linearUnit: LinearUnit = .meter) {
         self.formatVersion = Project.formatVersion
@@ -53,10 +55,11 @@ public struct Project: Codable, Hashable, Sendable {
         self.layers = [Layer.zero()]
         self.currentLayer = "0"
         self.entities = []
+        self.blocks = []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities
+        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -83,6 +86,7 @@ public struct Project: Codable, Hashable, Sendable {
         if !layers.contains(where: { $0.name == "0" }) { layers.insert(Layer.zero(), at: 0) }
         currentLayer = try c.decodeIfPresent(String.self, forKey: .currentLayer) ?? "0"
         entities = try c.decodeIfPresent([DrawingEntity].self, forKey: .entities) ?? []
+        blocks = try c.decodeIfPresent([BlockDefinition].self, forKey: .blocks) ?? []
         formatVersion = Project.formatVersion
         // Format 3 networks arrive with the pipe types their pipes were drawn with.
         for i in pipeNetworks.indices { absorbPendingTypes(networkIndex: i) }
@@ -186,8 +190,16 @@ public struct Project: Codable, Hashable, Sendable {
         for s in sites { b = Bounds2D.union(b, s.bounds) }
         for n in pipeNetworks { b = Bounds2D.union(b, n.bounds) }
         let visible = visibleLayerNames
-        for e in entities where visible.contains(e.layer.lowercased()) { b = Bounds2D.union(b, e.bounds) }
+        for e in entities where visible.contains(e.layer.lowercased()) { b = Bounds2D.union(b, bounds(of: e)) }
         return b
+    }
+
+    /// Plan extents of an entity; block references are resolved.
+    public func bounds(of e: DrawingEntity) -> Bounds2D? {
+        guard e.geometry.isInsert else { return e.bounds }
+        var b: Bounds2D? = nil
+        for r in BlockResolver.resolve(e, in: self) { b = Bounds2D.union(b, r.bounds) }
+        return b ?? e.bounds
     }
 
     /// Lower-cased names of layers that are on and thawed (build once per pass;
@@ -223,9 +235,74 @@ public struct Project: Codable, Hashable, Sendable {
     /// Entities on visible layers, in draw order.
     public var visibleEntities: [DrawingEntity] { let v = visibleLayerNames; return entities.filter { v.contains($0.layer.lowercased()) } }
 
-    /// Effective ACI colour of an entity (ByLayer resolved).
-    public func effectiveColor(of e: DrawingEntity) -> Int { e.color ?? layer(named: e.layer)?.color ?? 7 }
-    public func effectiveLinetype(of e: DrawingEntity) -> String { e.linetype ?? layer(named: e.layer)?.linetype ?? "Continuous" }
+    /// Effective ACI colour of an entity (ByLayer resolved; ByBlock outside a
+    /// block falls back to the layer, as AutoCAD draws it white/ByLayer).
+    public func effectiveColor(of e: DrawingEntity) -> Int {
+        if let c = e.color, c != DrawingEntity.byBlockColor { return c }
+        return layer(named: e.layer)?.color ?? 7
+    }
+    public func effectiveLinetype(of e: DrawingEntity) -> String {
+        if let lt = e.linetype, !e.isByBlockLinetype { return lt }
+        return layer(named: e.layer)?.linetype ?? "Continuous"
+    }
+
+    // MARK: Blocks
+
+    public func block(id: UUID?) -> BlockDefinition? { guard let id else { return nil }; return blocks.first { $0.id == id } }
+    public func block(named name: String) -> BlockDefinition? { blocks.first { $0.matches(name: name) } }
+    public func blockIndex(_ id: UUID) -> Int? { blocks.firstIndex { $0.id == id } }
+    /// Definitions shown to the user (anonymous ones hidden), sorted by name.
+    public var namedBlocks: [BlockDefinition] { blocks.filter { !$0.isAnonymous }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending } }
+
+    /// A block name free in this drawing ("MH", "MH (1)", …).
+    public func uniqueBlockName(_ base: String) -> String { uniqueName(base, existing: blocks.map(\.name)) }
+
+    /// References to a block in model space and inside other blocks.
+    public func insertCount(of blockID: UUID) -> Int {
+        entities.filter { $0.geometry.blockID == blockID }.count + blocks.reduce(0) { $0 + $1.entities.filter { $0.geometry.blockID == blockID }.count }
+    }
+
+    /// Adds or redefines a block (matching by name, case-insensitively) and
+    /// returns its id; existing inserts of a redefined block update at once.
+    @discardableResult
+    public mutating func defineBlock(_ def: BlockDefinition) -> UUID {
+        if let i = blocks.firstIndex(where: { $0.matches(name: def.name) }) {
+            var d = def; d.id = blocks[i].id
+            blocks[i] = d
+            return d.id
+        }
+        blocks.append(def)
+        return def.id
+    }
+
+    /// Points every reference to `old` at `new` (merging duplicate definitions).
+    public mutating func remapBlock(from old: UUID, to new: UUID) {
+        func remap(_ e: inout DrawingEntity) { if case .insert(let b, let pl, let a) = e.geometry, b == old { e.geometry = .insert(block: new, placement: pl, attributes: a) } }
+        for i in entities.indices { remap(&entities[i]) }
+        for bi in blocks.indices { for i in blocks[bi].entities.indices { remap(&blocks[bi].entities[i]) } }
+    }
+
+    /// PURGE: drops named blocks nothing references. Returns their names.
+    @discardableResult
+    public mutating func purgeUnusedBlocks() -> [String] {
+        var removed: [String] = []
+        var changed = true
+        while changed {
+            changed = false
+            for b in blocks where !b.isAnonymous && insertCount(of: b.id) == 0 {
+                blocks.removeAll { $0.id == b.id }; removed.append(b.name); changed = true; break
+            }
+        }
+        return removed
+    }
+
+    /// Adds a block reference on the current layer (INSERT).
+    @discardableResult
+    public mutating func insertBlock(_ blockID: UUID, at placement: BlockPlacement, attributes: [AttributeValue]? = nil, layer: String? = nil) -> DrawingEntity? {
+        guard let def = block(id: blockID) else { return nil }
+        let values = attributes ?? def.defaultAttributeValues
+        return addEntity(.insert(block: blockID, placement: placement, attributes: values), layer: layer)
+    }
 
     /// Adds an entity on the current layer unless it names another one.
     @discardableResult

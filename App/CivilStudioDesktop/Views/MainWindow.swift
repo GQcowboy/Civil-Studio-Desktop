@@ -199,6 +199,9 @@ struct SheetRouter: View {
         case .createPointGroup: CreatePointGroupSheet(document: document, viewState: viewState)
         case .descriptionKeys: DescriptionKeysSheet(document: document, commands: commands)
         case .setLocation: SetLocationSheet(document: document, viewState: viewState, commands: commands)
+        case .insertBlock: InsertBlockSheet(document: document, commands: commands)
+        case .editAttributes(let id): EditAttributesSheet(document: document, entityID: id)
+        case .blockAttributes(let id): BlockAttributeManagerSheet(document: document, blockID: id)
         case .superlinesFromObjects: CreateSuperlinesFromObjectsSheet(document: document, viewState: viewState, commands: commands)
         }
     }

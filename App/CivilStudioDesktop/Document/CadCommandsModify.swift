@@ -714,7 +714,7 @@ final class JoinCommand: SelectionCommandBase, CadCommand {
 final class ExplodeCommand: SelectionCommandBase, CadCommand {
     static let names = ["EXPLODE", "X"]
     static let title = "Explode"
-    static let help = "Breaks a compound object into its component objects (polylines → lines and arcs; Civil 3D objects → polylines)"
+    static let help = "Breaks a compound object into its component objects (polylines → lines and arcs; block references → their objects; Civil 3D objects → polylines)"
 
     func begin(_ ctx: CommandContext) -> CommandStep {
         if let step = selectFirst(ctx) { return step }
@@ -733,9 +733,14 @@ final class ExplodeCommand: SelectionCommandBase, CadCommand {
             for ref in r {
                 switch ref {
                 case .drawing(let id):
-                    guard let e = p.entity(id: id), case .polyline = e.geometry else { continue }
+                    guard let e = p.entity(id: id) else { continue }
+                    let parts: [DrawingEntity]
+                    switch e.geometry {
+                    case .polyline: parts = EntityEditing.explode(e)
+                    case .insert: parts = BlockResolver.explode(e, in: p); for x in parts { p.ensureLayer(x.layer) }
+                    default: continue
+                    }
                     p.entities.removeAll { $0.id == id }
-                    let parts = EntityEditing.explode(e)
                     p.entities.append(contentsOf: parts)
                     created += parts.map { .drawing($0.id) }
                 case .parcel, .featureLine, .alignment:
@@ -879,6 +884,8 @@ final class StretchCommand: SelectionCommandBase, CadCommand {
         case .text(let p, let h, let r, let s): out.geometry = .text(insertion: mv(p), height: h, rotation: r, value: s)
         case .xline(let p, let d): out.geometry = .xline(point: mv(p), direction: d)
         case .ray(let p, let d): out.geometry = .ray(start: mv(p), direction: d)
+        case .insert(let b, var pl, let a): pl.position = mv(pl.position); out.geometry = .insert(block: b, placement: pl, attributes: a)
+        case .attributeDefinition(var d): d.insertion = mv(d.insertion); out.geometry = .attributeDefinition(d)
         }
         return out
     }

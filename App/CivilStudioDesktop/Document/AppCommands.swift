@@ -11,6 +11,7 @@ enum SheetKind: Identifiable {
     case elevationEditor(site: UUID, line: UUID), superlinesFromObjects
     case pipeRunElevations(network: UUID, run: UUID), pipeCatalog, structureCatalog, takeoff
     case createPointGroup, descriptionKeys, setLocation
+    case insertBlock, editAttributes(UUID), blockAttributes(UUID)
 
     var id: String {
         switch self {
@@ -43,6 +44,9 @@ enum SheetKind: Identifiable {
         case .createPointGroup: return "createPointGroup"
         case .descriptionKeys: return "descriptionKeys"
         case .setLocation: return "setLocation"
+        case .insertBlock: return "insertBlock"
+        case .editAttributes(let id): return "editAttributes:\(id)"
+        case .blockAttributes(let id): return "blockAttributes:\(id)"
         }
     }
 }
@@ -178,6 +182,7 @@ final class AppCommands: ObservableObject {
             document.mutate("Import DXF") { p in
                 if let u = r.unit, p.bounds == nil { p.setLinearUnit(u) }
                 for l in r.layers where p.layer(named: l.name) == nil { p.layers.append(l) }
+                AppCommands.merge(blocks: r.blocks, into: &p)
                 for e in r.entities { p.ensureLayer(e.layer); p.entities.append(e) }
                 for var s in r.surfaces {
                     s.name = p.uniqueName(s.name, existing: p.surfaces.map(\.name))
@@ -186,7 +191,7 @@ final class AppCommands: ObservableObject {
                     p.surfaces.append(s)
                 }
             }
-            var msg = "DXF \(url.lastPathComponent) (\(r.version)): \(r.entities.count) entities from \(r.layers.count) layers, \(r.blockCount) blocks (\(r.insertCount) inserts expanded)\(r.surfaces.isEmpty ? "" : ", \(r.surfaces.count) surface(s) from 3D faces")."
+            var msg = "DXF \(url.lastPathComponent) (\(r.version)): \(r.entities.count) entities from \(r.layers.count) layers, \(r.blocks.count) block definition(s), \(r.insertCount) block reference(s)\(r.surfaces.isEmpty ? "" : ", \(r.surfaces.count) surface(s) from 3D faces")."
             if !r.warnings.isEmpty { msg += " " + r.warnings.joined(separator: " ") }
             vs.log(msg)
             document.engine.log(msg)
@@ -774,6 +779,163 @@ final class AppCommands: ObservableObject {
         }
     }
 
+
+    // MARK: Blocks
+
+    /// Adds imported block definitions, renaming clashes ("MH (1)") and
+    /// keeping the inserts pointing at the right ids. Definitions identical
+    /// to an existing one of the same name are reused.
+    static func merge(blocks: [BlockDefinition], into p: inout Project) {
+        for var b in blocks {
+            if let existing = p.block(named: b.name) {
+                if existing.entities.map(\.geometry) == b.entities.map(\.geometry), existing.attributes.map(\.tag) == b.attributes.map(\.tag) {
+                    // Same block: point the imported inserts at the existing definition.
+                    p.remapBlock(from: b.id, to: existing.id)
+                    continue
+                }
+                b.name = p.uniqueBlockName(b.name)
+            }
+            for e in b.entities { p.ensureLayer(e.layer) }
+            p.blocks.append(b)
+        }
+    }
+
+    /// INSERT ▸ File: another drawing's model space becomes a block named after the file.
+    @discardableResult
+    func importBlockFromFile() -> UUID? {
+        let panel = NSOpenPanel()
+        panel.title = "Insert Drawing as Block"
+        panel.allowedContentTypes = [.civilDrawing, .civilStudioProject, UTType(filenameExtension: "dxf") ?? .data]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return importBlock(from: url)
+    }
+
+    @discardableResult
+    func importBlock(from url: URL) -> UUID? {
+        do {
+            let source: Project
+            if url.pathExtension.lowercased() == "dxf" {
+                let r = try DXFReader.read(url: url)
+                var p = Project(name: url.deletingPathExtension().lastPathComponent, linearUnit: r.unit ?? project.linearUnit)
+                p.layers = r.layers; p.blocks = r.blocks; p.entities = r.entities
+                source = p
+            } else {
+                source = try ProjectCodec.decode(Data(contentsOf: url))
+            }
+            let factor = source.linearUnit.metersPerUnit / project.linearUnit.metersPerUnit
+            let name = project.uniqueBlockName(url.deletingPathExtension().lastPathComponent)
+            var id: UUID?
+            document.mutate("Insert Drawing as Block") { p in
+                for l in source.layers where p.layer(named: l.name) == nil { p.layers.append(l) }
+                AppCommands.merge(blocks: source.blocks.map { b in var b = b; b.id = UUID(); b.name = b.name; return b.scaled(by: factor) }, into: &p)
+                var entities = source.entities.map { Transform2D.scaling(factor, about: .zero).apply($0) }
+                // Civil objects come along as plain geometry.
+                for site in source.sites {
+                    for pc in site.parcels { entities.append(DrawingEntity(layer: "Parcels", geometry: .polyline(vertices: pc.vertices.map { PolylineVertex(Transform2D.scaling(factor, about: .zero).apply($0)) }, closed: true))) }
+                    for fl in site.featureLines { entities.append(DrawingEntity(layer: "Superlines", geometry: .polyline(vertices: fl.points.map { PolylineVertex(Transform2D.scaling(factor, about: .zero).apply($0.plan)) }, closed: fl.closed))) }
+                }
+                for e in entities { p.ensureLayer(e.layer) }
+                let def = BlockDefinition(name: name, description: "Inserted from \(url.lastPathComponent)", basePoint: .zero, entities: entities)
+                id = p.defineBlock(def)
+            }
+            vs.log("Drawing \(url.lastPathComponent) added as block \"\(name)\" (\(source.entities.count) entities).")
+            return id
+        } catch {
+            vs.log("Could not read \(url.lastPathComponent): \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// WBLOCK: a block definition to its own .civil file.
+    func writeBlock(blockID: UUID) {
+        guard let def = project.block(id: blockID) else { return }
+        var out = Project(name: def.name, linearUnit: project.linearUnit)
+        out.layers = project.layers
+        out.entities = def.entities + def.attributes.map { DrawingEntity(layer: "0", geometry: .attributeDefinition($0)) }
+        // Nested blocks the definition uses.
+        out.blocks = project.blocks.filter { b in def.entities.contains { $0.geometry.blockID == b.id } }
+        save(out, suggested: def.name)
+    }
+
+    /// WBLOCK ▸ Objects: the selection to its own .civil file.
+    func writeBlock(selection: [EntityRef]) {
+        let ents = CommandSupport.ghosts(selection, document)
+        guard !ents.isEmpty else { vs.log("Nothing to write."); return }
+        var out = Project(name: "Block", linearUnit: project.linearUnit)
+        out.layers = project.layers
+        out.entities = ents
+        out.blocks = project.blocks.filter { b in ents.contains { $0.geometry.blockID == b.id } }
+        save(out, suggested: "Block")
+    }
+
+    private func save(_ p: Project, suggested: String) {
+        let panel = NSSavePanel()
+        panel.title = "Write Block"
+        panel.allowedContentTypes = [.civilDrawing]
+        panel.nameFieldStringValue = suggested + ".civil"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try ProjectCodec.encode(p).write(to: url)
+            vs.log("Wrote \(url.lastPathComponent): \(p.entities.count) object(s), \(p.blocks.count) nested block(s).")
+        } catch { vs.log("Write Block failed: \(error.localizedDescription)") }
+    }
+
+    // MARK: Block Editor session
+
+    func beginBlockEdit(_ blockID: UUID) {
+        guard vs.blockEdit == nil, let def = project.block(id: blockID) else { return }
+        let stash = project.entities
+        let editing = BlockResolver.editingEntities(of: def)
+        vs.selectedRefs = []; vs.selection = nil
+        document.undoManager?.removeAllActions()
+        document.mutate("Open Block Editor") { p in
+            p.entities = editing
+            for e in editing { p.ensureLayer(e.layer) }
+            p.currentLayer = "0"
+        }
+        vs.blockEdit = BlockEditSession(blockID: blockID, name: def.name, stashedEntities: stash, stashedCurrentLayer: project.currentLayer, opened: editing)
+        document.undoManager?.removeAllActions()
+        vs.zoomExtentsRequested += 1
+        vs.log("Block Editor: editing block \"\(def.name)\". The base point is at 0,0. BSAVE saves, BCLOSE leaves.")
+    }
+
+    func saveBlockEdit() {
+        guard let s = vs.blockEdit else { vs.log("The Block Editor is not open."); return }
+        let entities = project.entities
+        document.mutate("Save Block") { p in
+            guard let i = p.blockIndex(s.blockID) else { return }
+            var def = BlockResolver.define(name: p.blocks[i].name, basePoint: .zero, from: entities, description: p.blocks[i].description)
+            def.id = p.blocks[i].id
+            p.blocks[i] = def
+        }
+        vs.blockEdit?.opened = entities
+        document.cache.invalidateBlocks()
+        let references = s.stashedEntities.filter { $0.geometry.blockID == s.blockID }.count + project.blocks.reduce(0) { $0 + $1.entities.filter { $0.geometry.blockID == s.blockID }.count }
+        vs.log("Block \"\(s.name)\" saved (\(references) reference(s) will update).")
+    }
+
+    func closeBlockEdit(save: Bool) {
+        guard let s = vs.blockEdit else { return }
+        if save { saveBlockEdit() }
+        document.undoManager?.removeAllActions()
+        document.mutate("Close Block Editor") { p in
+            p.entities = s.stashedEntities
+            p.currentLayer = s.stashedCurrentLayer
+        }
+        vs.blockEdit = nil
+        vs.selectedRefs = []; vs.selection = nil
+        document.undoManager?.removeAllActions()
+        vs.zoomExtentsRequested += 1
+        vs.log("Block Editor closed\(save ? "" : " without saving").")
+    }
+
+    func renameBlock(_ id: UUID, to name: String) {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, !n.hasPrefix("*"), project.block(named: n) == nil || project.block(named: n)?.id == id else { return }
+        document.mutate("Rename Block") { p in if let i = p.blockIndex(id) { p.blocks[i].name = n } }
+    }
+
     func delete(_ sel: Selection) {
         document.mutate("Delete") { p in
             switch sel {
@@ -807,6 +969,9 @@ final class AppCommands: ObservableObject {
             case .pipe(let nid, let pid):
                 if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeRun(pid) }
             case .entity(let id): p.entities.removeAll { $0.id == id }
+            case .block(let id):
+                guard p.insertCount(of: id) == 0 else { return }
+                p.blocks.removeAll { $0.id == id }
             }
         }
         vs.selection = nil

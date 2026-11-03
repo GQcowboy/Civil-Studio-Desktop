@@ -252,12 +252,14 @@ final class ModelSCNView: SCNView {
             root.addChildNode(surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: color))
         }
         // Plain AutoCAD entities at their elevation.
-        for e in project.entities where project.isLayerVisible(e.layer) {
-            let (r, g, b) = ACIPalette.rgb(project.effectiveColor(of: e))
-            let color = NSColor(calibratedRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: 1)
-            let pts = e.polylinePoints(chordTolerance: 0.1)
-            guard pts.count >= 2 else { continue }
-            root.addChildNode(lineNode(pts.map { Point3D(x: $0.x, y: $0.y, z: e.elevation) }, color: color, exaggeration: ex, closed: e.isClosed && pts.count > 2))
+        for top in project.entities where project.isLayerVisible(top.layer) {
+            for e in doc.cache.resolved(top, project: project) where project.isLayerVisible(e.layer) {
+                let (r, g, b) = ACIPalette.rgb(project.effectiveColor(of: e))
+                let color = NSColor(calibratedRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: 1)
+                let pts = e.polylinePoints(chordTolerance: 0.1)
+                guard pts.count >= 2 else { continue }
+                root.addChildNode(lineNode(pts.map { Point3D(x: $0.x, y: $0.y, z: e.elevation) }, color: color, exaggeration: ex, closed: e.isClosed && pts.count > 2))
+            }
         }
         // Alignments draped on their layout profile (else EG profile, else surface).
         for a in project.alignments {

@@ -116,6 +116,31 @@ struct ToolspaceView: View {
                 } label: { Label("Pipe Networks", systemImage: "pipe.and.drop") }
 
                 placeholder("Pressure Networks", "Pressure networks")
+
+                DisclosureGroup {
+                    if p.namedBlocks.isEmpty { Text("No blocks — BLOCK makes one from selected objects").foregroundStyle(.secondary).font(.caption) }
+                    ForEach(p.namedBlocks) { b in
+                        Label("\(b.name)  (\(p.insertCount(of: b.id)))", systemImage: "square.on.square.dashed").tag(Selection.block(b.id))
+                            .contextMenu {
+                                Button("Insert…") { InsertCommand.lastBlockName = b.name; commands.present(.insertBlock) }
+                                Button("Edit Block") { commands.beginBlockEdit(b.id) }
+                                Button("Attribute Manager…") { commands.present(.blockAttributes(b.id)) }
+                                Button("Write Block…") { commands.writeBlock(blockID: b.id) }
+                                Divider()
+                                Button("Delete", role: .destructive) { commands.delete(.block(b.id)) }.disabled(p.insertCount(of: b.id) > 0)
+                            }
+                    }
+                } label: {
+                    Label("Blocks (\(p.namedBlocks.count))", systemImage: "square.on.square.dashed")
+                        .contextMenu {
+                            Button("Create Block") { commands.run("BLOCK") }
+                            Button("Insert Block…") { commands.present(.insertBlock) }
+                            Button("Insert Drawing as Block…") { commands.importBlockFromFile() }
+                            Button("Define Attribute") { commands.run("ATTDEF") }
+                            Divider()
+                            Button("Purge Unused") { commands.run("PURGE") }
+                        }
+                }
             }
         }
         .listStyle(.sidebar)
@@ -290,6 +315,7 @@ struct ToolspaceView: View {
             }
             Section("Statistics") {
                 LabeledContent("Entities", value: "\(p.entities.count)")
+                LabeledContent("Blocks", value: "\(p.namedBlocks.count) (\(p.entities.filter { $0.geometry.isInsert }.count) references)")
                 LabeledContent("Points", value: "\(p.points.count)")
                 LabeledContent("Surfaces", value: "\(p.surfaces.count) (+\(document.derivedSurfaces.count) derived)")
                 LabeledContent("Alignments", value: "\(p.alignments.count)")
