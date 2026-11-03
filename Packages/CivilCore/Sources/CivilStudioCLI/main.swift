@@ -132,6 +132,18 @@ case "info":
     print("Layers: \(project.layers.count) (current \(project.currentLayer)); entities: \(project.entities.count)")
     let byType = Dictionary(grouping: project.entities, by: \.typeName).mapValues(\.count)
     for (t, n) in byType.sorted(by: { $0.key < $1.key }) { print("  \(t): \(n)") }
+    if !project.xrefs.isEmpty {
+        print("External references: \(project.xrefs.count)")
+        let host = URL(fileURLWithPath: path)
+        let loader: XrefResolver.Loader = { u in
+            if u.pathExtension.lowercased() == "dxf" { let d = try DXFReader.read(url: u); var q = Project(name: u.lastPathComponent, linearUnit: d.unit ?? .meter); q.layers = d.layers; q.blocks = d.blocks; q.entities = d.entities; return q }
+            return try ProjectCodec.decode(Data(contentsOf: u))
+        }
+        for x in project.xrefs {
+            let r = XrefResolver.resolve(x, hostURL: host, hostUnit: project.linearUnit, loader: loader)
+            print(String(format: "  %@  %@  %@  %@  at %.3f, %.3f  scale %.3f  rotation %.2f°%@", x.name, x.kind.rawValue, r.status.text, x.path, x.placement.position.x, x.placement.position.y, x.placement.scale.dx, x.placement.rotation * 180 / .pi, r.status.isLoaded ? "  (\(r.project.entities.count) entities, \(r.project.surfaces.count) surfaces, \(r.nested.count) nested)" : ""))
+        }
+    }
     if !project.blocks.isEmpty {
         print("Blocks: \(project.blocks.count)")
         for b in project.blocks { print("  \(b.name): \(b.entities.count) objects, \(b.attributes.count) attributes, \(project.insertCount(of: b.id)) references") }

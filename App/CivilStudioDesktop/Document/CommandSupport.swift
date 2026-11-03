@@ -8,7 +8,7 @@ enum CommandSupport {
     // MARK: Transforms and copies
 
     static func transform(_ refs: [EntityRef], by t: Transform2D, in p: inout Project) {
-        var ents = Set<UUID>(), pts = Set<UUID>(), parcels = Set<UUID>(), fls = Set<UUID>(), aligns = Set<UUID>(), structs = Set<UUID>(), runs = Set<UUID>()
+        var ents = Set<UUID>(), pts = Set<UUID>(), parcels = Set<UUID>(), fls = Set<UUID>(), aligns = Set<UUID>(), structs = Set<UUID>(), runs = Set<UUID>(), xrefs = Set<UUID>()
         for r in refs {
             switch r {
             case .drawing(let id): ents.insert(id)
@@ -18,8 +18,10 @@ enum CommandSupport {
             case .alignment(let id): aligns.insert(id)
             case .structure(_, let id): structs.insert(id)
             case .pipeRun(_, let id): runs.insert(id)
+            case .xref(let id): xrefs.insert(id)
             }
         }
+        p.transformXrefs(xrefs, by: t)
         p.transformEntities(ents, by: t)
         p.transformPoints(pts, by: t)
         p.transformParcels(parcels, by: t)
@@ -64,6 +66,10 @@ enum CommandSupport {
                 guard let ni = p.pipeNetworks.firstIndex(where: { $0.id == nid }), let r0 = p.pipeNetworks[ni].run(id: rid) else { continue }
                 var c = r0; c.id = UUID(); c.name = p.pipeNetworks[ni].uniqueRunName(); c.points = r0.points.map { t.apply($0) }
                 p.pipeNetworks[ni].runs.append(c); out.append(.pipeRun(network: nid, run: c.id))
+            case .xref(let id):
+                guard let x = p.xref(id: id) else { continue }
+                var c = x; c.id = UUID(); c.name = p.uniqueXrefName(x.name); c.placement = x.placement.applying(t)
+                p.xrefs.append(c); out.append(.xref(c.id))
             }
         }
         return out
@@ -85,6 +91,7 @@ enum CommandSupport {
                 p.corridors.removeAll { $0.baselines.contains { $0.alignmentID == id } }
             case .structure(let nid, let sid): if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeStructure(sid) }
             case .pipeRun(let nid, let rid): if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeRun(rid) }
+            case .xref(let id): p.xrefs.removeAll { $0.id == id }
             }
         }
     }
@@ -124,6 +131,11 @@ enum CommandSupport {
         case .pipeRun(let nid, let rid):
             guard let r = p.pipeNetwork(id: nid)?.run(id: rid), r.points.count >= 2 else { return nil }
             return DrawingEntity(layer: "Pipe Networks", geometry: .polyline(vertices: r.points.map { PolylineVertex($0.plan) }, closed: false))
+        case .xref(let id):
+            // The reference's extents box (its content is read-only).
+            guard let x = p.xref(id: id) else { return nil }
+            let b = doc.xrefs.resolved(x).bounds ?? Bounds2D(points: [x.placement.position])!.expanded(by: 1)
+            return DrawingEntity(layer: x.layer, geometry: .polyline(vertices: [Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)].map { PolylineVertex($0) }, closed: true))
         }
     }
 
@@ -181,6 +193,10 @@ enum CommandSupport {
             let t = p.pipeCatalog.type(id: r.pipeTypeID)
             let slopes = r.slopes()
             return String(format: "AECC_PIPE  %@  %@  %d vertices  length %.4f (slope length %.4f)  inverts %.4f → %.4f  slope %.2f%% to %.2f%%", r.name, t?.name ?? "?", r.points.count, r.length, r.slopeLength, r.points.first?.z ?? 0, r.points.last?.z ?? 0, slopes.min() ?? 0, slopes.max() ?? 0)
+        case .xref(let id):
+            guard let x = p.xref(id: id) else { return "" }
+            let r = doc.xrefs.resolved(x)
+            return String(format: "XREF  \"%@\"  %@  %@  Layer: \"%@\"\n  path %@%@\n  at point, X=%.4f  Y=%.4f  scale %.4f × %.4f  rotation %.4f°%@", x.name, x.kind.rawValue, r.status.text, x.layer, x.path, x.isRelative ? " (relative)" : "", x.placement.position.x, x.placement.position.y, x.placement.scale.dx, x.placement.scale.dy, x.placement.rotation * 180 / .pi, x.clip == nil ? "" : "  clipped")
         }
     }
 
@@ -212,6 +228,11 @@ enum CommandSupport {
             }
         }
         if vs.showPoints { for pt in p.points { consider(pt.location.plan.distance(to: w), .cogoPoint(pt.id)) } }
+        for x in p.xrefs where visible.contains(x.layer.lowercased()) && !locked.contains(x.layer.lowercased()) {
+            let r = doc.xrefs.resolved(x)
+            // A reference under the host content: slightly further away than anything of the host's.
+            consider(doc.xrefs.distance(from: w, to: r) + tol * 0.05, .xref(x.id))
+        }
         if vs.showPipeNetworks {
             for n in p.pipeNetworks {
                 for s in n.structures {
@@ -285,6 +306,10 @@ enum CommandSupport {
             }
         }
         if doc.viewState.showPoints { for pt in p.points where inside(pt.location.plan) { out.append(.cogoPoint(pt.id)) } }
+        for x in p.xrefs where visible.contains(x.layer.lowercased()) && !locked.contains(x.layer.lowercased()) {
+            guard let b = doc.xrefs.resolved(x).bounds else { continue }
+            if polyTest([Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)], closed: true) { out.append(.xref(x.id)) }
+        }
         for site in p.sites {
             if doc.viewState.showParcels { for pc in site.parcels where polyTest(pc.vertices, closed: true) { out.append(.parcel(site: site.id, parcel: pc.id)) } }
             if doc.viewState.showFeatureLines { for fl in site.featureLines where polyTest(fl.points.map(\.plan), closed: fl.closed) { out.append(.featureLine(site: site.id, line: fl.id)) } }
@@ -328,6 +353,11 @@ enum CommandSupport {
                 continue
             }
             nearEntities.append(e)
+        }
+        for x in p.xrefs where visible.contains(x.layer.lowercased()) {
+            let r = doc.xrefs.resolved(x)
+            guard let b = r.bounds, near(b) else { continue }
+            nearEntities.append(contentsOf: doc.xrefs.snapEntities(of: r, near: window))
         }
         for e in nearEntities {
             if modes.contains(.endpoint) { for q in e.endpoints { add(q, .endpoint, 0) } }

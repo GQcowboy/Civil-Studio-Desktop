@@ -909,6 +909,8 @@ final class StretchCommand: SelectionCommandBase, CadCommand {
                     if let ni = p.pipeNetworks.firstIndex(where: { $0.id == nid }), let run = p.pipeNetworks[ni].run(id: rid) {
                         for (i, q) in run.points.enumerated() where self.inside(q.plan) { p.pipeNetworks[ni].moveVertex(run: rid, index: i, to: q.plan + v) }
                     }
+                case .xref(let id):
+                    if let x = p.xref(id: id), self.inside(x.placement.position) { p.transformXrefs([id], by: .translation(v)) }
                 }
             }
         }

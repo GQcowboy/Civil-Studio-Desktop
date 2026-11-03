@@ -175,6 +175,7 @@ final class PlanNSView: NSView {
         case .pipe(let nid, let pid): return doc.pipeNetwork(nid)?.run(id: pid)?.bounds?.expanded(by: 10)
         case .entity(let id): return doc.entity(id).flatMap { doc.cache.bounds(of: $0, project: doc.project) }?.expanded(by: 5)
         case .block(let id): return doc.project.block(id: id)?.bounds?.expanded(by: 5)
+        case .xref(let id): return doc.project.xref(id: id).flatMap { doc.xrefs.resolved($0).bounds }?.expanded(by: 5)
         }
     }
 
@@ -186,7 +187,7 @@ final class PlanNSView: NSView {
     func zoomExtents() {
         guard let doc = document else { return }
         var b: Bounds2D? = doc.viewState.selection.flatMap { selectionBounds($0, in: doc) }
-        if b == nil || (b!.width < 1e-6 && b!.height < 1e-6) { b = doc.project.bounds }
+        if b == nil || (b!.width < 1e-6 && b!.height < 1e-6) { b = doc.xrefs.bounds }
         guard let bb = b else { return }
         pushPrevious()
         zoom(to: bb)
@@ -208,7 +209,7 @@ final class PlanNSView: NSView {
         guard let doc = document else { return }
         switch r {
         case .extents, .all:
-            if let b = doc.project.bounds { pushPrevious(); zoom(to: b) }
+            if let b = doc.xrefs.bounds { pushPrevious(); zoom(to: b) }
         case .window(let b): pushPrevious(); zoom(to: b)
         case .previous:
             if let (s, c) = previousViews.popLast() { scale = s; center = c; needsDisplay = true }
@@ -225,7 +226,7 @@ final class PlanNSView: NSView {
 
     override func layout() {
         super.layout()
-        if !didInitialZoom, document?.project.bounds != nil { zoomExtents() }
+        if !didInitialZoom, document?.xrefs.bounds != nil { zoomExtents() }
     }
 
     // MARK: Drawing
@@ -236,10 +237,11 @@ final class PlanNSView: NSView {
         let project = doc.project
         ctx.setFillColor(theme.background.cgColor)
         ctx.fill(bounds)
-        if !didInitialZoom, project.bounds != nil { zoomExtents() }
+        if !didInitialZoom, doc.xrefs.bounds != nil { zoomExtents() }
 
         drawBackgroundMap(ctx, project)
         drawGrid(ctx)
+        drawXrefs(ctx, doc)
 
         for s in project.surfaces {
             let selected = vs.selection?.surfaceID == s.id
@@ -284,7 +286,7 @@ final class PlanNSView: NSView {
             ctx.strokePath()
         }
         drawScaleBar(ctx, unit: project.linearUnit)
-        if project.bounds == nil { drawEmptyHint(ctx) }
+        if doc.xrefs.bounds == nil { drawEmptyHint(ctx) }
     }
 
     private func drawEmptyHint(_ ctx: CGContext) {
@@ -403,6 +405,58 @@ final class PlanNSView: NSView {
             if px.reduce(0, +) >= 4 { ctx.setLineDash(phase: 0, lengths: px.map { max($0, 0.5) }); return }
         }
         ctx.setLineDash(phase: 0, lengths: [])
+    }
+
+    /// External references under the host content: faded, clipped, read-only.
+    private func drawXrefs(_ ctx: CGContext, _ doc: ProjectDocument) {
+        let host = doc.project
+        guard !host.xrefs.isEmpty else { return }
+        let vs = doc.viewState
+        let fade = CGFloat(ThemeStore.shared.xrefFade)
+        let selected = Set(vs.selectedRefs.compactMap { r -> UUID? in if case .xref(let id) = r { return id } else { return nil } })
+        let visible = host.visibleLayerNames
+        for x in host.xrefs where visible.contains(x.layer.lowercased()) {
+            let r = doc.xrefs.resolved(x)
+            guard r.status.isLoaded else {
+                // Unloaded or missing: a dashed marker with the status.
+                let v = toView(x.placement.position)
+                ctx.setStrokeColor(NSColor.systemRed.withAlphaComponent(0.8).cgColor); ctx.setLineWidth(1); ctx.setLineDash(phase: 0, lengths: [4, 3])
+                ctx.stroke(CGRect(x: v.x - 10, y: v.y - 10, width: 20, height: 20)); ctx.setLineDash(phase: 0, lengths: [])
+                NSAttributedString(string: "\(x.name): \(r.status.text)", attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.systemRed]).draw(at: CGPoint(x: v.x + 13, y: v.y - 6))
+                continue
+            }
+            ctx.saveGState()
+            ctx.setAlpha(1 - fade)
+            if let clip = r.hostClip {
+                let path = CGMutablePath()
+                path.addLines(between: clip.map(toView)); path.closeSubpath()
+                if x.clip?.inverted == true { path.addRect(bounds.insetBy(dx: -2, dy: -2)); ctx.addPath(path); ctx.clip(using: .evenOdd) } else { ctx.addPath(path); ctx.clip() }
+            }
+            for p in r.allProjects {
+                for s in p.surfaces {
+                    if vs.showTinEdges { drawTin(ctx, s, selected: false) }
+                    if vs.showContours { drawContours(ctx, doc.cache.contours(for: s), selected: false) }
+                }
+                drawEntities(ctx, p)
+                if vs.showParcels { for site in p.sites { drawParcels(ctx, site, selection: nil) } }
+                if vs.showFeatureLines { for var site in p.sites { site.gradingGroups = []; drawFeatureLinesAndGrading(ctx, site, doc: doc, selection: nil) } }
+                if vs.showPoints { drawPoints(ctx, p.points, selection: nil, labels: vs.showPointLabels) }
+                for a in p.alignments { drawAlignment(ctx, a, geometry: doc.cache.geometry(for: a), selected: false, unit: p.linearUnit, showStations: false) }
+                if vs.showPipeNetworks { for n in p.pipeNetworks { drawPipeNetwork(ctx, n, selection: nil, project: p) } }
+            }
+            ctx.restoreGState()
+            if selected.contains(x.id) {
+                // Selection frame: the clip boundary when clipped, else the extents.
+                ctx.setStrokeColor(NSColor.systemBlue.cgColor); ctx.setLineWidth(1.5); ctx.setLineDash(phase: 0, lengths: [6, 4])
+                if let clip = r.hostClip {
+                    ctx.move(to: toView(clip[0])); for q in clip.dropFirst() { ctx.addLine(to: toView(q)) }; ctx.closePath(); ctx.strokePath()
+                } else if let b = r.bounds {
+                    let a = toView(Point2D(x: b.minX, y: b.minY)), c = toView(Point2D(x: b.maxX, y: b.maxY))
+                    ctx.stroke(CGRect(x: min(a.x, c.x), y: min(a.y, c.y), width: abs(c.x - a.x), height: abs(c.y - a.y)))
+                }
+                ctx.setLineDash(phase: 0, lengths: [])
+            }
+        }
     }
 
     private func drawEntities(_ ctx: CGContext, _ project: Project) {
@@ -613,6 +667,8 @@ final class PlanNSView: NSView {
                     for (i, v) in run.points.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: v.plan)) }
                     if run.points.count > 1 { for i in 0..<(run.points.count - 1) { out.append(Grip(ref: r, kind: .segmentMid(i), point: run.points[i].plan.interpolated(to: run.points[i + 1].plan, t: 0.5))) } }
                 }
+            case .xref(let id):
+                if let x = p.xref(id: id) { out.append(Grip(ref: r, kind: .move, point: x.placement.position)) }
             }
         }
         return out
@@ -768,6 +824,8 @@ final class PlanNSView: NSView {
                 var pts = proj.pipeNetworks[ni].runs[ri].points
                 PlanNSView.applyVertexGrip(g, to: p, points: &pts)
                 proj.pipeNetworks[ni].runs[ri].points = pts
+            case .xref(let id):
+                proj.transformXrefs([id], by: .translation(p - g.point))
             }
         }
     }
@@ -1169,9 +1227,9 @@ final class PlanNSView: NSView {
         }
     }
 
-    private func drawPipeNetwork(_ ctx: CGContext, _ n: PipeNetwork, selection: Selection?) {
+    private func drawPipeNetwork(_ ctx: CGContext, _ n: PipeNetwork, selection: Selection?, project: Project? = nil) {
         guard let doc = document else { return }
-        let proj = doc.project
+        let proj = project ?? doc.project
         let netSelected = selection?.networkID == n.id
         let selectedRuns = Set(doc.viewState.selectedRefs.compactMap { r -> UUID? in if case .pipeRun(_, let id) = r { return id } else { return nil } })
         let selectedStructs = Set(doc.viewState.selectedRefs.compactMap { r -> UUID? in if case .structure(_, let id) = r { return id } else { return nil } })

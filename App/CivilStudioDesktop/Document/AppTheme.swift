@@ -41,11 +41,16 @@ final class ThemeStore: ObservableObject {
     @Published var scrollWheel: ScrollWheelAction {
         didSet { UserDefaults.standard.set(scrollWheel.rawValue, forKey: "scrollWheel") }
     }
+    /// How much external references are faded toward the background (XDWGFADECTL, 0–0.9).
+    @Published var xrefFade: Double {
+        didSet { UserDefaults.standard.set(xrefFade, forKey: "xrefFade") }
+    }
 
     private init() {
         appearance = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system
         modelBackground = ModelBackground(rawValue: UserDefaults.standard.string(forKey: "modelBackground") ?? "") ?? .dark
         scrollWheel = ScrollWheelAction(rawValue: UserDefaults.standard.string(forKey: "scrollWheel") ?? "") ?? .zoom
+        xrefFade = UserDefaults.standard.object(forKey: "xrefFade") as? Double ?? 0.5
     }
 
     func apply() { NSApp.appearance = appearance.nsAppearance }

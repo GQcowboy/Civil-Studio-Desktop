@@ -67,12 +67,33 @@ public enum ProjectCodec {
         public var pipeNetworks: Int
         public var entities: Int
         public var coordinateSystem: String?
+        public var blocks: Int
+        public var xrefs: Int
 
         public init(_ p: Project, application: String = "Civil Studio Desktop", savedAt: Date = Date()) {
             name = p.name; linearUnit = p.linearUnit; formatVersion = p.formatVersion; self.application = application; self.savedAt = savedAt
             points = p.points.count; surfaces = p.surfaces.count; alignments = p.alignments.count; sites = p.sites.count
             corridors = p.corridors.count; pipeNetworks = p.pipeNetworks.count; entities = p.entities.count
             coordinateSystem = p.geoLocation?.systemCode ?? p.geoLocation?.name
+            blocks = p.blocks.count; xrefs = p.xrefs.count
+        }
+
+        private enum CodingKeys: String, CodingKey { case name, linearUnit, formatVersion, application, savedAt, points, surfaces, alignments, sites, corridors, pipeNetworks, entities, coordinateSystem, blocks, xrefs }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decode(String.self, forKey: .name)
+            linearUnit = try c.decode(LinearUnit.self, forKey: .linearUnit)
+            formatVersion = try c.decode(Int.self, forKey: .formatVersion)
+            application = try c.decode(String.self, forKey: .application)
+            savedAt = try c.decode(Date.self, forKey: .savedAt)
+            points = try c.decode(Int.self, forKey: .points); surfaces = try c.decode(Int.self, forKey: .surfaces)
+            alignments = try c.decode(Int.self, forKey: .alignments); sites = try c.decode(Int.self, forKey: .sites)
+            corridors = try c.decode(Int.self, forKey: .corridors); pipeNetworks = try c.decode(Int.self, forKey: .pipeNetworks)
+            entities = try c.decode(Int.self, forKey: .entities)
+            coordinateSystem = try c.decodeIfPresent(String.self, forKey: .coordinateSystem)
+            blocks = try c.decodeIfPresent(Int.self, forKey: .blocks) ?? 0
+            xrefs = try c.decodeIfPresent(Int.self, forKey: .xrefs) ?? 0
         }
     }
 

@@ -267,6 +267,40 @@ references (`expandInserts: true` restores the old flattening), and
 `DXFWriter` emits a BLOCKS section plus INSERT/ATTRIB/SEQEND. Drawing
 format 5 adds `blocks`.
 
+## External references (xrefs)
+
+Insert ▸ Reference ▸ **Attach** (`XATTACH`) links another `.civil`,
+`.civilstudio` or `.dxf` drawing into the current one the way AutoCAD xrefs
+do (`Packages/CivilCore/Sources/CivilCore/Model/ExternalReference.swift`,
+`Algorithms/XrefResolver.swift`, app-side `Document/XrefCache.swift`). The
+host stores only the reference record: name, path (full, or relative to the
+host's folder), Attach or Overlay, insertion point / scale / rotation,
+layer, unloaded flag, clip boundary and per-layer on/frozen/colour
+overrides (VISRETAIN). The referenced file is read from disk, converted to
+the host's unit, placed, and drawn faded under the host content: entities
+and blocks, COGO points, surfaces (contours), parcels, superlines,
+alignments and pipe networks, all read-only and all snappable. Attached
+references of the referenced drawing come along (overlays do not), with a
+depth limit and a cycle guard. The reference is one selectable object:
+MOVE/COPY/ROTATE/SCALE/MIRROR change its placement, ERASE detaches it, the
+Properties palette edits its placement, path, layer visibility and clip.
+
+| command | does |
+|---|---|
+| `XATTACH` / `ATTACH` | file panel, then the Attach sheet: name, Attach/Overlay, Full/Relative path, insertion point, scale and rotation typed or specified on screen |
+| `XREF` / `EXTERNALREFERENCES` | the External References palette: status, type, size/date, saved and found paths; Reload, Reload All, Unload/Load, Detach, Bind (Bind or Insert), Open, Change Path, Make Relative/Absolute |
+| `-XREF` | command-line ?/Attach/Overlay/Reload/Unload/Detach/Bind/Path |
+| `XOPEN` | opens the referenced drawing in its own window; saving it there triggers the host's reload notice |
+| `XCLIP` | New boundary (Rectangular / Polygonal / Select polyline), Delete, ON, OFF, Invert; the boundary is kept in reference space |
+| `XBIND` | Bind: the reference becomes a block named after it, with layers and nested blocks renamed `Name$0$Layer`; Insert: merged as-is; civil objects are copied with unique names |
+| `XFADECTL` | fade percentage (also View ▸ Reference Fade) |
+
+Referenced files are watched: when one changes on disk (or when the window
+becomes active and a modification date differs) the status bar shows
+"n reference(s) changed — Reload", like AutoCAD's balloon. Drawing format 6
+adds `xrefs`; DXF export skips references (bind first). The CLI's `info`
+resolves and lists a drawing's references.
+
 ## Pipe networks
 
 Pipe networks work the way you draw them, not the way Civil 3D's structure-to-
@@ -332,7 +366,7 @@ BIM tools arrive as runs, pipe types and structure parts in the catalogs.
 ## Headless UI check
 
 Set `CIVILSTUDIO_SNAPSHOT=/path/out.png` (and optionally
-`CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe|structure|entity|entities|insert|block`,
+`CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe|structure|entity|entities|insert|block|xref`,
 `CIVILSTUDIO_SNAPSHOT_LAYOUT=plan|planAndModel|model`, `CIVILSTUDIO_SNAPSHOT_TAB=home|view|…`,
 `CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings|pipeRunElevations|pipeCatalog|structureCatalog|takeoff|createSurface|createPointGroup|descriptionKeys|setLocation` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_TOOLSPACE=settings`, `CIVILSTUDIO_SNAPSHOT_IMPORT=file.xml|.dxf|.ifc`, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
 document path; it renders the window (compositing the SceneKit view) to the
@@ -341,7 +375,7 @@ first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@zoom` zooms to the drawing's extents with nothing selected; `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
 `@wheel3d` does the same in the 3D model view; `@surface name` creates a surface from the
 selection; `@cs CODE` ties the drawing to a catalog coordinate system (e.g. `CO83-C`), `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
-(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load); `@wait` lets the UI render before the
+(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it); `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a
 value, `@describe` logs the selected object)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so

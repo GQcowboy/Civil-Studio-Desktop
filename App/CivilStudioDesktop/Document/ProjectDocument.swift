@@ -21,6 +21,12 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
     @Published var project: Project
     let viewState = ViewState()
     let cache = DerivedCache()
+    /// Where the document is saved (set by the DocumentGroup); external
+    /// references with relative paths resolve against its folder.
+    var fileURL: URL? {
+        didSet { if fileURL?.standardizedFileURL != oldValue?.standardizedFileURL { xrefs.invalidate() } }
+    }
+    lazy var xrefs = XrefCache(document: self)
     lazy var commands = AppCommands(document: self)
     lazy var engine = CommandEngine(document: self)
     weak var undoManager: UndoManager?

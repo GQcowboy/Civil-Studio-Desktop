@@ -3,7 +3,7 @@ import Foundation
 /// The drawing-level container. In Civil 3D these collections live in the DWG
 /// and are shown in the Toolspace Prospector tree in this order.
 public struct Project: Codable, Hashable, Sendable {
-    public static let formatVersion = 5
+    public static let formatVersion = 6
 
     public var formatVersion: Int
     public var name: String
@@ -33,6 +33,8 @@ public struct Project: Codable, Hashable, Sendable {
     public var entities: [DrawingEntity]
     /// Block definitions (the block table).
     public var blocks: [BlockDefinition]
+    /// External references (other drawings shown read-only).
+    public var xrefs: [ExternalReference]
 
     public init(name: String = "Drawing1", linearUnit: LinearUnit = .meter) {
         self.formatVersion = Project.formatVersion
@@ -56,10 +58,11 @@ public struct Project: Codable, Hashable, Sendable {
         self.currentLayer = "0"
         self.entities = []
         self.blocks = []
+        self.xrefs = []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks
+        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -87,6 +90,7 @@ public struct Project: Codable, Hashable, Sendable {
         currentLayer = try c.decodeIfPresent(String.self, forKey: .currentLayer) ?? "0"
         entities = try c.decodeIfPresent([DrawingEntity].self, forKey: .entities) ?? []
         blocks = try c.decodeIfPresent([BlockDefinition].self, forKey: .blocks) ?? []
+        xrefs = try c.decodeIfPresent([ExternalReference].self, forKey: .xrefs) ?? []
         formatVersion = Project.formatVersion
         // Format 3 networks arrive with the pipe types their pipes were drawn with.
         for i in pipeNetworks.indices { absorbPendingTypes(networkIndex: i) }
@@ -294,6 +298,18 @@ public struct Project: Codable, Hashable, Sendable {
             }
         }
         return removed
+    }
+
+    // MARK: External references
+
+    public func xref(id: UUID?) -> ExternalReference? { guard let id else { return nil }; return xrefs.first { $0.id == id } }
+    public func xref(named name: String) -> ExternalReference? { xrefs.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
+    public func xrefIndex(_ id: UUID) -> Int? { xrefs.firstIndex { $0.id == id } }
+    public func uniqueXrefName(_ base: String) -> String { uniqueName(base, existing: xrefs.map(\.name) + blocks.map(\.name)) }
+
+    /// MOVE/ROTATE/SCALE/MIRROR of references adjust their placement.
+    public mutating func transformXrefs(_ ids: Set<UUID>, by t: Transform2D) {
+        for i in xrefs.indices where ids.contains(xrefs[i].id) { xrefs[i].placement = xrefs[i].placement.applying(t) }
     }
 
     /// Adds a block reference on the current layer (INSERT).

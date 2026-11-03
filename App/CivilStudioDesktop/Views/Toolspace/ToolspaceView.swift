@@ -141,6 +141,39 @@ struct ToolspaceView: View {
                             Button("Purge Unused") { commands.run("PURGE") }
                         }
                 }
+
+                DisclosureGroup {
+                    if p.xrefs.isEmpty { Text("No external references — Attach… links another drawing").foregroundStyle(.secondary).font(.caption) }
+                    ForEach(p.xrefs) { x in
+                        let r = document.xrefs.resolved(x)
+                        Label {
+                            Text(x.name + (x.kind == .overlay ? "  (overlay)" : ""))
+                        } icon: {
+                            Image(systemName: r.status.isLoaded ? "doc.on.doc" : (x.isUnloaded ? "pause.circle" : "exclamationmark.triangle")).foregroundStyle(r.status.isLoaded ? Color.primary : (x.isUnloaded ? Color.secondary : Color.red))
+                        }
+                        .tag(Selection.xref(x.id))
+                        .contextMenu {
+                            Button("Reload") { commands.reloadXref(x.id) }
+                            Button(x.isUnloaded ? "Load" : "Unload") { commands.setXrefUnloaded(x.id, !x.isUnloaded) }
+                            Button("Open") { commands.openXref(x.id) }
+                            Button("Clip…") { viewState.selectedRefs = [.xref(x.id)]; commands.run("XCLIP") }
+                            Menu("Bind") {
+                                Button("Bind") { commands.bindXref(x.id, asInsert: false) }
+                                Button("Insert") { commands.bindXref(x.id, asInsert: true) }
+                            }
+                            Divider()
+                            Button("Detach", role: .destructive) { commands.detachXref(x.id) }
+                        }
+                    }
+                } label: {
+                    Label("External References (\(p.xrefs.count))", systemImage: "doc.on.doc")
+                        .contextMenu {
+                            Button("Attach…") { commands.attachXref(kind: .attach) }
+                            Button("Overlay…") { commands.attachXref(kind: .overlay) }
+                            Button("External References…") { commands.present(.xrefManager) }
+                            Button("Reload All") { commands.reloadXref(nil) }
+                        }
+                }
             }
         }
         .listStyle(.sidebar)
@@ -316,6 +349,7 @@ struct ToolspaceView: View {
             Section("Statistics") {
                 LabeledContent("Entities", value: "\(p.entities.count)")
                 LabeledContent("Blocks", value: "\(p.namedBlocks.count) (\(p.entities.filter { $0.geometry.isInsert }.count) references)")
+                LabeledContent("External references", value: "\(p.xrefs.count)")
                 LabeledContent("Points", value: "\(p.points.count)")
                 LabeledContent("Surfaces", value: "\(p.surfaces.count) (+\(document.derivedSurfaces.count) derived)")
                 LabeledContent("Alignments", value: "\(p.alignments.count)")

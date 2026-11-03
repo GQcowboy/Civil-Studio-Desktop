@@ -224,6 +224,7 @@ final class ModelSCNView: SCNView {
         h.combine(vs.exaggeration3D); h.combine(vs.shadeSurfaces3D); h.combine(vs.wireframe3D); h.combine(vs.selectedRefs)
         h.combine(vs.showCorridors); h.combine(vs.showParcels); h.combine(vs.showFeatureLines); h.combine(vs.showPipeNetworks); h.combine(vs.showPoints)
         h.combine(doc.derivedSurfaces.count)
+        h.combine(doc.xrefs.generation); h.combine(doc.project.xrefs); h.combine(ThemeStore.shared.xrefFade)
         h.combine(ThemeStore.shared.isModelDark)
         let fp = h.finalize()
         guard fp != fingerprint else { return }
@@ -232,7 +233,7 @@ final class ModelSCNView: SCNView {
         root.childNodes.forEach { $0.removeFromParentNode() }
         scene?.background.contents = ThemeStore.shared.canvas.profileBackground
         let project = doc.project
-        guard let b = project.bounds else { return }
+        guard let b = doc.xrefs.bounds else { return }
         var zs: [Double] = []
         for s in project.surfaces { if let r = s.elevationRange { zs.append(r.lowerBound); zs.append(r.upperBound) } }
         if zs.isEmpty { zs = project.points.map(\.location.z) }
@@ -242,14 +243,29 @@ final class ModelSCNView: SCNView {
         let ex = vs.exaggeration3D
         let zlo = zs.min() ?? 0, zhi = zs.max() ?? 1
 
+        addContent(project, into: root, doc: doc, vs: vs, ex: ex, zlo: zlo, zhi: zhi, zmid: zmid, isReference: false)
+        for r in doc.xrefs.visible() {
+            let group = SCNNode()
+            group.opacity = CGFloat(1 - ThemeStore.shared.xrefFade)
+            for p in r.allProjects { addContent(p, into: group, doc: doc, vs: vs, ex: ex, zlo: zlo, zhi: zhi, zmid: zmid, isReference: true) }
+            root.addChildNode(group)
+        }
+        // Ground reference grid at the lowest elevation.
+        root.addChildNode(gridNode(bounds: b, z: zlo, exaggeration: ex))
+        if firstBuild { frameAll() }
+    }
+
+
+    /// Adds a drawing's content under `parent` (the host, or a faded external reference).
+    private func addContent(_ project: Project, into parent: SCNNode, doc: ProjectDocument, vs: ViewState, ex: Double, zlo: Double, zhi: Double, zmid: Double, isReference: Bool) {
         for s in project.surfaces {
             // Ground goes see-through when there are pipes to look at underneath.
-            root.addChildNode(surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: nil, translucent: vs.showPipeNetworks && project.pipeNetworks.contains { !$0.runs.isEmpty || !$0.structures.isEmpty }))
+            parent.addChildNode(surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: nil, translucent: vs.showPipeNetworks && project.pipeNetworks.contains { !$0.runs.isEmpty || !$0.structures.isEmpty }))
         }
-        for s in doc.derivedSurfaces {
+        for s in (isReference ? [] : doc.derivedSurfaces) {
             let color: NSColor = s.name.hasSuffix("Datum") ? NSColor(calibratedRed: 0.55, green: 0.4, blue: 0.25, alpha: 1) : (s.description.hasPrefix("Grading") ? NSColor(calibratedRed: 0.75, green: 0.65, blue: 0.4, alpha: 1) : NSColor(calibratedWhite: 0.45, alpha: 1))
             if s.name.hasSuffix("Datum") && vs.shadeSurfaces3D { continue }  // hidden under the top surface
-            root.addChildNode(surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: color))
+            parent.addChildNode(surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: color))
         }
         // Plain AutoCAD entities at their elevation.
         for top in project.entities where project.isLayerVisible(top.layer) {
@@ -258,7 +274,7 @@ final class ModelSCNView: SCNView {
                 let color = NSColor(calibratedRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: 1)
                 let pts = e.polylinePoints(chordTolerance: 0.1)
                 guard pts.count >= 2 else { continue }
-                root.addChildNode(lineNode(pts.map { Point3D(x: $0.x, y: $0.y, z: e.elevation) }, color: color, exaggeration: ex, closed: e.isClosed && pts.count > 2))
+                parent.addChildNode(lineNode(pts.map { Point3D(x: $0.x, y: $0.y, z: e.elevation) }, color: color, exaggeration: ex, closed: e.isClosed && pts.count > 2))
             }
         }
         // Alignments draped on their layout profile (else EG profile, else surface).
@@ -275,44 +291,41 @@ final class ModelSCNView: SCNView {
                 }
                 s += step
             }
-            root.addChildNode(lineNode(pts, color: vs.selection?.alignmentID == a.id ? .systemBlue : NSColor(calibratedRed: 0.95, green: 0.3, blue: 0.25, alpha: 1), exaggeration: ex, closed: false))
+            parent.addChildNode(lineNode(pts, color: vs.selection?.alignmentID == a.id ? .systemBlue : NSColor(calibratedRed: 0.95, green: 0.3, blue: 0.25, alpha: 1), exaggeration: ex, closed: false))
         }
-        if vs.showCorridors {
+        if vs.showCorridors, !isReference {
             for c in project.corridors {
                 let m = doc.cache.corridorModel(for: c, project: project)
-                for fl in m.featureLines { root.addChildNode(lineNode(fl.points.map { Point3D(x: $0.x, y: $0.y, z: $0.z + 0.05) }, color: CodeColors.color(for: fl.code), exaggeration: ex, closed: false)) }
+                for fl in m.featureLines { parent.addChildNode(lineNode(fl.points.map { Point3D(x: $0.x, y: $0.y, z: $0.z + 0.05) }, color: CodeColors.color(for: fl.code), exaggeration: ex, closed: false)) }
             }
         }
         if vs.showParcels {
             for site in project.sites {
                 for p in site.parcels where p.vertices.count >= 2 {
                     let pts = p.vertices.map { v in Point3D(x: v.x, y: v.y, z: (doc.elevation(at: v)?.0 ?? zmid) + 0.3) }
-                    root.addChildNode(lineNode(pts, color: NSColor(calibratedRed: 0.95, green: 0.85, blue: 0.5, alpha: 1), exaggeration: ex, closed: p.vertices.count >= 3))
+                    parent.addChildNode(lineNode(pts, color: NSColor(calibratedRed: 0.95, green: 0.85, blue: 0.5, alpha: 1), exaggeration: ex, closed: p.vertices.count >= 3))
                 }
             }
         }
         if vs.showFeatureLines {
             for site in project.sites {
                 for fl in site.featureLines where fl.points.count >= 2 {
-                    root.addChildNode(lineNode(fl.points, color: NSColor(calibratedRed: 0.3, green: 0.9, blue: 0.5, alpha: 1), exaggeration: ex, closed: fl.closed))
+                    parent.addChildNode(lineNode(fl.points, color: NSColor(calibratedRed: 0.3, green: 0.9, blue: 0.5, alpha: 1), exaggeration: ex, closed: fl.closed))
                 }
-                for g in site.gradingGroups {
+                for g in (isReference ? [] : site.gradingGroups) {
                     let m = doc.cache.gradingModel(for: g, site: site, project: project)
                     for gm in m.gradings where gm.daylight.count >= 2 {
-                        root.addChildNode(lineNode(gm.daylight, color: .systemCyan, exaggeration: ex, closed: gm.closed))
+                        parent.addChildNode(lineNode(gm.daylight, color: .systemCyan, exaggeration: ex, closed: gm.closed))
                     }
                 }
             }
         }
         if vs.showPipeNetworks {
-            for n in project.pipeNetworks { root.addChildNode(networkNode(n, exaggeration: ex, selection: vs.selection, project: project)) }
+            for n in project.pipeNetworks { parent.addChildNode(networkNode(n, exaggeration: ex, selection: vs.selection, project: project)) }
         }
         if vs.showPoints, !project.points.isEmpty, project.points.count <= 50_000 {
-            root.addChildNode(pointsNode(project.points.map(\.location), exaggeration: ex))
+            parent.addChildNode(pointsNode(project.points.map(\.location), exaggeration: ex))
         }
-        // Ground reference grid at the lowest elevation.
-        root.addChildNode(gridNode(bounds: b, z: zlo, exaggeration: ex))
-        if firstBuild { frameAll() }
     }
 
     private func surfaceNode(_ s: TinSurface, exaggeration: Double, ramp: (Double, Double), shaded: Bool, wireframe: Bool, solid: NSColor?, translucent: Bool = false) -> SCNNode {

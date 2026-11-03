@@ -10,7 +10,8 @@ struct CivilStudioApp: App {
             MainWindow()
                 .environmentObject(config.document)
                 .frame(minWidth: 1100, minHeight: 700)
-                .onAppear { theme.apply() }
+                .onAppear { theme.apply(); config.document.fileURL = config.fileURL }
+                .onChange(of: config.fileURL) { _, u in config.document.fileURL = u }
         }
         .commands {
             CommandGroup(after: .importExport) {
@@ -25,6 +26,9 @@ struct CivilStudioApp: App {
                 }
                 Picker("Trackpad Scroll", selection: Binding(get: { ThemeStore.shared.scrollWheel }, set: { ThemeStore.shared.scrollWheel = $0 })) {
                     ForEach(ScrollWheelAction.allCases) { Text($0.rawValue).tag($0) }
+                }
+                Picker("Reference Fade", selection: Binding(get: { Int((ThemeStore.shared.xrefFade * 100).rounded()) }, set: { ThemeStore.shared.xrefFade = Double($0) / 100 })) {
+                    ForEach([0, 25, 50, 70, 90], id: \.self) { Text("\($0)%").tag($0) }
                 }
                 Divider()
             }
@@ -142,6 +146,14 @@ struct DrawMenu: View {
             Divider()
             item("Write Block…", "WBLOCK")
             item("Purge Unused Blocks", "PURGE")
+        }
+        Menu("External Reference") {
+            item("Attach…", "XATTACH")
+            item("External References…", "XREF")
+            item("Clip", "XCLIP")
+            item("Bind", "XBIND")
+            item("Open Reference", "XOPEN")
+            item("Reference Fade…", "XFADECTL")
         }
         Divider()
         item("Divide", "DIVIDE")

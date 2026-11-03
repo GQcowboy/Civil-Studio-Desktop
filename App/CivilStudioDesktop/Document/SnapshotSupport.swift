@@ -39,6 +39,17 @@ enum SnapshotSupport {
                 default: document.commands.importLandXML(from: url)
                 }
             }
+            // CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y] attaches a reference before the script runs.
+            if let spec = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_XREF"] {
+                let parts = spec.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
+                if let path = parts.first {
+                    let url = URL(fileURLWithPath: path)
+                    let kind: ExternalReference.Kind = parts.dropFirst().contains("overlay") ? .overlay : .attach
+                    let nums = parts.dropFirst().compactMap { Double($0) }
+                    let pos = nums.count >= 2 ? Point2D(x: nums[0], y: nums[1]) : .zero
+                    document.commands.addXref(ExternalReference(name: document.project.uniqueXrefName(url.deletingPathExtension().lastPathComponent), path: url.path, kind: kind, placement: BlockPlacement(position: pos), layer: document.project.currentLayer))
+                }
+            }
             // CIVILSTUDIO_SNAPSHOT_SCRIPT: a file of command-line entries, one per
             // line, fed through the command engine (blank line = Return).
             if let script = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SCRIPT"], let text = try? String(contentsOfFile: script, encoding: .utf8) {
@@ -186,6 +197,7 @@ enum SnapshotSupport {
                         continue
                     }
                     if line.hasPrefix("@select ") {
+                        if line.hasSuffix(" xref"), let x = document.project.xrefs.first { document.viewState.selectedRefs = [.xref(x.id)]; continue }
                         document.viewState.selectedRefs = CommandSupport.refs(in: Bounds2D(minX: -1e12, minY: -1e12, maxX: 1e12, maxY: 1e12), crossing: true, document)
                         continue
                     }
@@ -212,6 +224,7 @@ enum SnapshotSupport {
             case "entities": document.viewState.selectedRefs = p.entities.map { .drawing($0.id) }
             case "insert": if let e = p.entities.first(where: { $0.geometry.isInsert }) { document.viewState.selectedRefs = [.drawing(e.id)] }
             case "block": if let b = p.namedBlocks.first { document.viewState.selectedRefs = []; document.viewState.selection = .block(b.id) }
+            case "xref": if let x = p.xrefs.first { document.viewState.selectedRefs = [.xref(x.id)] }
             case "superline": if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.viewState.selection = .featureLine(site: s.id, line: fl.id) }
             default: break
             }
@@ -238,6 +251,8 @@ enum SnapshotSupport {
             case "insertBlock": document.commands.present(.insertBlock)
             case "editAttributes": if let e = p.entities.first(where: { $0.geometry.isInsert }) { document.commands.present(.editAttributes(e.id)) }
             case "blockAttributes": if let b = p.namedBlocks.first { document.commands.present(.blockAttributes(b.id)) }
+            case "xrefManager": document.commands.present(.xrefManager)
+            case "attachXref": if let x = p.xrefs.first, let u = document.xrefs.resolved(x).url { document.commands.present(.attachXref(u, .attach)) }
             default: break
             }
             // CIVILSTUDIO_SNAPSHOT_SIZE=WxH resizes the document window first.

@@ -1,0 +1,18 @@
+# Xref demo (run with CIVILSTUDIO_SNAPSHOT_XREF=<drawing> so a reference is
+# attached first): draw a host line, clip the reference to a rectangle,
+# then select and describe it.
+LINE
+0,0
+30,0
+
+@select xref
+XCLIP
+
+
+5,5
+25,20
+@wait
+@zoom
+@wait
+@select xref
+@describe

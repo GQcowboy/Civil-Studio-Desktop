@@ -12,6 +12,7 @@ enum SheetKind: Identifiable {
     case pipeRunElevations(network: UUID, run: UUID), pipeCatalog, structureCatalog, takeoff
     case createPointGroup, descriptionKeys, setLocation
     case insertBlock, editAttributes(UUID), blockAttributes(UUID)
+    case attachXref(URL, ExternalReference.Kind), xrefManager
 
     var id: String {
         switch self {
@@ -47,6 +48,8 @@ enum SheetKind: Identifiable {
         case .insertBlock: return "insertBlock"
         case .editAttributes(let id): return "editAttributes:\(id)"
         case .blockAttributes(let id): return "blockAttributes:\(id)"
+        case .attachXref(let u, _): return "attachXref:\(u.path)"
+        case .xrefManager: return "xrefManager"
         }
     }
 }
@@ -295,7 +298,7 @@ final class AppCommands: ObservableObject {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try DXFWriter.write(project: project).write(to: url, atomically: true, encoding: .utf8)
-            vs.log("Exported DXF to \(url.lastPathComponent) (entities, COGO points, parcels, superlines, alignments).")
+            vs.log("Exported DXF to \(url.lastPathComponent) (entities, blocks, COGO points, parcels, superlines, alignments)." + (project.xrefs.isEmpty ? "" : " External references are not written; bind them first to include them."))
         } catch { vs.log("Export failed: \(error.localizedDescription)") }
     }
 
@@ -881,6 +884,98 @@ final class AppCommands: ObservableObject {
         } catch { vs.log("Write Block failed: \(error.localizedDescription)") }
     }
 
+    // MARK: External references
+
+    /// XATTACH: choose a file, then the Attach sheet.
+    func attachXref(kind: ExternalReference.Kind) {
+        let panel = NSOpenPanel()
+        panel.title = kind == .overlay ? "Overlay External Reference" : "Attach External Reference"
+        panel.allowedContentTypes = [.civilDrawing, .civilStudioProject, UTType(filenameExtension: "dxf") ?? .data]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if url.standardizedFileURL == document.fileURL?.standardizedFileURL { vs.log("A drawing cannot reference itself."); return }
+        present(.attachXref(url, kind))
+    }
+
+    func addXref(_ x: ExternalReference) {
+        document.mutate("Attach External Reference") { p in p.ensureLayer(x.layer); p.xrefs.append(x) }
+        let r = document.xrefs.resolved(x)
+        vs.selectedRefs = [.xref(x.id)]
+        vs.log("Reference \"\(x.name)\" \(x.kind.rawValue.lowercased())ed: \(r.status.text)" + (r.status.isLoaded ? " (\(r.project.entities.count) entities, \(r.project.points.count) points, \(r.project.surfaces.count) surfaces, \(r.project.alignments.count) alignments, \(r.project.pipeNetworks.count) networks)" : "") + ".")
+        vs.zoomExtentsRequested += 1
+    }
+
+    func reloadXref(_ id: UUID?) {
+        document.xrefs.reload(id)
+        vs.log(id == nil ? "All external references reloaded." : "Reference reloaded.")
+    }
+
+    func setXrefUnloaded(_ id: UUID, _ unloaded: Bool) {
+        document.mutate(unloaded ? "Unload Reference" : "Load Reference") { p in if let i = p.xrefIndex(id) { p.xrefs[i].isUnloaded = unloaded } }
+    }
+
+    func detachXref(_ id: UUID) {
+        let name = project.xref(id: id)?.name ?? "?"
+        document.mutate("Detach Reference") { p in p.xrefs.removeAll { $0.id == id } }
+        vs.selectedRefs = []; vs.selection = nil
+        vs.log("Reference \"\(name)\" detached.")
+    }
+
+    func bindXref(_ id: UUID, asInsert: Bool) {
+        guard let x = project.xref(id: id) else { return }
+        let r = document.xrefs.resolved(x)
+        guard r.status.isLoaded else { vs.log("Reference \"\(x.name)\" is not loaded (\(r.status.text)); it cannot be bound."); return }
+        var blockID: UUID?
+        document.mutate(asInsert ? "Insert Reference" : "Bind Reference") { p in blockID = XrefResolver.bind(r, into: &p, asInsert: asInsert) }
+        vs.selectedRefs = []; vs.selection = nil
+        vs.log(asInsert ? "Reference \"\(x.name)\" inserted into the drawing." : "Reference \"\(x.name)\" bound as block \"\(project.block(id: blockID)?.name ?? x.name)\" (layers renamed \(x.name)$0$…).")
+    }
+
+    func openXref(_ id: UUID) {
+        guard let x = project.xref(id: id), let url = document.xrefs.resolved(x).url else { return }
+        NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
+            if let error { self.vs.log("Could not open \(url.lastPathComponent): \(error.localizedDescription)") }
+        }
+    }
+
+    func setXrefPath(_ id: UUID, path: String) {
+        document.mutate("Change Reference Path") { p in
+            guard let i = p.xrefIndex(id) else { return }
+            p.xrefs[i].path = path
+            p.xrefs[i].isRelative = !path.hasPrefix("/")
+        }
+        document.xrefs.reload(id)
+    }
+
+    func browseXrefPath(_ id: UUID) {
+        let panel = NSOpenPanel()
+        panel.title = "Locate Reference"
+        panel.allowedContentTypes = [.civilDrawing, .civilStudioProject, UTType(filenameExtension: "dxf") ?? .data]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if let rel = ExternalReference.relativePath(of: url, to: document.fileURL), project.xref(id: id)?.isRelative == true { setXrefPath(id, path: rel) } else { setXrefPath(id, path: url.path) }
+    }
+
+    func setXrefRelative(_ id: UUID, _ relative: Bool) {
+        guard let x = project.xref(id: id) else { return }
+        let url = document.xrefs.resolved(x).url ?? URL(fileURLWithPath: x.path)
+        if relative { guard let rel = ExternalReference.relativePath(of: url, to: document.fileURL) else { vs.log("No relative path: the file is not near the drawing."); return }; setXrefPath(id, path: rel) }
+        else { setXrefPath(id, path: url.path) }
+    }
+
+    func setXrefClip(_ id: UUID, _ clip: ClipBoundary?) {
+        document.mutate(clip == nil ? "Delete Clip" : "Clip Reference") { p in if let i = p.xrefIndex(id) { p.xrefs[i].clip = clip } }
+    }
+
+    func setXrefLayerOverride(_ id: UUID, layer: String, _ o: LayerOverride) {
+        document.mutate("Reference Layer") { p in if let i = p.xrefIndex(id) { p.xrefs[i].layerOverrides[layer] = o } }
+    }
+
+    func renameXref(_ id: UUID, to name: String) {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, project.xref(named: n) == nil || project.xref(named: n)?.id == id else { return }
+        document.mutate("Rename Reference") { p in if let i = p.xrefIndex(id) { p.xrefs[i].name = n } }
+    }
+
     // MARK: Block Editor session
 
     func beginBlockEdit(_ blockID: UUID) {
@@ -972,6 +1067,7 @@ final class AppCommands: ObservableObject {
             case .block(let id):
                 guard p.insertCount(of: id) == 0 else { return }
                 p.blocks.removeAll { $0.id == id }
+            case .xref(let id): p.xrefs.removeAll { $0.id == id }
             }
         }
         vs.selection = nil

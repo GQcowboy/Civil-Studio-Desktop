@@ -43,6 +43,8 @@ struct InspectorView: View {
             if let i = document.project.entityIndex(id) { EntityEditor(document: document, engine: document.engine, index: i) }
         case .block(let id):
             if let i = document.project.blockIndex(id) { BlockDefinitionEditor(document: document, commands: commands, index: i) }
+        case .xref(let id):
+            if let i = document.project.xrefIndex(id) { XrefEditor(document: document, commands: commands, index: i) }
         case .point(let id):
             if let i = document.project.points.firstIndex(where: { $0.id == id }) { PointEditor(document: document, index: i) }
         case .pointGroup(let id):

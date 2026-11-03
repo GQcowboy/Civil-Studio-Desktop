@@ -383,8 +383,22 @@ struct RibbonBar: View {
         .background(Color.yellow.opacity(0.18))
     }
 
+    /// Insert ▸ Reference (XATTACH, External References palette, XCLIP, reload, bind).
+    @ViewBuilder private var referencePanel: some View {
+        RibbonPanel("Reference") {
+            RibbonButton("Attach", system: "doc.on.doc", large: true) { commands.run("XATTACH") }
+            RibbonButton("External References", system: "list.bullet.rectangle.portrait", large: true) { commands.present(.xrefManager) }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Clip", system: "scissors") { commands.run("XCLIP") }
+                RibbonButton("Reload All", system: "arrow.clockwise") { commands.reloadXref(nil) }
+                RibbonButton("Bind", system: "link") { commands.run("XBIND") }
+            }
+        }
+    }
+
     @ViewBuilder private var insertPanels: some View {
         blockPanel
+        referencePanel
         RibbonPanel("Import") {
             RibbonButton("LandXML", system: "doc.badge.arrow.up", large: true) { commands.importLandXML() }
             RibbonButton("Points from File", system: "square.and.arrow.down", large: true) { commands.importPoints() }

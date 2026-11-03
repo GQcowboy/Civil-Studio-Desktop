@@ -13,6 +13,7 @@ struct MainWindow: View {
             .focusedSceneObject(document)
             .onAppear { document.undoManager = undoManager; SnapshotSupport.armIfRequested(document: document) }
             .onChange(of: undoManager) { _, new in document.undoManager = new }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in document.xrefs.checkForChanges() }
     }
 }
 
@@ -102,13 +103,21 @@ struct StatusBar: View {
     @ObservedObject var commands: AppCommands
     @ObservedObject var engine: CommandEngine
 
+    @ObservedObject var xrefs: XrefCache
+
     init(document: ProjectDocument, viewState: ViewState, commands: AppCommands) {
-        self.document = document; self.viewState = viewState; self.commands = commands; self.engine = document.engine
+        self.document = document; self.viewState = viewState; self.commands = commands; self.engine = document.engine; self.xrefs = document.xrefs
     }
 
     var body: some View {
         HStack(spacing: 14) {
             Text(viewState.lastMessage).lineLimit(1).truncationMode(.tail).foregroundStyle(.secondary)
+            if !xrefs.changedPaths.isEmpty {
+                // AutoCAD's xref balloon: a referenced file changed on disk.
+                Button { commands.reloadXref(nil) } label: {
+                    Label("\(xrefs.changedPaths.count) reference\(xrefs.changedPaths.count == 1 ? "" : "s") changed — Reload", systemImage: "exclamationmark.arrow.circlepath")
+                }.buttonStyle(.borderless).foregroundStyle(.orange).help(xrefs.changedPaths.sorted().joined(separator: "\n"))
+            }
             Spacer()
             tracker
             Divider().frame(height: 14)
@@ -202,6 +211,8 @@ struct SheetRouter: View {
         case .insertBlock: InsertBlockSheet(document: document, commands: commands)
         case .editAttributes(let id): EditAttributesSheet(document: document, entityID: id)
         case .blockAttributes(let id): BlockAttributeManagerSheet(document: document, blockID: id)
+        case .attachXref(let url, let kind): AttachXrefSheet(document: document, commands: commands, url: url, kind: kind)
+        case .xrefManager: XrefManagerSheet(document: document, commands: commands)
         case .superlinesFromObjects: CreateSuperlinesFromObjectsSheet(document: document, viewState: viewState, commands: commands)
         }
     }

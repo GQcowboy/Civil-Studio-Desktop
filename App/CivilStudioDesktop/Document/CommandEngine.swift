@@ -13,6 +13,7 @@ enum EntityRef: Hashable {
     case alignment(UUID)
     case structure(network: UUID, structure: UUID)
     case pipeRun(network: UUID, run: UUID)
+    case xref(UUID)
 
     var drawingID: UUID? { if case .drawing(let id) = self { return id } else { return nil } }
 
@@ -26,6 +27,7 @@ enum EntityRef: Hashable {
         case .alignment(let id): return .alignment(id)
         case .structure(let n, let s): return .structure(network: n, structure: s)
         case .pipeRun(let n, let r): return .pipe(network: n, pipe: r)
+        case .xref(let id): return .xref(id)
         }
     }
 
@@ -38,6 +40,7 @@ enum EntityRef: Hashable {
         case .alignment(let id): self = .alignment(id)
         case .structure(let n, let s): self = .structure(network: n, structure: s)
         case .pipe(let n, let r): self = .pipeRun(network: n, run: r)
+        case .xref(let id): self = .xref(id)
         default: return nil
         }
     }
@@ -379,6 +382,7 @@ final class CommandEngine: ObservableObject {
         PipeRunCommand.self, PlaceStructureCommand.self, InsertNodeCommand.self, PipeRunFromObjectsCommand.self, PipeCatalogCommand.self, StructureCatalogCommand.self, TakeoffCommand.self,
         CogoInverseCommand.self, PointByBearingCommand.self, PointsFromEntitiesCommand.self, ApplyDescriptionKeysCommand.self, DescriptionKeysCommand.self, CreateSurfaceCommand.self,
         BlockCommand.self, InsertCommand.self, BlockEditCommand.self, BlockSaveCommand.self, BlockCloseCommand.self, AttDefCommand.self, EditAttributesCommand.self, BlockAttributeManagerCommand.self, WriteBlockCommand.self, PurgeCommand.self,
+        XAttachCommand.self, XrefPlaceCommand.self, XrefManagerCommand.self, XrefCLICommand.self, XOpenCommand.self, XClipCommand.self, XBindCommand.self, XFadeCommand.self,
     ]
 
     static func commandType(named raw: String) -> CadCommand.Type? {

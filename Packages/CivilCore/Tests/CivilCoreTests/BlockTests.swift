@@ -154,7 +154,7 @@ final class BlockTests: XCTestCase {
         p.insertBlock(id, at: BlockPlacement(position: Point2D(x: 1, y: 2)))
         let back = try ProjectCodec.decode(try ProjectCodec.encode(p))
         XCTAssertEqual(back, p)
-        XCTAssertEqual(back.formatVersion, 5)
+        XCTAssertEqual(back.formatVersion, Project.formatVersion)
         let old = try ProjectCodec.decode(Data("{\"formatVersion\":4,\"name\":\"x\",\"linearUnit\":\"meter\"}".utf8))
         XCTAssertTrue(old.blocks.isEmpty)
     }

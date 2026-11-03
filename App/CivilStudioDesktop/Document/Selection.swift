@@ -23,6 +23,8 @@ enum Selection: Hashable {
     case entity(UUID)
     /// A block definition picked in the Toolspace.
     case block(UUID)
+    /// An external reference (one selectable object).
+    case xref(UUID)
 
     var entityID: UUID? {
         if case .entity(let id) = self { return id }
