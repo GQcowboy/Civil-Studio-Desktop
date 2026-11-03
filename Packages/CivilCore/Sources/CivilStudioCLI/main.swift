@@ -5,12 +5,12 @@ import CivilCore
 /// same purpose): convert LandXML or point files into a `.civilstudio`
 /// document, build surfaces and print statistics without the UI.
 ///
-///   civilstudio import <file.xml|points.txt> [more inputs…] -o out.civilstudio [--surface NAME] [--metric|--imperial]
-///   civilstudio info <file.civilstudio|file.xml>
-///   civilstudio export-landxml <file.civilstudio> -o out.xml
-///   civilstudio export-dxf <file.civilstudio> -o out.dxf [--surfaces]
-///   civilstudio import-dxf <file.dxf> [-o out.civilstudio]
-///   civilstudio build-sample <file.civilstudio> -o out.civilstudio
+///   civilstudio import <file.xml|points.txt> [more inputs…] -o out.civil [--surface NAME] [--metric|--imperial]
+///   civilstudio info <file.civil|file.xml>
+///   civilstudio export-landxml <file.civil> -o out.xml
+///   civilstudio export-dxf <file.civil> -o out.dxf [--surfaces]
+///   civilstudio import-dxf <file.dxf> [-o out.civil]
+///   civilstudio build-sample <file.civil> -o out.civil
 ///       adds an assembly, corridor, parcels, graded pad and pipe network to a
 ///       drawing that already has a surface and an alignment (demo/verification)
 
@@ -20,7 +20,7 @@ func fail(_ msg: String) -> Never {
 }
 
 var args = Array(CommandLine.arguments.dropFirst())
-guard let command = args.first else { fail("usage: civilstudio import|info|export-landxml|export-dxf|import-dxf|import-ifc|export-ifc|build-sample …") }
+guard let command = args.first else { fail("usage: civilstudio import|info|convert|export-landxml|export-dxf|import-dxf|import-ifc|export-ifc|build-sample …") }
 args.removeFirst()
 
 func option(_ name: String) -> String? {
@@ -48,8 +48,16 @@ func load(into project: inout Project, url: URL) {
             for n in r.pipeNetworks { project.add(network: n) }
             print("\(url.lastPathComponent): \(added) points, \(r.surfaces.count) surfaces, \(r.alignments.count) alignments, \(r.parcels.count) parcels, \(r.pipeNetworks.count) pipe networks" + (r.warnings.isEmpty ? "" : "\n  " + r.warnings.joined(separator: "\n  ")))
         } catch { fail("LandXML read failed: \(error.localizedDescription)") }
-    } else if ext == "civilstudio" {
-        do { project = try ProjectCodec.decode(Data(contentsOf: url)) } catch { fail("Cannot read project: \(error.localizedDescription)") }
+    } else if ProjectCodec.isDrawingExtension(ext) {
+        do {
+            let data = try Data(contentsOf: url)
+            if let s = try ProjectCodec.summary(of: data) {
+                print("\(url.lastPathComponent): .civil container (format \(s.formatVersion), \(ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file))), saved \(s.savedAt.formatted(date: .abbreviated, time: .shortened)) by \(s.application)" + (s.coordinateSystem.map { ", coordinate system \($0)" } ?? ""))
+            } else {
+                print("\(url.lastPathComponent): legacy plain-JSON .civilstudio drawing; save it from the app or run `civilstudio convert` to get a .civil file")
+            }
+            project = try ProjectCodec.decode(data)
+        } catch { fail("Cannot read project: \(error.localizedDescription)") }
     } else if ext == "ifc" {
         do {
             let r = try IFCReader.read(url: url).scaled(to: project.linearUnit)
@@ -83,7 +91,7 @@ func load(into project: inout Project, url: URL) {
 
 switch command {
 case "import":
-    let output = option("-o") ?? "project.civilstudio"
+    let output = option("-o") ?? "project.civil"
     let surfaceName = option("--surface")
     let metric = flag("--metric"), imperial = flag("--imperial")
     guard !args.isEmpty else { fail("import: no input files") }
@@ -102,6 +110,18 @@ case "import":
     do { try ProjectCodec.encode(project).write(to: URL(fileURLWithPath: output)) } catch { fail("Write failed: \(error.localizedDescription)") }
     print("Wrote \(output)")
 
+case "convert":
+    // civilstudio convert <in.civilstudio|in.civil> [-o out.civil] [--json]
+    guard let input = args.first else { fail("usage: civilstudio convert <file.civilstudio|file.civil> [-o out.civil] [--json]") }
+    let inURL = URL(fileURLWithPath: input)
+    let asJSON = flag("--json")
+    let output = option("-o") ?? inURL.deletingPathExtension().appendingPathExtension(asJSON ? ProjectCodec.legacyFileExtension : ProjectCodec.fileExtension).path
+    do {
+        let project = try ProjectCodec.decode(Data(contentsOf: inURL))
+        let data = asJSON ? try ProjectCodec.encodeJSON(project) : try ProjectCodec.encode(project)
+        try data.write(to: URL(fileURLWithPath: output))
+        print("wrote \(output) (\(ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)))")
+    } catch { fail("convert failed: \(error.localizedDescription)") }
 case "info":
     guard let path = args.first else { fail("info: missing file") }
     var project = Project()
@@ -158,7 +178,7 @@ case "export-landxml":
     print("Wrote \(output)")
 
 case "export-dxf":
-    guard let input = args.first, let output = option("-o") else { fail("usage: civilstudio export-dxf <file.civilstudio> -o out.dxf [--surfaces]") }
+    guard let input = args.first, let output = option("-o") else { fail("usage: civilstudio export-dxf <file.civil> -o out.dxf [--surfaces]") }
     var project = Project()
     load(into: &project, url: URL(fileURLWithPath: input))
     var opts = DXFWriter.Options()
@@ -167,7 +187,7 @@ case "export-dxf":
     print("Wrote \(output)")
 
 case "import-dxf":
-    guard let input = args.first else { fail("usage: civilstudio import-dxf <file.dxf> [-o out.civilstudio]") }
+    guard let input = args.first else { fail("usage: civilstudio import-dxf <file.dxf> [-o out.civil]") }
     var project = Project(name: URL(fileURLWithPath: input).deletingPathExtension().lastPathComponent)
     load(into: &project, url: URL(fileURLWithPath: input))
     if let output = option("-o") {
@@ -176,7 +196,7 @@ case "import-dxf":
     }
 
 case "import-ifc":
-    guard let input = args.first else { fail("usage: civilstudio import-ifc <file.ifc> [-o out.civilstudio]") }
+    guard let input = args.first else { fail("usage: civilstudio import-ifc <file.ifc> [-o out.civil]") }
     var project = Project(name: URL(fileURLWithPath: input).deletingPathExtension().lastPathComponent)
     load(into: &project, url: URL(fileURLWithPath: input))
     if let output = option("-o") {
@@ -194,7 +214,7 @@ case "export-ifc":
 
 case "build-sample":
     guard let path = args.first else { fail("build-sample: missing project") }
-    let output = option("-o") ?? "sample.civilstudio"
+    let output = option("-o") ?? "sample.civil"
     var project = Project()
     load(into: &project, url: URL(fileURLWithPath: path))
     guard let surface = project.surfaces.first, let ai = project.alignments.indices.first else { fail("build-sample needs a surface and an alignment") }

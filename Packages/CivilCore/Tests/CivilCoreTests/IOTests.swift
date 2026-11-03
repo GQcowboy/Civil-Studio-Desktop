@@ -102,3 +102,77 @@ final class LandXMLTests: XCTestCase {
         XCTAssertEqual(back, p)
     }
 }
+
+final class CivilContainerTests: XCTestCase {
+    private func sample() -> Project {
+        var p = Project(name: "Container")
+        p.points = (1...50).map { CogoPoint(number: $0, location: Point3D(x: Double($0), y: Double($0 * 2), z: 100 + Double($0) / 10), rawDescription: "GS") }
+        p.entities.append(DrawingEntity(geometry: .line(start: Point2D(x: 0, y: 0), end: Point2D(x: 10, y: 5))))
+        return p
+    }
+
+    func testContainerRoundTripAndHeader() throws {
+        let p = sample()
+        let data = try ProjectCodec.encode(p)
+        XCTAssertEqual(Array(data.prefix(4)), Array("CIVL".utf8))
+        XCTAssertTrue(ProjectCodec.isContainer(data))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("rawDescription"), "payload must not be plain JSON")
+        XCTAssertEqual(try ProjectCodec.decode(data), p)
+        let summary = try XCTUnwrap(try ProjectCodec.summary(of: data))
+        XCTAssertEqual(summary.name, "Container")
+        XCTAssertEqual(summary.points, 50)
+        XCTAssertEqual(summary.entities, 1)
+        XCTAssertEqual(summary.formatVersion, Project.formatVersion)
+        XCTAssertLessThan(data.count, try ProjectCodec.encodeJSON(p).count, "LZFSE should shrink the JSON")
+    }
+
+    func testEveryCompressionDecodes() throws {
+        let p = sample()
+        for c in [ProjectCodec.PayloadCompression.none, .lzfse, .zlib] {
+            XCTAssertEqual(try ProjectCodec.decode(try ProjectCodec.encode(p, compression: c)), p, "\(c)")
+        }
+    }
+
+    func testLegacyJSONStillOpens() throws {
+        let p = sample()
+        let json = try ProjectCodec.encodeJSON(p)
+        XCTAssertEqual(json.first, UInt8(ascii: "{"))
+        XCTAssertEqual(try ProjectCodec.decode(json), p)
+        XCTAssertNil(try ProjectCodec.summary(of: json))
+        XCTAssertEqual(try ProjectCodec.decode(Data("  \n{\"formatVersion\":3,\"name\":\"Old\",\"linearUnit\":\"meter\"}".utf8)).name, "Old")
+    }
+
+    func testCorruptionAndForeignFilesAreRejected() throws {
+        var data = try ProjectCodec.encode(sample())
+        data[data.count / 2] ^= 0xFF
+        XCTAssertThrowsError(try ProjectCodec.decode(data)) { e in
+            guard case ProjectCodec.CodecError.corrupt = e else { return XCTFail("\(e)") }
+        }
+        XCTAssertThrowsError(try ProjectCodec.decode(Data("<xml/>".utf8))) { e in
+            XCTAssertEqual(e as? ProjectCodec.CodecError, .notACivilFile)
+        }
+        var newer = try ProjectCodec.encode(sample())
+        newer[4] = 9 // container major 9
+        // header CRC no longer matches, so it is reported as damaged rather than newer…
+        XCTAssertThrowsError(try ProjectCodec.decode(newer))
+        // …unless the header checksum is recomputed, when it is reported as a newer container.
+        let crc = ProjectCodec.crc32(newer.subdata(in: 0..<12))
+        newer.replaceSubrange(12..<16, with: withUnsafeBytes(of: crc.littleEndian) { Data($0) })
+        XCTAssertThrowsError(try ProjectCodec.decode(newer)) { e in
+            XCTAssertEqual(e as? ProjectCodec.CodecError, .newerContainer(major: 9))
+        }
+    }
+
+    func testUnknownChunksAreSkipped() throws {
+        let p = sample()
+        var data = try ProjectCodec.encode(p)
+        // Splice a chunk of an unknown type right after the header.
+        var chunk = Data("XTRA".utf8); let payload = Data("future".utf8)
+        chunk.append(withUnsafeBytes(of: UInt32(payload.count).littleEndian) { Data($0) })
+        chunk.append(payload)
+        var crcBody = Data("XTRA".utf8); crcBody.append(payload)
+        chunk.append(withUnsafeBytes(of: ProjectCodec.crc32(crcBody).littleEndian) { Data($0) })
+        data.insert(contentsOf: chunk, at: 16)
+        XCTAssertEqual(try ProjectCodec.decode(data), p)
+    }
+}

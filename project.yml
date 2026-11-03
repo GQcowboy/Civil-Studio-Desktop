@@ -16,6 +16,7 @@ targets:
         excludes:
           - "Resources/Info.plist"
           - "Resources/AppIcon-1024.png"
+          - "Resources/DocumentIcon-512.png"
     dependencies:
       - package: CivilCore
     info:
@@ -30,14 +31,28 @@ targets:
         CFBundleIconFile: AppIcon
         NSRequiresAquaSystemAppearance: false
         CFBundleDocumentTypes:
-          - CFBundleTypeName: Civil Studio Project
+          - CFBundleTypeName: Civil Studio Drawing
             CFBundleTypeRole: Editor
+            CFBundleTypeIconFile: DocumentIcon
+            LSHandlerRank: Owner
+            LSItemContentTypes: [com.civilstudio.drawing]
+          - CFBundleTypeName: Civil Studio Project (legacy JSON)
+            CFBundleTypeRole: Editor
+            CFBundleTypeIconFile: DocumentIcon
             LSHandlerRank: Owner
             LSItemContentTypes: [com.civilstudio.project]
         UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.civilstudio.drawing
+            UTTypeDescription: Civil Studio Drawing
+            UTTypeConformsTo: [public.data]
+            UTTypeIconFile: DocumentIcon
+            UTTypeTagSpecification:
+              public.filename-extension: [civil]
+              public.mime-type: [application/vnd.civilstudio.drawing]
           - UTTypeIdentifier: com.civilstudio.project
-            UTTypeDescription: Civil Studio Project
+            UTTypeDescription: Civil Studio Project (legacy JSON)
             UTTypeConformsTo: [public.json, public.data]
+            UTTypeIconFile: DocumentIcon
             UTTypeTagSpecification:
               public.filename-extension: [civilstudio]
     settings:

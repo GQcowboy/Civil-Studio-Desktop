@@ -141,7 +141,7 @@ final class ModelSCNView: SCNView {
 
     private func orbit(dx: CGFloat, dy: CGFloat) {
         yaw -= Double(dx) * 0.008
-        pitch += Double(dy) * 0.008
+        pitch -= Double(dy) * 0.008   // drag down = look from higher up, as in Civil 3D / most CAD orbits
         updateCamera()
     }
 

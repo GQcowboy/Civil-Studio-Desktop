@@ -110,6 +110,29 @@ another Mac, right-click the app and choose Open the first time. The app icon
 comes from `docs/branding/logo.webp` via `scripts/make-icon.swift`, which
 renders the macOS tile and writes `App/CivilStudioDesktop/Resources/AppIcon.icns`.
 
+## The `.civil` drawing format
+
+Drawings are saved as **`.civil`** files: Civil Studio's own binary container
+(`Packages/CivilCore/Sources/CivilCore/IO/ProjectCodec.swift`), registered as
+the `com.civilstudio.drawing` type with its own Finder document icon. A file
+is a 16-byte header (`CIVL` magic, container major/minor version, flags,
+header CRC-32) followed by typed chunks in the PNG/RIFF style, each with its
+own CRC-32:
+
+| chunk | contents |
+|---|---|
+| `META` | small plain JSON summary: name, unit, format version, object counts, save date, application, coordinate system, so the CLI or a future Quick Look plug-in can describe a drawing without inflating it |
+| `PROJ` | the project (the same `Project` schema as before, `formatVersion` 4) LZFSE-compressed; the first byte names the compression (none / LZFSE / zlib) |
+| `END ` | terminator carrying the CRC-32 of the uncompressed project |
+
+Readers reject a newer container *major* version with a clear message, skip
+chunks they do not know (so minor versions can add thumbnails, previews or
+attachments), and report damage by chunk. `ProjectCodec.decode` sniffs the
+magic, so the older plain-JSON **`.civilstudio`** files still open; they are
+saved back as JSON until you Save As… `.civil`, and `civilstudio convert
+file.civilstudio` converts one from the command line (`--json` goes the other
+way for debugging). Typical drawings shrink to roughly a third of the JSON.
+
 ## Headless CLI
 
 `Packages/CivilCore` also builds a `civilstudio` command (the Civil Studio
@@ -120,26 +143,27 @@ cd Packages/CivilCore && swift build -c release --product civilstudio
 ```
 
 ```bash
-Packages/CivilCore/.build/release/civilstudio import "EG Surface and Alignment.xml" -o demo.civilstudio --imperial
+Packages/CivilCore/.build/release/civilstudio import "EG Surface and Alignment.xml" -o demo.civil --imperial
 ```
 
 ```bash
-Packages/CivilCore/.build/release/civilstudio import points.txt --surface EG -o demo.civilstudio
+Packages/CivilCore/.build/release/civilstudio import points.txt --surface EG -o demo.civil
 ```
 
 ```bash
-Packages/CivilCore/.build/release/civilstudio info demo.civilstudio
+Packages/CivilCore/.build/release/civilstudio info demo.civil
+Packages/CivilCore/.build/release/civilstudio convert old.civilstudio -o demo.civil
 ```
 
 ```bash
-Packages/CivilCore/.build/release/civilstudio build-sample demo.civilstudio -o design.civilstudio
+Packages/CivilCore/.build/release/civilstudio build-sample demo.civil -o design.civil
 ```
 
 `build-sample` adds a Basic Road assembly, a corridor, four parcels, a graded
 building pad and a storm network (plus a few plain entities) to a drawing that
 has a surface and an alignment; `info` then prints corridor and grading
 volumes, pipe runs and structures and the entity/layer counts. `export-dxf <in>
--o out.dxf [--surfaces]` and `import-dxf <in.dxf> [-o out.civilstudio]` convert
+-o out.dxf [--surfaces]` and `import-dxf <in.dxf> [-o out.civil]` convert
 to and from DXF; `import-ifc <in.ifc> [-o out]` and `export-ifc <in> -o out.ifc`
 do the same for pipe networks.
 
@@ -288,7 +312,7 @@ and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so
 drawing and editing commands can be verified without a mouse:
 
 ```bash
-CIVILSTUDIO_SNAPSHOT=/tmp/cad.png CIVILSTUDIO_SNAPSHOT_SCRIPT=docs/scripts/cad-demo.txt CIVILSTUDIO_SNAPSHOT_LOG=/tmp/cad.log CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050 "$DERIVED/Build/Products/Debug/CivilStudioDesktop.app/Contents/MacOS/CivilStudioDesktop" "Drawing.civilstudio"
+CIVILSTUDIO_SNAPSHOT=/tmp/cad.png CIVILSTUDIO_SNAPSHOT_SCRIPT=docs/scripts/cad-demo.txt CIVILSTUDIO_SNAPSHOT_LOG=/tmp/cad.log CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050 "$DERIVED/Build/Products/Debug/CivilStudioDesktop.app/Contents/MacOS/CivilStudioDesktop" "Drawing.civil"
 ```
 
 ## Status

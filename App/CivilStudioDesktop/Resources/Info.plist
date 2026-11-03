@@ -9,8 +9,24 @@
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
+			<key>CFBundleTypeIconFile</key>
+			<string>DocumentIcon</string>
 			<key>CFBundleTypeName</key>
-			<string>Civil Studio Project</string>
+			<string>Civil Studio Drawing</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.civilstudio.drawing</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeIconFile</key>
+			<string>DocumentIcon</string>
+			<key>CFBundleTypeName</key>
+			<string>Civil Studio Project (legacy JSON)</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>
@@ -48,11 +64,36 @@
 		<dict>
 			<key>UTTypeConformsTo</key>
 			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Civil Studio Drawing</string>
+			<key>UTTypeIconFile</key>
+			<string>DocumentIcon</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.civilstudio.drawing</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>civil</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/vnd.civilstudio.drawing</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
 				<string>public.json</string>
 				<string>public.data</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>Civil Studio Project</string>
+			<string>Civil Studio Project (legacy JSON)</string>
+			<key>UTTypeIconFile</key>
+			<string>DocumentIcon</string>
 			<key>UTTypeIdentifier</key>
 			<string>com.civilstudio.project</string>
 			<key>UTTypeTagSpecification</key>

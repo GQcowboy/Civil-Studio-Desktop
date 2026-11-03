@@ -3,6 +3,10 @@ import UniformTypeIdentifiers
 import CivilCore
 
 extension UTType {
+    /// The native `.civil` drawing (binary container, see `ProjectCodec`).
+    static let civilDrawing = UTType(exportedAs: "com.civilstudio.drawing")
+    /// The pre-0.2 plain-JSON `.civilstudio` drawing; still opened, and
+    /// saved back as JSON so older builds can read it until Save As… .civil.
     static let civilStudioProject = UTType(exportedAs: "com.civilstudio.project")
 }
 
@@ -11,8 +15,8 @@ extension UTType {
 final class ProjectDocument: ReferenceFileDocument, ObservableObject {
     typealias Snapshot = Project
 
-    static var readableContentTypes: [UTType] { [.civilStudioProject] }
-    static var writableContentTypes: [UTType] { [.civilStudioProject] }
+    static var readableContentTypes: [UTType] { [.civilDrawing, .civilStudioProject] }
+    static var writableContentTypes: [UTType] { [.civilDrawing, .civilStudioProject] }
 
     @Published var project: Project
     let viewState = ViewState()
@@ -35,7 +39,8 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
     func snapshot(contentType: UTType) throws -> Project { project }
 
     func fileWrapper(snapshot: Project, configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: try ProjectCodec.encode(snapshot))
+        let data = configuration.contentType == .civilStudioProject ? try ProjectCodec.encodeJSON(snapshot) : try ProjectCodec.encode(snapshot)
+        return FileWrapper(regularFileWithContents: data)
     }
 
     /// Applies an undoable change. The undo registration stores the previous
