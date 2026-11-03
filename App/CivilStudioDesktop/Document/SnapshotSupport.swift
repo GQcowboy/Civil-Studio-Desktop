@@ -50,6 +50,17 @@ enum SnapshotSupport {
                     document.commands.addXref(ExternalReference(name: document.project.uniqueXrefName(url.deletingPathExtension().lastPathComponent), path: url.path, kind: kind, placement: BlockPlacement(position: pos), layer: document.project.currentLayer))
                 }
             }
+            // CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2 places a PDF sheet before the script runs
+            // (page points in PDF points from the page's bottom-left; a bare path only serves the placePdf sheet).
+            if let spec = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_PDF"] {
+                let parts = spec.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
+                let nums = parts.dropFirst().compactMap { Double($0) }
+                if let path = parts.first, nums.count >= 9 {
+                    let url = URL(fileURLWithPath: path)
+                    let size = PdfRenderCache.shared.pageSize(at: url, page: Int(nums[0])) ?? CGSize(width: 612, height: 792)
+                    document.commands.addPdfUnderlay(PdfUnderlay(name: url.deletingPathExtension().lastPathComponent, path: url.path, pageIndex: Int(nums[0]), pageWidth: Double(size.width), pageHeight: Double(size.height), pagePoints: [Point2D(x: nums[1], y: nums[2]), Point2D(x: nums[3], y: nums[4])], worldPoints: [Point2D(x: nums[5], y: nums[6]), Point2D(x: nums[7], y: nums[8])], layer: document.project.currentLayer))
+                }
+            }
             // CIVILSTUDIO_SNAPSHOT_SCRIPT: a file of command-line entries, one per
             // line, fed through the command engine (blank line = Return).
             if let script = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SCRIPT"], let text = try? String(contentsOfFile: script, encoding: .utf8) {
@@ -198,6 +209,7 @@ enum SnapshotSupport {
                     }
                     if line.hasPrefix("@select ") {
                         if line.hasSuffix(" xref"), let x = document.project.xrefs.first { document.viewState.selectedRefs = [.xref(x.id)]; continue }
+                        if line.hasSuffix(" pdf"), let u = document.project.pdfUnderlays.first { document.viewState.selectedRefs = [.pdf(u.id)]; continue }
                         document.viewState.selectedRefs = CommandSupport.refs(in: Bounds2D(minX: -1e12, minY: -1e12, maxX: 1e12, maxY: 1e12), crossing: true, document)
                         continue
                     }
@@ -225,6 +237,7 @@ enum SnapshotSupport {
             case "insert": if let e = p.entities.first(where: { $0.geometry.isInsert }) { document.viewState.selectedRefs = [.drawing(e.id)] }
             case "block": if let b = p.namedBlocks.first { document.viewState.selectedRefs = []; document.viewState.selection = .block(b.id) }
             case "xref": if let x = p.xrefs.first { document.viewState.selectedRefs = [.xref(x.id)] }
+            case "pdf": if let u = p.pdfUnderlays.first { document.viewState.selectedRefs = [.pdf(u.id)] }
             case "superline": if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.viewState.selection = .featureLine(site: s.id, line: fl.id) }
             default: break
             }
@@ -252,6 +265,7 @@ enum SnapshotSupport {
             case "editAttributes": if let e = p.entities.first(where: { $0.geometry.isInsert }) { document.commands.present(.editAttributes(e.id)) }
             case "blockAttributes": if let b = p.namedBlocks.first { document.commands.present(.blockAttributes(b.id)) }
             case "xrefManager": document.commands.present(.xrefManager)
+            case "placePdf": if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_PDF"]?.split(separator: ",").first { document.commands.present(.placePdf(URL(fileURLWithPath: String(path)), p.pdfUnderlays.first?.id)) }
             case "attachXref": if let x = p.xrefs.first, let u = document.xrefs.resolved(x).url { document.commands.present(.attachXref(u, .attach)) }
             default: break
             }

@@ -174,6 +174,23 @@ struct ToolspaceView: View {
                             Button("Reload All") { commands.reloadXref(nil) }
                         }
                 }
+
+                DisclosureGroup {
+                    if p.pdfUnderlays.isEmpty { Text("No PDF sheets — Place PDF… fits a plan sheet by two points").foregroundStyle(.secondary).font(.caption) }
+                    ForEach(p.pdfUnderlays) { u in
+                        Label(u.name + (u.isOn ? "" : "  (hidden)"), systemImage: "doc.richtext").tag(Selection.pdfUnderlay(u.id))
+                            .contextMenu {
+                                Button("Re-place…") { if let url = u.fileURL(hostURL: document.fileURL) { commands.present(.placePdf(url, u.id)) } }
+                                Button(u.isOn ? "Hide" : "Show") { document.mutate(u.isOn ? "Hide PDF" : "Show PDF") { if let i = $0.pdfUnderlayIndex(u.id) { $0.pdfUnderlays[i].isOn.toggle() } } }
+                                Button("Zoom to") { viewState.selection = .pdfUnderlay(u.id); commands.zoomExtents() }
+                                Divider()
+                                Button("Delete", role: .destructive) { commands.delete(.pdfUnderlay(u.id)) }
+                            }
+                    }
+                } label: {
+                    Label("PDF Underlays (\(p.pdfUnderlays.count))", systemImage: "doc.richtext")
+                        .contextMenu { Button("Place PDF…") { commands.attachPdf() } }
+                }
             }
         }
         .listStyle(.sidebar)
@@ -350,6 +367,7 @@ struct ToolspaceView: View {
                 LabeledContent("Entities", value: "\(p.entities.count)")
                 LabeledContent("Blocks", value: "\(p.namedBlocks.count) (\(p.entities.filter { $0.geometry.isInsert }.count) references)")
                 LabeledContent("External references", value: "\(p.xrefs.count)")
+                LabeledContent("PDF underlays", value: "\(p.pdfUnderlays.count)")
                 LabeledContent("Points", value: "\(p.points.count)")
                 LabeledContent("Surfaces", value: "\(p.surfaces.count) (+\(document.derivedSurfaces.count) derived)")
                 LabeledContent("Alignments", value: "\(p.alignments.count)")

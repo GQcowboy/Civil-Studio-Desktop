@@ -176,6 +176,7 @@ final class PlanNSView: NSView {
         case .entity(let id): return doc.entity(id).flatMap { doc.cache.bounds(of: $0, project: doc.project) }?.expanded(by: 5)
         case .block(let id): return doc.project.block(id: id)?.bounds?.expanded(by: 5)
         case .xref(let id): return doc.project.xref(id: id).flatMap { doc.xrefs.resolved($0).bounds }?.expanded(by: 5)
+        case .pdfUnderlay(let id): return doc.project.pdfUnderlay(id: id)?.bounds?.expanded(by: 5)
         }
     }
 
@@ -240,6 +241,7 @@ final class PlanNSView: NSView {
         if !didInitialZoom, doc.xrefs.bounds != nil { zoomExtents() }
 
         drawBackgroundMap(ctx, project)
+        drawPdfUnderlays(ctx, doc)
         drawGrid(ctx)
         drawXrefs(ctx, doc)
 
@@ -405,6 +407,44 @@ final class PlanNSView: NSView {
             if px.reduce(0, +) >= 4 { ctx.setLineDash(phase: 0, lengths: px.map { max($0, 0.5) }); return }
         }
         ctx.setLineDash(phase: 0, lengths: [])
+    }
+
+    /// PDF plan sheets under everything (above the map): each page is drawn
+    /// through the affine that maps its points onto the drawing.
+    private func drawPdfUnderlays(_ ctx: CGContext, _ doc: ProjectDocument) {
+        let project = doc.project
+        guard !project.pdfUnderlays.isEmpty else { return }
+        let visible = project.visibleLayerNames, vis = visibleWorld
+        let selected = Set(doc.viewState.selectedRefs.compactMap { r -> UUID? in if case .pdf(let id) = r { return id } else { return nil } })
+        let backing = window?.backingScaleFactor ?? 2
+        for u in project.pdfUnderlays where u.isOn && visible.contains(u.layer.lowercased()) {
+            guard let b = u.bounds, b.maxX >= vis.minX, b.minX <= vis.maxX, b.maxY >= vis.minY, b.minY <= vis.maxY else { continue }
+            let corners = u.worldCorners
+            if let url = u.fileURL(hostURL: doc.fileURL), let img = PdfRenderCache.shared.image(at: url, page: u.pageIndex, pixelWidth: CGFloat(u.pageWidth * u.scale) * scale * backing, monochrome: u.isMonochrome) {
+                let v0 = toView(corners[0]), v1 = toView(corners[1]), v3 = toView(corners[3])
+                let w = CGFloat(img.width), h = CGFloat(img.height)
+                let t = CGAffineTransform(a: (v1.x - v0.x) / w, b: (v1.y - v0.y) / w, c: (v3.x - v0.x) / h, d: (v3.y - v0.y) / h, tx: v0.x, ty: v0.y)
+                ctx.saveGState()
+                ctx.setAlpha(CGFloat(u.opacity))
+                ctx.interpolationQuality = .high
+                ctx.concatenate(t)
+                ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+                ctx.restoreGState()
+            } else {
+                // Missing file: hatch the frame.
+                ctx.setStrokeColor(NSColor.systemRed.withAlphaComponent(0.6).cgColor); ctx.setLineWidth(1)
+                ctx.move(to: toView(corners[0])); ctx.addLine(to: toView(corners[2])); ctx.move(to: toView(corners[1])); ctx.addLine(to: toView(corners[3])); ctx.strokePath()
+                NSAttributedString(string: "\(u.name): PDF not found", attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.systemRed]).draw(at: toView(corners[3]))
+            }
+            if u.showFrame || selected.contains(u.id) {
+                let isSel = selected.contains(u.id)
+                ctx.setStrokeColor((isSel ? NSColor.systemBlue : theme.foreground.withAlphaComponent(0.5)).cgColor)
+                ctx.setLineWidth(isSel ? 1.5 : 0.8)
+                if isSel { ctx.setLineDash(phase: 0, lengths: [6, 4]) }
+                ctx.move(to: toView(corners[0])); for c in corners.dropFirst() { ctx.addLine(to: toView(c)) }; ctx.closePath(); ctx.strokePath()
+                ctx.setLineDash(phase: 0, lengths: [])
+            }
+        }
     }
 
     /// External references under the host content: faded, clipped, read-only.
@@ -669,6 +709,12 @@ final class PlanNSView: NSView {
                 }
             case .xref(let id):
                 if let x = p.xref(id: id) { out.append(Grip(ref: r, kind: .move, point: x.placement.position)) }
+            case .pdf(let id):
+                // Control points refit the sheet; the centre grip moves it.
+                if let u = p.pdfUnderlay(id: id) {
+                    for (i, q) in u.worldPoints.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: q)) }
+                    if let b = u.bounds { out.append(Grip(ref: r, kind: .move, point: b.center)) }
+                }
             }
         }
         return out
@@ -826,6 +872,10 @@ final class PlanNSView: NSView {
                 proj.pipeNetworks[ni].runs[ri].points = pts
             case .xref(let id):
                 proj.transformXrefs([id], by: .translation(p - g.point))
+            case .pdf(let id):
+                guard let i = proj.pdfUnderlayIndex(id) else { return }
+                if case .vertex(let k) = g.kind, k < proj.pdfUnderlays[i].worldPoints.count { proj.pdfUnderlays[i].worldPoints[k] = p }
+                else { proj.pdfUnderlays[i] = proj.pdfUnderlays[i].applying(.translation(p - g.point)) }
             }
         }
     }

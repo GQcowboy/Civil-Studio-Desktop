@@ -169,7 +169,7 @@ final class XrefTests: XCTestCase {
         XCTAssertEqual(host.xrefs[0].placement.rotation, .pi / 2, accuracy: 1e-9)
         let back = try ProjectCodec.decode(try ProjectCodec.encode(host))
         XCTAssertEqual(back, host)
-        XCTAssertEqual(back.formatVersion, 6)
+        XCTAssertEqual(back.formatVersion, Project.formatVersion)
         XCTAssertTrue(try ProjectCodec.decode(Data("{\"formatVersion\":5,\"name\":\"x\",\"linearUnit\":\"meter\"}".utf8)).xrefs.isEmpty)
     }
 }

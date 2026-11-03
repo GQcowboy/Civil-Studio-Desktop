@@ -1,0 +1,12 @@
+# PDF placement demo (run with CIVILSTUDIO_SNAPSHOT_PDF=sheet.pdf,0,400,400,1800,450,5000,5000,5560,5020
+# so the sample sheet is placed by its two control points first): draw the
+# lot line between the control points, then select and describe the sheet.
+LINE
+5000,5000
+5560,5020
+
+@wait
+@zoom
+@wait
+@select pdf
+@describe

@@ -147,6 +147,10 @@ struct DrawMenu: View {
             item("Write Block…", "WBLOCK")
             item("Purge Unused Blocks", "PURGE")
         }
+        Menu("PDF") {
+            item("Place PDF…", "PDFATTACH")
+            Button("Re-place Selected PDF…") { document?.commands.replaceSelectedPdf() }.disabled(document == nil)
+        }
         Menu("External Reference") {
             item("Attach…", "XATTACH")
             item("External References…", "XREF")

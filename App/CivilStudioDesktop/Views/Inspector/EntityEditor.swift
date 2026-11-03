@@ -166,6 +166,7 @@ struct MultiSelectionEditor: View {
             case .structure: return "Structure"
             case .pipeRun: return "Pipe Run"
             case .xref: return "External Reference"
+            case .pdf: return "PDF Underlay"
             }
         }
         ForEach(counts.keys.sorted(), id: \.self) { k in LabeledContent(k, value: "\(counts[k]!.count)") }

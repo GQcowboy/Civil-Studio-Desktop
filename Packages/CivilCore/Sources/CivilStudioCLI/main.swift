@@ -144,6 +144,10 @@ case "info":
             print(String(format: "  %@  %@  %@  %@  at %.3f, %.3f  scale %.3f  rotation %.2f°%@", x.name, x.kind.rawValue, r.status.text, x.path, x.placement.position.x, x.placement.position.y, x.placement.scale.dx, x.placement.rotation * 180 / .pi, r.status.isLoaded ? "  (\(r.project.entities.count) entities, \(r.project.surfaces.count) surfaces, \(r.nested.count) nested)" : ""))
         }
     }
+    if !project.pdfUnderlays.isEmpty {
+        print("PDF underlays: \(project.pdfUnderlays.count)")
+        for u in project.pdfUnderlays { print(String(format: "  %@  page %d  %@  1 in = %.3f  rotation %.2f°", u.name, u.pageIndex + 1, u.path, u.unitsPerInch, u.rotation * 180 / .pi)) }
+    }
     if !project.blocks.isEmpty {
         print("Blocks: \(project.blocks.count)")
         for b in project.blocks { print("  \(b.name): \(b.entities.count) objects, \(b.attributes.count) attributes, \(project.insertCount(of: b.id)) references") }

@@ -396,9 +396,21 @@ struct RibbonBar: View {
         }
     }
 
+    /// Insert ▸ PDF (Trimble-style two-point placement of plan sheets).
+    @ViewBuilder private var pdfPanel: some View {
+        RibbonPanel("PDF") {
+            RibbonButton("Place PDF", system: "doc.richtext", large: true) { commands.attachPdf() }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Re-place", system: "arrow.triangle.2.circlepath") { commands.replaceSelectedPdf() }.disabled(document.project.pdfUnderlays.isEmpty)
+                RibbonButton("Underlays", system: "square.stack") { viewState.showToolspace = true; viewState.toolspaceTab = 0 }
+            }
+        }
+    }
+
     @ViewBuilder private var insertPanels: some View {
         blockPanel
         referencePanel
+        pdfPanel
         RibbonPanel("Import") {
             RibbonButton("LandXML", system: "doc.badge.arrow.up", large: true) { commands.importLandXML() }
             RibbonButton("Points from File", system: "square.and.arrow.down", large: true) { commands.importPoints() }

@@ -8,7 +8,7 @@ enum CommandSupport {
     // MARK: Transforms and copies
 
     static func transform(_ refs: [EntityRef], by t: Transform2D, in p: inout Project) {
-        var ents = Set<UUID>(), pts = Set<UUID>(), parcels = Set<UUID>(), fls = Set<UUID>(), aligns = Set<UUID>(), structs = Set<UUID>(), runs = Set<UUID>(), xrefs = Set<UUID>()
+        var ents = Set<UUID>(), pts = Set<UUID>(), parcels = Set<UUID>(), fls = Set<UUID>(), aligns = Set<UUID>(), structs = Set<UUID>(), runs = Set<UUID>(), xrefs = Set<UUID>(), pdfs = Set<UUID>()
         for r in refs {
             switch r {
             case .drawing(let id): ents.insert(id)
@@ -19,9 +19,11 @@ enum CommandSupport {
             case .structure(_, let id): structs.insert(id)
             case .pipeRun(_, let id): runs.insert(id)
             case .xref(let id): xrefs.insert(id)
+            case .pdf(let id): pdfs.insert(id)
             }
         }
         p.transformXrefs(xrefs, by: t)
+        p.transformPdfUnderlays(pdfs, by: t)
         p.transformEntities(ents, by: t)
         p.transformPoints(pts, by: t)
         p.transformParcels(parcels, by: t)
@@ -70,6 +72,10 @@ enum CommandSupport {
                 guard let x = p.xref(id: id) else { continue }
                 var c = x; c.id = UUID(); c.name = p.uniqueXrefName(x.name); c.placement = x.placement.applying(t)
                 p.xrefs.append(c); out.append(.xref(c.id))
+            case .pdf(let id):
+                guard let u = p.pdfUnderlay(id: id) else { continue }
+                var c = u.applying(t); c.id = UUID(); c.name = p.uniquePdfName(u.name)
+                p.pdfUnderlays.append(c); out.append(.pdf(c.id))
             }
         }
         return out
@@ -92,6 +98,7 @@ enum CommandSupport {
             case .structure(let nid, let sid): if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeStructure(sid) }
             case .pipeRun(let nid, let rid): if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeRun(rid) }
             case .xref(let id): p.xrefs.removeAll { $0.id == id }
+            case .pdf(let id): p.pdfUnderlays.removeAll { $0.id == id }
             }
         }
     }
@@ -136,6 +143,9 @@ enum CommandSupport {
             guard let x = p.xref(id: id) else { return nil }
             let b = doc.xrefs.resolved(x).bounds ?? Bounds2D(points: [x.placement.position])!.expanded(by: 1)
             return DrawingEntity(layer: x.layer, geometry: .polyline(vertices: [Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)].map { PolylineVertex($0) }, closed: true))
+        case .pdf(let id):
+            guard let u = p.pdfUnderlay(id: id) else { return nil }
+            return DrawingEntity(layer: u.layer, geometry: .polyline(vertices: u.worldCorners.map { PolylineVertex($0) }, closed: true))
         }
     }
 
@@ -197,6 +207,10 @@ enum CommandSupport {
             guard let x = p.xref(id: id) else { return "" }
             let r = doc.xrefs.resolved(x)
             return String(format: "XREF  \"%@\"  %@  %@  Layer: \"%@\"\n  path %@%@\n  at point, X=%.4f  Y=%.4f  scale %.4f × %.4f  rotation %.4f°%@", x.name, x.kind.rawValue, r.status.text, x.layer, x.path, x.isRelative ? " (relative)" : "", x.placement.position.x, x.placement.position.y, x.placement.scale.dx, x.placement.scale.dy, x.placement.rotation * 180 / .pi, x.clip == nil ? "" : "  clipped")
+        case .pdf(let id):
+            guard let u = p.pdfUnderlay(id: id) else { return "" }
+            let a = u.worldPoints.first ?? .zero, b = u.worldPoints.count > 1 ? u.worldPoints[1] : .zero
+            return String(format: "PDF_UNDERLAY  \"%@\"  page %d  Layer: \"%@\"\n  file %@\n  paper %.1f × %.1f in  scale 1 in = %.4f  rotation %.4f°\n  A: X=%.4f  Y=%.4f   B: X=%.4f  Y=%.4f", u.name, u.pageIndex + 1, u.layer, u.path, u.pageWidth / 72, u.pageHeight / 72, u.unitsPerInch, u.rotation * 180 / .pi, a.x, a.y, b.x, b.y)
         }
     }
 
@@ -232,6 +246,10 @@ enum CommandSupport {
             let r = doc.xrefs.resolved(x)
             // A reference under the host content: slightly further away than anything of the host's.
             consider(doc.xrefs.distance(from: w, to: r) + tol * 0.05, .xref(x.id))
+        }
+        // PDF underlays select by their frame, so drawing on top of a sheet stays pickable.
+        for u in p.pdfUnderlays where u.isOn && visible.contains(u.layer.lowercased()) && !locked.contains(u.layer.lowercased()) {
+            consider(PolygonGeometry.distance(from: w, toPolyline: u.worldCorners, closed: true) + tol * 0.1, .pdf(u.id))
         }
         if vs.showPipeNetworks {
             for n in p.pipeNetworks {
@@ -310,6 +328,9 @@ enum CommandSupport {
             guard let b = doc.xrefs.resolved(x).bounds else { continue }
             if polyTest([Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)], closed: true) { out.append(.xref(x.id)) }
         }
+        for u in p.pdfUnderlays where u.isOn && visible.contains(u.layer.lowercased()) && !locked.contains(u.layer.lowercased()) {
+            if polyTest(u.worldCorners, closed: true) { out.append(.pdf(u.id)) }
+        }
         for site in p.sites {
             if doc.viewState.showParcels { for pc in site.parcels where polyTest(pc.vertices, closed: true) { out.append(.parcel(site: site.id, parcel: pc.id)) } }
             if doc.viewState.showFeatureLines { for fl in site.featureLines where polyTest(fl.points.map(\.plan), closed: fl.closed) { out.append(.featureLine(site: site.id, line: fl.id)) } }
@@ -358,6 +379,10 @@ enum CommandSupport {
             let r = doc.xrefs.resolved(x)
             guard let b = r.bounds, near(b) else { continue }
             nearEntities.append(contentsOf: doc.xrefs.snapEntities(of: r, near: window))
+        }
+        for u in p.pdfUnderlays where u.isOn && visible.contains(u.layer.lowercased()) && near(u.bounds) {
+            nearEntities.append(DrawingEntity(geometry: .polyline(vertices: u.worldCorners.map { PolylineVertex($0) }, closed: true)))
+            for q in u.worldPoints { nearEntities.append(DrawingEntity(geometry: .point(q))) }
         }
         for e in nearEntities {
             if modes.contains(.endpoint) { for q in e.endpoints { add(q, .endpoint, 0) } }

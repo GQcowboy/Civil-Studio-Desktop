@@ -25,6 +25,8 @@ enum Selection: Hashable {
     case block(UUID)
     /// An external reference (one selectable object).
     case xref(UUID)
+    /// A placed PDF plan sheet.
+    case pdfUnderlay(UUID)
 
     var entityID: UUID? {
         if case .entity(let id) = self { return id }

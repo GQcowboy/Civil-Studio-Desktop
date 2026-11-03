@@ -14,6 +14,7 @@ enum EntityRef: Hashable {
     case structure(network: UUID, structure: UUID)
     case pipeRun(network: UUID, run: UUID)
     case xref(UUID)
+    case pdf(UUID)
 
     var drawingID: UUID? { if case .drawing(let id) = self { return id } else { return nil } }
 
@@ -28,6 +29,7 @@ enum EntityRef: Hashable {
         case .structure(let n, let s): return .structure(network: n, structure: s)
         case .pipeRun(let n, let r): return .pipe(network: n, pipe: r)
         case .xref(let id): return .xref(id)
+        case .pdf(let id): return .pdfUnderlay(id)
         }
     }
 
@@ -41,6 +43,7 @@ enum EntityRef: Hashable {
         case .structure(let n, let s): self = .structure(network: n, structure: s)
         case .pipe(let n, let r): self = .pipeRun(network: n, run: r)
         case .xref(let id): self = .xref(id)
+        case .pdfUnderlay(let id): self = .pdf(id)
         default: return nil
         }
     }
@@ -383,6 +386,7 @@ final class CommandEngine: ObservableObject {
         CogoInverseCommand.self, PointByBearingCommand.self, PointsFromEntitiesCommand.self, ApplyDescriptionKeysCommand.self, DescriptionKeysCommand.self, CreateSurfaceCommand.self,
         BlockCommand.self, InsertCommand.self, BlockEditCommand.self, BlockSaveCommand.self, BlockCloseCommand.self, AttDefCommand.self, EditAttributesCommand.self, BlockAttributeManagerCommand.self, WriteBlockCommand.self, PurgeCommand.self,
         XAttachCommand.self, XrefPlaceCommand.self, XrefManagerCommand.self, XrefCLICommand.self, XOpenCommand.self, XClipCommand.self, XBindCommand.self, XFadeCommand.self,
+        PdfAttachCommand.self, PdfPlaceCommand.self,
     ]
 
     static func commandType(named raw: String) -> CadCommand.Type? {

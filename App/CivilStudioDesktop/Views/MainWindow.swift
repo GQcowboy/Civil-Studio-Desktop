@@ -213,6 +213,7 @@ struct SheetRouter: View {
         case .blockAttributes(let id): BlockAttributeManagerSheet(document: document, blockID: id)
         case .attachXref(let url, let kind): AttachXrefSheet(document: document, commands: commands, url: url, kind: kind)
         case .xrefManager: XrefManagerSheet(document: document, commands: commands)
+        case .placePdf(let url, let id): PlacePdfSheet(document: document, commands: commands, url: url, existing: id)
         case .superlinesFromObjects: CreateSuperlinesFromObjectsSheet(document: document, viewState: viewState, commands: commands)
         }
     }

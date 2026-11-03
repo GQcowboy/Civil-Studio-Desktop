@@ -301,6 +301,25 @@ becomes active and a modification date differs) the status bar shows
 adds `xrefs`; DXF export skips references (bind first). The CLI's `info`
 resolves and lists a drawing's references.
 
+## PDF placement
+
+Insert ▸ PDF ▸ **Place PDF** (`PDFATTACH`) places a PDF plan sheet under
+the drawing the way Trimble Business Center does: pick the file, mark two
+known points on the page in the Place PDF window (scroll to zoom, drag to
+pan, click A then B), then either type the two matching drawing
+coordinates or press Place and pick them in the plan view. The sheet is
+scaled and rotated so the two points coincide (never skewed), drawn through
+PDFKit at the zoom's resolution with its opacity, optional frame and
+monochrome rendering (`Model/PdfUnderlay.swift`, app-side
+`Document/PdfRenderCache.swift`). The host keeps only the file path (full
+or relative), page, the two page points and the two drawing points, so a
+sheet can be **re-placed** (Properties palette, Toolspace PDF Underlays
+node, or the ribbon's Re-place) and the file stays linked. The underlay
+selects by its frame, so geometry traced on top of it stays pickable; its
+control-point grips refit the sheet and the centre grip moves it;
+MOVE/ROTATE/SCALE carry the control points along; the frame corners and
+control points are snappable. Drawing format 7 adds `pdfUnderlays`.
+
 ## Pipe networks
 
 Pipe networks work the way you draw them, not the way Civil 3D's structure-to-
@@ -366,7 +385,7 @@ BIM tools arrive as runs, pipe types and structure parts in the catalogs.
 ## Headless UI check
 
 Set `CIVILSTUDIO_SNAPSHOT=/path/out.png` (and optionally
-`CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe|structure|entity|entities|insert|block|xref`,
+`CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe|structure|entity|entities|insert|block|xref|pdf`,
 `CIVILSTUDIO_SNAPSHOT_LAYOUT=plan|planAndModel|model`, `CIVILSTUDIO_SNAPSHOT_TAB=home|view|…`,
 `CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings|pipeRunElevations|pipeCatalog|structureCatalog|takeoff|createSurface|createPointGroup|descriptionKeys|setLocation` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_TOOLSPACE=settings`, `CIVILSTUDIO_SNAPSHOT_IMPORT=file.xml|.dxf|.ifc`, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
 document path; it renders the window (compositing the SceneKit view) to the
@@ -375,7 +394,7 @@ first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@zoom` zooms to the drawing's extents with nothing selected; `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
 `@wheel3d` does the same in the 3D model view; `@surface name` creates a surface from the
 selection; `@cs CODE` ties the drawing to a catalog coordinate system (e.g. `CO83-C`), `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
-(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it); `@wait` lets the UI render before the
+(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it); `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a
 value, `@describe` logs the selected object)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so

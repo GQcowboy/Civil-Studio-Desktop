@@ -13,6 +13,7 @@ enum SheetKind: Identifiable {
     case createPointGroup, descriptionKeys, setLocation
     case insertBlock, editAttributes(UUID), blockAttributes(UUID)
     case attachXref(URL, ExternalReference.Kind), xrefManager
+    case placePdf(URL, UUID?)
 
     var id: String {
         switch self {
@@ -50,6 +51,7 @@ enum SheetKind: Identifiable {
         case .blockAttributes(let id): return "blockAttributes:\(id)"
         case .attachXref(let u, _): return "attachXref:\(u.path)"
         case .xrefManager: return "xrefManager"
+        case .placePdf(let u, let id): return "placePdf:\(u.path):\(id?.uuidString ?? "")"
         }
     }
 }
@@ -976,6 +978,39 @@ final class AppCommands: ObservableObject {
         document.mutate("Rename Reference") { p in if let i = p.xrefIndex(id) { p.xrefs[i].name = n } }
     }
 
+    // MARK: PDF underlays
+
+    /// PDFATTACH: choose a PDF, then the Place PDF sheet.
+    func attachPdf() {
+        let panel = NSOpenPanel()
+        panel.title = "Place PDF"
+        panel.allowedContentTypes = [.pdf]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard PdfRenderCache.shared.pageCount(at: url) > 0 else { vs.log("\(url.lastPathComponent) could not be opened as a PDF."); return }
+        present(.placePdf(url, nil))
+    }
+
+    func addPdfUnderlay(_ u: PdfUnderlay) {
+        document.mutate("Place PDF") { p in p.ensureLayer(u.layer); p.pdfUnderlays.append(u) }
+        vs.selectedRefs = [.pdf(u.id)]
+        vs.log(String(format: "PDF \"%@\" placed: page %d, 1 in = %.3f %@, rotation %.2f°.", u.name, u.pageIndex + 1, u.unitsPerInch, project.linearUnit.abbreviation, u.rotation * 180 / .pi))
+        vs.zoomExtentsRequested += 1
+    }
+
+    func updatePdfUnderlay(_ u: PdfUnderlay) {
+        document.mutate("Re-place PDF") { p in if let i = p.pdfUnderlayIndex(u.id) { p.pdfUnderlays[i] = u } }
+        vs.selectedRefs = [.pdf(u.id)]
+        vs.log(String(format: "PDF \"%@\" re-placed: 1 in = %.3f %@, rotation %.2f°.", u.name, u.unitsPerInch, project.linearUnit.abbreviation, u.rotation * 180 / .pi))
+    }
+
+    /// Re-place the selected underlay (ribbon button).
+    func replaceSelectedPdf() {
+        guard let id = vs.selectedRefs.compactMap({ r -> UUID? in if case .pdf(let id) = r { return id } else { return nil } }).first ?? project.pdfUnderlays.first?.id,
+              let u = project.pdfUnderlay(id: id), let url = u.fileURL(hostURL: document.fileURL) else { vs.log("No PDF underlay to re-place."); return }
+        present(.placePdf(url, id))
+    }
+
     // MARK: Block Editor session
 
     func beginBlockEdit(_ blockID: UUID) {
@@ -1068,6 +1103,7 @@ final class AppCommands: ObservableObject {
                 guard p.insertCount(of: id) == 0 else { return }
                 p.blocks.removeAll { $0.id == id }
             case .xref(let id): p.xrefs.removeAll { $0.id == id }
+            case .pdfUnderlay(let id): p.pdfUnderlays.removeAll { $0.id == id }
             }
         }
         vs.selection = nil
