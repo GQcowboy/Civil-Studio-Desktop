@@ -22,10 +22,11 @@ enum ModelBackground: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// What a precise scrolling device (trackpad, Magic Mouse) does in model space.
-/// A notched mouse wheel always zooms, as in AutoCAD.
+/// What a two-finger scroll on a trackpad (or a Magic Mouse swipe) does in
+/// model space: pan by default, pinch always zooms, and a notched mouse
+/// wheel always zooms, as in AutoCAD. ⌘ flips the choice for one gesture.
 enum ScrollWheelAction: String, CaseIterable, Identifiable {
-    case zoom = "Zoom", pan = "Pan"
+    case pan = "Pan", zoom = "Zoom"
     var id: String { rawValue }
 }
 
@@ -39,7 +40,7 @@ final class ThemeStore: ObservableObject {
         didSet { UserDefaults.standard.set(modelBackground.rawValue, forKey: "modelBackground") }
     }
     @Published var scrollWheel: ScrollWheelAction {
-        didSet { UserDefaults.standard.set(scrollWheel.rawValue, forKey: "scrollWheel") }
+        didSet { UserDefaults.standard.set(scrollWheel.rawValue, forKey: "trackpadScroll") }
     }
     /// How much external references are faded toward the background (XDWGFADECTL, 0–0.9).
     @Published var xrefFade: Double {
@@ -49,7 +50,7 @@ final class ThemeStore: ObservableObject {
     private init() {
         appearance = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system
         modelBackground = ModelBackground(rawValue: UserDefaults.standard.string(forKey: "modelBackground") ?? "") ?? .dark
-        scrollWheel = ScrollWheelAction(rawValue: UserDefaults.standard.string(forKey: "scrollWheel") ?? "") ?? .zoom
+        scrollWheel = ScrollWheelAction(rawValue: UserDefaults.standard.string(forKey: "trackpadScroll") ?? "") ?? .pan
         xrefFade = UserDefaults.standard.object(forKey: "xrefFade") as? Double ?? 0.5
     }
 

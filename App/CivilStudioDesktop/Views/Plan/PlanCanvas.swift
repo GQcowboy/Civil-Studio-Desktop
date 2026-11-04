@@ -1387,8 +1387,9 @@ final class PlanNSView: NSView {
     /// Wheel zoom after AutoCAD: a mouse wheel always zooms, one fixed step per
     /// notch, and rolling it forward zooms in whatever the system's "natural"
     /// scrolling setting. Trackpads and the Magic Mouse send precise deltas;
-    /// those zoom or pan per the Scroll Wheel preference (View ▸ Navigation),
-    /// and ⌘ flips that choice for one gesture. Pinch always zooms.
+    /// a two-finger scroll pans (or zooms, per the Trackpad Scroll preference
+    /// in View ▸ Navigation), ⌘ flips that choice for one gesture, and pinch
+    /// always zooms.
     override func scrollWheel(with event: NSEvent) {
         let precise = event.hasPreciseScrollingDeltas
         var zooms = !precise || ThemeStore.shared.scrollWheel == .zoom

@@ -64,10 +64,11 @@ commands; the Modify tab keeps the Civil 3D Edit Geometry tools. Click objects
 (Shift adds), drag a window (left→right inside, right→left crossing) and use
 the grips; F3 toggles object snaps, F8 ortho, F12 dynamic input; ⌥-drag or
 middle-drag pans. The mouse wheel zooms 25 % per notch about the cursor,
-forward = in whatever the system's natural-scrolling setting; a trackpad or
-Magic Mouse swipe zooms too (View ▸ Navigation switches it to pan, and ⌘-scroll
-does the other one), and pinch always zooms. The 3D model view follows the
-same wheel rules and zooms toward the point under the cursor; middle-drag pans,
+forward = in whatever the system's natural-scrolling setting; a two-finger
+trackpad (or Magic Mouse) scroll pans, pinch zooms, and ⌘-scroll zooms for
+one gesture (View ▸ Navigation ▸ Trackpad scroll can make the swipe zoom
+instead). The 3D model view follows the same rules and zooms toward the point
+under the cursor; middle-drag pans,
 Shift+middle-drag (or a plain drag) orbits, ⌥-drag pans. The OSNAP button in the status bar opens the running
 snap-mode menu, and Shift+right-click in the drawing pops up the object snap
 override menu for a one-shot snap on the next point. Measure (MEASUREGEOM,

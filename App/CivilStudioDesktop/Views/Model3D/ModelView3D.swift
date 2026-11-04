@@ -93,12 +93,15 @@ final class ModelSCNView: SCNView {
     // MARK: Navigation
     // Wheel zooms toward the point under the cursor (forward = in, 25 % per
     // notch), middle-drag pans, Shift+middle-drag orbits; left-drag orbits and
-    // ⌥-drag pans for trackpads; pinch zooms.
+    // ⌥-drag pans for trackpads; a two-finger scroll pans (or zooms per the
+    // Trackpad Scroll preference, ⌘ flips it for one gesture); pinch zooms.
 
     override func scrollWheel(with event: NSEvent) {
         let precise = event.hasPreciseScrollingDeltas
         let flip: CGFloat = event.isDirectionInvertedFromDevice ? -1 : 1
-        if event.modifierFlags.contains(.command) && precise {
+        var zooms = !precise || ThemeStore.shared.scrollWheel == .zoom
+        if event.modifierFlags.contains(.command), precise { zooms.toggle() }
+        if !zooms {
             pan(dx: event.scrollingDeltaX, dy: -event.scrollingDeltaY); return
         }
         let factor: Double
