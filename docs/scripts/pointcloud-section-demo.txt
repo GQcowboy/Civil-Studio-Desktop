@@ -1,0 +1,11 @@
+PLINE
+5790700,2236600
+5791500,2237300
+
+@wait
+@select entity
+AFO
+Section Line
+@wait
+@samplelines 200,150,150,400
+@wait

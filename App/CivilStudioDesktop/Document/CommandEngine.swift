@@ -390,7 +390,7 @@ final class CommandEngine: ObservableObject {
         BlockCommand.self, InsertCommand.self, BlockEditCommand.self, BlockSaveCommand.self, BlockCloseCommand.self, AttDefCommand.self, EditAttributesCommand.self, BlockAttributeManagerCommand.self, WriteBlockCommand.self, PurgeCommand.self,
         XAttachCommand.self, XrefPlaceCommand.self, XrefManagerCommand.self, XrefCLICommand.self, XOpenCommand.self, XClipCommand.self, XBindCommand.self, XFadeCommand.self,
         PdfAttachCommand.self, PdfPlaceCommand.self,
-        PointCloudAttachCommand.self, PointCloudManagerCommand.self, PointCloudCropCommand.self, PointCloudUncropCommand.self, PointCloudStyleCommand.self, PointCloudDensityCommand.self, PointCloudReloadCommand.self, PointCloudDetachCommand.self,
+        PointCloudAttachCommand.self, PointCloudManagerCommand.self, PointCloudCropCommand.self, PointCloudUncropCommand.self, PointCloudStyleCommand.self, PointCloudDensityCommand.self, PointCloudSurfaceCommand.self, PointCloudReloadCommand.self, PointCloudDetachCommand.self,
     ]
 
     static func commandType(named raw: String) -> CadCommand.Type? {

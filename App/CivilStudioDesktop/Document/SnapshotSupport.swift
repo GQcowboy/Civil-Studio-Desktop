@@ -69,6 +69,11 @@ enum SnapshotSupport {
                     let nums = parts.dropFirst().compactMap { Double($0) }
                     var url = URL(fileURLWithPath: path)
                     do {
+                        if PointCloudConverter.needsConversion(url) {
+                            let las = url.deletingLastPathComponent().appendingPathComponent(url.deletingPathExtension().lastPathComponent + ".las")
+                            if !FileManager.default.fileExists(atPath: las.path) { _ = try PointCloudConverter.convertToLAS(url, to: las) }
+                            url = las
+                        }
                         var f = try LasFile(url: url)
                         if !f.isCOPC {
                             let out = url.deletingLastPathComponent().appendingPathComponent(url.deletingPathExtension().lastPathComponent + ".copc.laz")
@@ -79,6 +84,19 @@ enum SnapshotSupport {
                         if nums.count >= 2 { c.placement.position = Point2D(x: nums[0], y: nums[1]) }
                         document.commands.addPointCloud(c)
                     } catch { document.engine.log("snapshot: point cloud \(path) failed: \(error.localizedDescription)") }
+                }
+            }
+            // CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest] builds a surface from the first cloud.
+            if let spec = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_PCSURFACE"], let c = document.project.pointClouds.first, let l = document.pointClouds.loaded(c) {
+                let parts = spec.split(separator: ",").map(String.init)
+                let spacing = Double(parts.first ?? "") ?? 5
+                let filter: CloudSurfaceBuilder.Filter = parts.count > 1 ? (parts[1] == "classified" ? .groundClassified : parts[1] == "lowest" ? .lowest : parts[1] == "nearest" ? .nearest : .groundFilter) : .groundFilter
+                let unit = document.project.linearUnit
+                let t0 = Date()
+                if let r = try? CloudSurfaceBuilder.build(file: l.file, hierarchy: l.hierarchy, options: .init(cellSize: spacing, filter: filter, ground: .defaults(metersPerUnit: (c.unit ?? unit).metersPerUnit), maximumTriangleLength: spacing * 5), accept: c.crops.isEmpty ? nil : { c.passesCrops(c.toDrawing($0, drawingUnit: unit)) }, toDrawing: { c.toDrawing($0, drawingUnit: unit) }) {
+                    let s = TinSurface(name: "EG from \(c.name)", description: "headless", vertices: r.vertices, triangles: r.triangles, majorContourInterval: unit.defaultMajorContourInterval, minorContourInterval: unit.defaultMinorContourInterval, maximumTriangleLength: spacing * 5)
+                    document.commands.addPointCloudSurface(s, pointsRead: r.grid.pointsRead, cells: r.grid.occupied, ground: r.groundCells)
+                    document.engine.log(String(format: "snapshot: surface from point cloud in %.1f s", Date().timeIntervalSince(t0)))
                 }
             }
             // CIVILSTUDIO_SNAPSHOT_SCRIPT: a file of command-line entries, one per
@@ -227,6 +245,15 @@ enum SnapshotSupport {
                         }
                         continue
                     }
+                    if line.hasPrefix("@samplelines ") {
+                        // @samplelines interval,left,right[,station]: sample line group on the first alignment with every surface.
+                        let nums = line.dropFirst(13).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                        if let a = document.project.alignments.first {
+                            document.commands.createSampleLines(alignmentID: a.id, name: "SL-1", interval: nums.count > 0 ? nums[0] : 100, left: nums.count > 1 ? nums[1] : 50, right: nums.count > 2 ? nums[2] : 50, surfaceIDs: document.project.surfaces.map(\.id))
+                            if nums.count > 3 { document.viewState.sectionStation = nums[3] }
+                        } else { document.engine.log("script: @samplelines needs an alignment") }
+                        continue
+                    }
                     if line.hasPrefix("@select ") {
                         if line.hasSuffix(" xref"), let x = document.project.xrefs.first { document.viewState.selectedRefs = [.xref(x.id)]; continue }
                         if line.hasSuffix(" pdf"), let u = document.project.pdfUnderlays.first { document.viewState.selectedRefs = [.pdf(u.id)]; continue }
@@ -290,6 +317,7 @@ enum SnapshotSupport {
             case "placePdf": if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_PDF"]?.split(separator: ",").first { document.commands.present(.placePdf(URL(fileURLWithPath: String(path)), p.pdfUnderlays.first?.id)) }
             case "attachXref": if let x = p.xrefs.first, let u = document.xrefs.resolved(x).url { document.commands.present(.attachXref(u, .attach)) }
             case "pointCloudManager": document.commands.present(.pointCloudManager)
+            case "createSurfaceFromPointCloud": document.commands.present(.createSurfaceFromPointCloud(p.pointClouds.first?.id))
             case "pointCloudStyle": if let c = p.pointClouds.first { document.commands.present(.pointCloudStyle(c.id)) }
             case "attachPointCloud": if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_POINTCLOUD"]?.split(separator: ",").first { document.commands.present(.attachPointCloud(URL(fileURLWithPath: String(path)))) }
             default: break

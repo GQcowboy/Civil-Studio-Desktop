@@ -283,6 +283,55 @@ final class PointCloudCache: ObservableObject {
         return best?.1
     }
 
+    /// Points of a cloud within `halfWidth` of the line a→b (drawing space), as
+    /// (distance along the line, elevation, rgb). Reads the needed nodes synchronously.
+    func sectionPoints(in c: PointCloud, from a: Point2D, to b: Point2D, halfWidth: Double, limit: Int = 300_000) -> [(offset: Double, z: Double, rgb: (UInt8, UInt8, UInt8))] {
+        guard let l = loaded(c) else { return [] }
+        let unit = document.project.linearUnit
+        let len = a.distance(to: b)
+        guard len > 1e-9 else { return [] }
+        let dir = (b - a) * (1 / len)
+        // File-space box around the slab.
+        let corners = [a, b].flatMap { q in [Point2D(x: q.x - halfWidth, y: q.y - halfWidth), Point2D(x: q.x + halfWidth, y: q.y + halfWidth)] }.map { c.toFile(Point3D(x: $0.x, y: $0.y, z: 0), drawingUnit: unit) }
+        let lo = Point3D(x: corners.map(\.x).min()!, y: corners.map(\.y).min()!, z: -.infinity), hi = Point3D(x: corners.map(\.x).max()!, y: corners.map(\.y).max()!, z: .infinity)
+        let hier = l.hierarchy
+        var keys: [VoxelKey] = []
+        var stack: [VoxelKey] = [.root]
+        while let k = stack.popLast() {
+            guard let e = hier.entry(k) else { continue }
+            let nb = hier.bounds(of: k)
+            guard nb.max.x >= lo.x, nb.min.x <= hi.x, nb.max.y >= lo.y, nb.min.y <= hi.y else { continue }
+            if e.pointCount > 0 { keys.append(k) }
+            stack.append(contentsOf: hier.childKeys(of: k))
+        }
+        let h = l.file.header
+        var out: [(offset: Double, z: Double, rgb: (UInt8, UInt8, UInt8))] = []
+        for k in keys {
+            guard let n = l.node(k, tick: tick) ?? loadNow(l, k) else { continue }
+            for i in 0..<n.count {
+                let fp = h.coordinate(x: n.positions[3 * i], y: n.positions[3 * i + 1], z: n.positions[3 * i + 2])
+                guard fp.x >= lo.x, fp.x <= hi.x, fp.y >= lo.y, fp.y <= hi.y else { continue }
+                let d = c.toDrawing(fp, drawingUnit: unit)
+                let v = d.plan - a
+                let along = v.dx * dir.dx + v.dy * dir.dy
+                let across = abs(v.dx * dir.dy - v.dy * dir.dx)
+                guard along >= 0, along <= len, across <= halfWidth, c.passesCrops(d) else { continue }
+                out.append((along, d.z, (n.attributes[8 * i], n.attributes[8 * i + 1], n.attributes[8 * i + 2])))
+                if out.count >= limit { return out }
+            }
+        }
+        return out
+    }
+
+    /// Decodes a node on the calling thread and stores it.
+    private func loadNow(_ l: Loaded, _ key: VoxelKey) -> NodeData? {
+        guard let e = l.hierarchy.entry(key), e.pointCount > 0, let records = try? l.file.records(of: e) else { return nil }
+        _ = l.claim([key])
+        let data = NodeData(key: key, block: l.file.decode(records), rgbScale: l.rgbScale)
+        l.store(data, for: key)
+        return data
+    }
+
     /// Plan distance to the nearest loaded point (infinite when none is near).
     func distance(from w: Point2D, to c: PointCloud, tolerance tol: Double) -> Double {
         nearestPoint(to: w, in: c, tolerance: tol).map { $0.plan.distance(to: w) } ?? .infinity

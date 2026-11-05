@@ -187,6 +187,8 @@ final class ViewState: ObservableObject {
     @Published var profileExaggeration: Double = 10
     @Published var hoveredStation: Double?
     @Published var sectionStation: Double?
+    /// Half-width of the slab of point cloud points drawn in section views (drawing units).
+    @Published var sectionCloudThickness = 1.0
     @Published var lastMessage: String = "Ready"
     @Published var eventLog: [String] = []
 

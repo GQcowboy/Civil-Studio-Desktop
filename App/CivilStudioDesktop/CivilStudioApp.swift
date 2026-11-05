@@ -157,6 +157,7 @@ struct DrawMenu: View {
             item("Style…", "POINTCLOUDSTYLE")
             item("Crop…", "POINTCLOUDCROP")
             item("Uncrop", "POINTCLOUDUNCROP")
+            item("Create Surface from Point Cloud…", "CREATESURFACEFROMPOINTCLOUD")
             item("Density…", "POINTCLOUDDENSITY")
             item("Reload All", "POINTCLOUDRELOAD")
         }

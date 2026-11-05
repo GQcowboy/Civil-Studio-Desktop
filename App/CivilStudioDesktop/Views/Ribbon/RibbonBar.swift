@@ -417,6 +417,7 @@ struct RibbonBar: View {
                 RibbonButton("Crop", system: "crop") { commands.run("POINTCLOUDCROP") }.disabled(document.project.pointClouds.isEmpty)
                 RibbonButton("Uncrop", system: "crop.rotate") { commands.run("POINTCLOUDUNCROP") }.disabled(document.project.pointClouds.isEmpty)
             }
+            RibbonButton("Create Surface", system: "square.3.layers.3d.down.right", large: true) { commands.run("CREATESURFACEFROMPOINTCLOUD") }.disabled(document.project.pointClouds.isEmpty)
         }
     }
 

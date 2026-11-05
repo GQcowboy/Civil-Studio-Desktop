@@ -217,6 +217,7 @@ struct SheetRouter: View {
         case .attachPointCloud(let url): AttachPointCloudSheet(document: document, commands: commands, url: url)
         case .pointCloudManager: PointCloudManagerSheet(document: document, commands: commands)
         case .pointCloudStyle(let id): PointCloudStyleSheet(document: document, commands: commands, cloudID: id)
+        case .createSurfaceFromPointCloud(let id): CreateSurfaceFromPointCloudSheet(document: document, commands: commands, preselected: id)
         case .superlinesFromObjects: CreateSuperlinesFromObjectsSheet(document: document, viewState: viewState, commands: commands)
         }
     }

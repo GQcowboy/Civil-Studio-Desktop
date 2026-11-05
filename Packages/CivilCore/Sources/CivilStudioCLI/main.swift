@@ -9,7 +9,7 @@ import CivilCore
 ///   civilstudio info <file.civil|file.xml>
 ///   civilstudio export-landxml <file.civil> -o out.xml
 ///   civilstudio export-dxf <file.civil> -o out.dxf [--surfaces]
-///   civilstudio pointcloud-index <in.las|laz> [out.copc.laz]
+///   civilstudio pointcloud-index <in.las|laz|e57|ply|xyz|pts> [out.copc.laz]
 ///   civilstudio pointcloud-info <file.las|laz>
 ///   civilstudio import-dxf <file.dxf> [-o out.civil]
 ///   civilstudio build-sample <file.civil> -o out.civil
@@ -128,9 +128,19 @@ case "convert":
 case "pointcloud-index":
     // pointcloud-index <in.las|laz> [out.copc.laz]: builds the COPC octree the app streams from.
     guard let first = args.first else { fail("pointcloud-index: missing input file") }
-    let input = URL(fileURLWithPath: first)
+    var input = URL(fileURLWithPath: first)
     let output = args.count >= 2 ? URL(fileURLWithPath: args[1]) : input.deletingLastPathComponent().appendingPathComponent(input.deletingPathExtension().lastPathComponent.replacingOccurrences(of: ".copc", with: "") + ".copc.laz")
+    var temp: URL? = nil
+    defer { if let t = temp { try? FileManager.default.removeItem(at: t) } }
     do {
+        if PointCloudConverter.needsConversion(input) {
+            let t = output.deletingLastPathComponent().appendingPathComponent(".convert-\(UUID().uuidString.prefix(6)).las")
+            temp = t
+            let t0 = Date()
+            let cr = try PointCloudConverter.convertToLAS(input, to: t)
+            print(String(format: "converted %@: %llu points%@%@ in %.1f s", input.lastPathComponent, cr.pointCount, cr.hasColor ? " with colour" : "", cr.skipped > 0 ? ", \(cr.skipped) skipped" : "", Date().timeIntervalSince(t0)))
+            input = t
+        }
         let f = try LasFile(url: input)
         print("\(input.lastPathComponent): LAS \(f.header.version) point format \(f.header.pointFormat), \(f.header.pointCount) points, \(f.crsUnit?.rawValue ?? "unknown unit")\(f.isCOPC ? " (already COPC)" : "")")
         let t0 = Date()

@@ -368,6 +368,37 @@ nearest point, MOVE/ROTATE/SCALE change its placement, Node/Nearest snaps
 pick cloud points, and LIST describes it. Units in the file's WKT (US
 survey foot, foot, metre) convert to the drawing's unit automatically.
 
+**Create Surface from Point Cloud** (`CREATESURFACEFROMPOINTCLOUD`, the
+Point Cloud panel, Toolspace or the cloud's properties) builds a TIN the way
+Civil 3D's command does, with the filtering Trimble Business Center adds:
+the cloud is read at the detail a grid spacing needs (fast / normal / full
+resolution) and binned into cells, keeping the lowest point or the point
+nearest the cell centre; the surface uses ground-classified points
+(ASPRS class 2), an **automatic ground filter** (a progressive morphological
+filter, `PointCloud/PointCloudSampler.swift`: opening with windows growing
+to the largest object size drops trees and buildings whose height above
+the opened terrain exceeds a slope-dependent threshold), the lowest points,
+or everything; long hull triangles are trimmed. The result is an ordinary
+static surface with contours, profiles, sections and volumes. A 70 M-point
+survey at a 3 ft grid gives a 64 000-vertex ground surface in about 13 s.
+
+**Sections** through a cloud: with a sample line group selected, the
+section view draws every cloud point inside a slab of adjustable thickness
+around the sample line (scan colours), under the surface lines, so a
+surface can be checked against the raw scan. **Elevation crops**
+(`POINTCLOUDCROP` ▸ Elevation, editable in the properties palette) keep a
+Z band, which with a plan crop makes Civil 3D's 3D crop box.
+
+**Formats**: besides LAS/LAZ/COPC, Attach accepts **E57** (ASTM E2807: the
+XML section, CompressedVector bit-packed fields, scaled integers, floats,
+per-scan poses, colour and intensity limits, spherical coordinates and
+invalid-state flags are handled; every scan goes into one cloud), **PLY**
+(ASCII and binary, any x/y/z, colour, intensity and classification
+properties) and **XYZ/PTS/CSV/TXT** text (space, comma, semicolon or tab
+delimited, optional intensity and RGB, header lines skipped). They convert
+to LAS 1.4 at 1 mm resolution (`PointCloud/PointCloudConverter.swift`) and
+index from there; `civilstudio pointcloud-index` does the same.
+
 ## Pipe networks
 
 Pipe networks work the way you draw them, not the way Civil 3D's structure-to-
@@ -442,7 +473,7 @@ first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@zoom` zooms to the drawing's extents with nothing selected; `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
 `@wheel3d` does the same in the 3D model view; `@surface name` creates a surface from the
 selection; `@cs CODE` ties the drawing to a catalog coordinate system (e.g. `CO83-C`), `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
-(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`); `@wait` lets the UI render before the
+(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment); `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a
 value, `@describe` logs the selected object)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so

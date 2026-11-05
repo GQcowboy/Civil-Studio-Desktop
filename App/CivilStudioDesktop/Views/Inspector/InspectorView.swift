@@ -426,14 +426,32 @@ struct SampleLineGroupEditor: View {
             guard let s = document.surface(sid) else { return nil }
             return (s, ProfileGeometry.section(alignment: geom, surface: document.cache.query(for: s), station: station, leftSwath: g.leftSwath, rightSwath: g.rightSwath, interval: max(0.25, (g.leftSwath + g.rightSwath) / 200)))
         }
-        SectionPlot(sections: sections, left: g.leftSwath, right: g.rightSwath, exaggeration: viewState.profileExaggeration / 5)
+        let cloudPoints: [(Double, Double, Color)] = {
+            guard let (c0, dir) = geom.point(at: station) else { return [] }
+            let right = Vector2D(dx: dir.dy, dy: -dir.dx)
+            let a0 = c0 + right * (-g.leftSwath), b0 = c0 + right * g.rightSwath
+            var out: [(Double, Double, Color)] = []
+            for (c, _) in document.pointClouds.visible() {
+                for pt in document.pointClouds.sectionPoints(in: c, from: a0, to: b0, halfWidth: viewState.sectionCloudThickness / 2) {
+                    let col: Color = c.style.colorMode == .scan ? Color(red: Double(pt.rgb.0) / 255, green: Double(pt.rgb.1) / 255, blue: Double(pt.rgb.2) / 255) : .gray
+                    out.append((-g.leftSwath + pt.offset, pt.z, col))
+                }
+            }
+            return out
+        }()
+        SectionPlot(sections: sections, cloud: cloudPoints, left: g.leftSwath, right: g.rightSwath, exaggeration: viewState.profileExaggeration / 5)
             .frame(height: 160)
+        if !document.project.pointClouds.isEmpty {
+            NumberField(label: "Point cloud slab thickness", value: Binding(get: { viewState.sectionCloudThickness }, set: { viewState.sectionCloudThickness = max(0.05, $0) }), format: "%.2f")
+            Text("\(cloudPoints.count) cloud points within the slab.").font(.caption).foregroundStyle(.secondary)
+        }
         if g.surfaceIDs.isEmpty { Text("No surfaces sampled. Re-create the group with surfaces selected.").font(.caption).foregroundStyle(.secondary) }
     }
 }
 
 struct SectionPlot: View {
     let sections: [(TinSurface, [SectionSample])]
+    var cloud: [(Double, Double, Color)] = []
     let left: Double
     let right: Double
     let exaggeration: Double
@@ -441,7 +459,8 @@ struct SectionPlot: View {
     var body: some View {
         Canvas { ctx, size in
             let all = sections.flatMap { $0.1 }
-            guard let zmin = all.map(\.elevation).min(), let zmax = all.map(\.elevation).max() else {
+            let zs = all.map(\.elevation) + cloud.map { $0.1 }
+            guard let zmin = zs.min(), let zmax = zs.max() else {
                 ctx.draw(Text("No section data at this station").font(.caption).foregroundColor(.secondary), at: CGPoint(x: size.width / 2, y: size.height / 2))
                 return
             }
@@ -456,6 +475,11 @@ struct SectionPlot: View {
             // Centerline.
             let cx = pad + CGFloat(left / span) * w
             ctx.stroke(Path { p in p.move(to: CGPoint(x: cx, y: pad)); p.addLine(to: CGPoint(x: cx, y: pad + h)) }, with: .color(.secondary.opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            // Point cloud slab first, under the surface lines.
+            for (off, z, col) in cloud {
+                let q = pt(SectionSample(offset: off, elevation: z))
+                ctx.fill(Path(CGRect(x: q.x - 0.75, y: q.y - 0.75, width: 1.5, height: 1.5)), with: .color(col))
+            }
             let colors: [Color] = [.green, .blue, .orange, .purple]
             for (i, (s, samples)) in sections.enumerated() {
                 guard let f = samples.first else { continue }

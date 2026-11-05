@@ -198,6 +198,7 @@ struct ToolspaceView: View {
                         Label(c.name + (c.isUnloaded ? "  (unloaded)" : ""), systemImage: "aqi.medium").tag(Selection.pointCloud(c.id))
                             .contextMenu {
                                 Button("Style…") { commands.present(.pointCloudStyle(c.id)) }
+                                Button("Create Surface…") { commands.present(.createSurfaceFromPointCloud(c.id)) }
                                 Button(c.isUnloaded ? "Reload" : "Unload") { commands.setPointCloudUnloaded(c.id, !c.isUnloaded) }
                                 Button("Zoom to") { viewState.selection = .pointCloud(c.id); commands.zoomExtents() }
                                 Divider()

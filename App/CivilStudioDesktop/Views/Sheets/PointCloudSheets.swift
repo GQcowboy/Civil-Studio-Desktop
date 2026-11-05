@@ -23,6 +23,8 @@ struct AttachPointCloudSheet: View {
         var maximum: Point3D
         var fileSize: Int
         var hasColor: Bool
+        var needsConversion = false
+        var formatText: String? = nil
     }
 
     @State private var info: Info?
@@ -47,10 +49,14 @@ struct AttachPointCloudSheet: View {
             Form {
                 if let i = info {
                     Section("File") {
-                        LabeledContent("Points", value: i.pointCount.formatted())
-                        LabeledContent("Format", value: "LAS \(i.version), point format \(i.format)\(i.compressed ? ", LAZ" : "")\(i.isCOPC ? ", COPC octree" : "")\(i.hasColor ? ", RGB" : "")")
-                        LabeledContent("Coordinate system", value: i.crs ?? "none in file")
-                        LabeledContent("Extents", value: String(format: "X %.2f–%.2f  Y %.2f–%.2f  Z %.2f–%.2f", i.minimum.x, i.maximum.x, i.minimum.y, i.maximum.y, i.minimum.z, i.maximum.z))
+                        LabeledContent("Points", value: i.pointCount > 0 ? i.pointCount.formatted() : "unknown until converted")
+                        LabeledContent("Format", value: i.formatText ?? "LAS \(i.version), point format \(i.format)\(i.compressed ? ", LAZ" : "")\(i.isCOPC ? ", COPC octree" : "")\(i.hasColor ? ", RGB" : "")")
+                        if !i.needsConversion {
+                            LabeledContent("Coordinate system", value: i.crs ?? "none in file")
+                            LabeledContent("Extents", value: String(format: "X %.2f–%.2f  Y %.2f–%.2f  Z %.2f–%.2f", i.minimum.x, i.maximum.x, i.minimum.y, i.maximum.y, i.minimum.z, i.maximum.z))
+                        } else {
+                            Text("Converted to LAS (1 mm resolution), then indexed. The file carries no coordinate system; choose the unit below.").font(.caption).foregroundStyle(.secondary)
+                        }
                         LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: Int64(i.fileSize), countStyle: .file))
                     }
                     Section("Attach as") {
@@ -103,6 +109,17 @@ struct AttachPointCloudSheet: View {
         output = commands.defaultCopcURL(for: url)
         let u = url
         DispatchQueue.global(qos: .userInitiated).async {
+            if PointCloudConverter.needsConversion(u) {
+                do {
+                    let pr = try PointCloudConverter.probe(u)
+                    let size = (try? FileManager.default.attributesOfItem(atPath: u.path)[.size] as? Int) ?? 0
+                    let i = Info(pointCount: pr.pointCount ?? 0, version: "", format: 0, compressed: false, isCOPC: false, unit: nil, crs: nil, minimum: Point3D(x: 0, y: 0, z: 0), maximum: Point3D(x: 0, y: 0, z: 0), fileSize: size, hasColor: pr.hasColor, needsConversion: true, formatText: pr.format + (pr.scans > 1 ? ", \(pr.scans) scans" : "") + (pr.hasColor ? ", RGB" : ""))
+                    DispatchQueue.main.async { info = i }
+                } catch {
+                    DispatchQueue.main.async { loadError = error.localizedDescription }
+                }
+                return
+            }
             do {
                 let f = try LasFile(url: u)
                 let i = Info(pointCount: f.header.pointCount, version: f.header.version, format: Int(f.header.pointFormat), compressed: f.header.isCompressed, isCOPC: f.isCOPC, unit: f.crsUnit, crs: f.wkt.flatMap { AttachPointCloudSheet.crsName(fromWKT: $0) }, minimum: f.header.min, maximum: f.header.max, fileSize: f.fileSize, hasColor: f.header.layout.rgbOffset != nil)
@@ -140,10 +157,22 @@ struct AttachPointCloudSheet: View {
         let cancelledFlag = CancelFlag()
         cancelFlag = cancelledFlag
         DispatchQueue.global(qos: .userInitiated).async {
+            var temp: URL? = nil
+            defer { if let t = temp { try? FileManager.default.removeItem(at: t) } }
             do {
-                let f = try LasFile(url: src)
+                var sourceURL = src
+                if PointCloudConverter.needsConversion(src) {
+                    let t = out.deletingLastPathComponent().appendingPathComponent(".\(out.deletingPathExtension().deletingPathExtension().lastPathComponent)-convert-\(UUID().uuidString.prefix(6)).las")
+                    temp = t
+                    DispatchQueue.main.async { phase = "Converting \(src.pathExtension.uppercased())…" }
+                    let cr = try PointCloudConverter.convertToLAS(src, to: t, progress: { fr in DispatchQueue.main.async { fraction = fr * 0.3 } }, isCancelled: { cancelledFlag.value })
+                    if cr.skipped > 0 { DispatchQueue.main.async { document.viewState.log("\(cr.skipped) invalid or unreadable points skipped in \(src.lastPathComponent).") } }
+                    sourceURL = t
+                }
+                let f = try LasFile(url: sourceURL)
+                let convertShare = temp == nil ? 0.0 : 0.3
                 let r = try PointCloudIndexer.build(source: f, to: out, progress: { ph, fr in
-                    DispatchQueue.main.async { phase = "\(ph.rawValue)…"; fraction = fr }
+                    DispatchQueue.main.async { phase = "\(ph.rawValue)…"; fraction = convertShare + fr * (1 - convertShare) }
                 }, isCancelled: { cancelledFlag.value })
                 DispatchQueue.main.async {
                     commands.addPointCloud(PointCloud(name: cloudName, path: out.path, sourcePath: src.path, layer: cloudLayer, unit: unit, coordinateSystem: crs, pointCount: r.pointCount, minimum: r.minimum, maximum: r.maximum))
@@ -371,10 +400,17 @@ struct PointCloudEditor: View {
                         Toggle("Invert", isOn: Binding(get: { crop.inverted }, set: { v in var n = crop; n.inverted = v; commands.updatePointCloudCrop(c.id, n) }))
                         Button(role: .destructive) { commands.removePointCloudCrop(c.id, crop.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
                     }
+                    if crop.minZ != nil || crop.maxZ != nil {
+                        HStack {
+                            NumberField(label: "Min Z", value: Binding(get: { crop.minZ ?? -1e9 }, set: { v in var n = crop; n.minZ = v; commands.updatePointCloudCrop(c.id, n) }))
+                            NumberField(label: "Max Z", value: Binding(get: { crop.maxZ ?? 1e9 }, set: { v in var n = crop; n.maxZ = v; commands.updatePointCloudCrop(c.id, n) }))
+                        }
+                    }
                 }
                 HStack {
                     Button("Crop…") { commands.run("POINTCLOUDCROP") }
                     Button("Remove All") { commands.clearPointCloudCrops(c.id) }.disabled(c.crops.isEmpty)
+                    Button("Create Surface…") { commands.present(.createSurfaceFromPointCloud(c.id)) }
                 }
             }
             Section("Octree") {

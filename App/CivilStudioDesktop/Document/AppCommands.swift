@@ -17,6 +17,7 @@ enum SheetKind: Identifiable {
     case attachPointCloud(URL)
     case pointCloudManager
     case pointCloudStyle(UUID)
+    case createSurfaceFromPointCloud(UUID?)
 
     var id: String {
         switch self {
@@ -58,6 +59,7 @@ enum SheetKind: Identifiable {
         case .attachPointCloud(let u): return "attachPointCloud:\(u.path)"
         case .pointCloudManager: return "pointCloudManager"
         case .pointCloudStyle(let id): return "pointCloudStyle:\(id)"
+        case .createSurfaceFromPointCloud(let id): return "createSurfaceFromPointCloud:\(id?.uuidString ?? "")"
         }
     }
 }
@@ -1023,10 +1025,11 @@ final class AppCommands: ObservableObject {
     func attachPointCloud() {
         let panel = NSOpenPanel()
         panel.title = "Attach Point Cloud"
-        panel.allowedContentTypes = ["las", "laz", "copc"].compactMap { UTType(filenameExtension: $0) } + [.data]
+        panel.allowedContentTypes = PointCloudConverter.supportedExtensions.sorted().compactMap { UTType(filenameExtension: $0) } + [.data, .plainText]
         panel.allowsMultipleSelection = false
+        panel.message = "LAS, LAZ, COPC, E57, PLY or XYZ/PTS/CSV text clouds"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard ["las", "laz"].contains(url.pathExtension.lowercased()) else { vs.log("\(url.lastPathComponent) is not a LAS or LAZ point cloud."); return }
+        guard PointCloudConverter.supportedExtensions.contains(url.pathExtension.lowercased()) else { vs.log("\(url.lastPathComponent) is not a supported point cloud (LAS, LAZ, E57, PLY, XYZ, PTS, CSV)."); return }
         present(.attachPointCloud(url))
     }
 
@@ -1092,6 +1095,14 @@ final class AppCommands: ObservableObject {
         vs.selectedRefs.removeAll { $0 == .pointCloud(id) }
         if vs.selection == .pointCloud(id) { vs.selection = nil }
         vs.log("Point cloud \"\(c.name)\" detached; its file stays at \(c.path).")
+    }
+
+    /// Adds the TIN built by Create Surface from Point Cloud.
+    func addPointCloudSurface(_ s: TinSurface, pointsRead: Int, cells: Int, ground: Int) {
+        document.mutate("Create Surface from Point Cloud") { $0.surfaces.append(s) }
+        vs.selection = .surface(s.id)
+        vs.showContours = true
+        vs.log(String(format: "Surface \"%@\" created from the point cloud: %d points read, %d cells, %d vertices, %d triangles.", s.name, pointsRead, cells, s.vertices.count, s.triangles.count))
     }
 
     func renamePointCloud(_ id: UUID, to name: String) {

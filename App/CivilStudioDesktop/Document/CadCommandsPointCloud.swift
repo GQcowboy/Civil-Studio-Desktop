@@ -44,14 +44,15 @@ final class PointCloudCropCommand: CadCommand {
     static let title = "Crop Point Cloud"
     static let help = "Crops a point cloud: Rectangular, Polygonal or Circular boundary, Invert the last crop, or turn crops ON/OFF"
     private var cloudID: UUID?
-    private enum Stage { case select, option, rect1, rect2, polygon, center, radius }
+    private enum Stage { case select, option, rect1, rect2, polygon, center, radius, zmin, zmax }
     private var stage = Stage.select
     private var pts: [Point2D] = []
     private var initialKind: String?
+    private var zLow = 0.0
 
     private var optionPrompt: CommandStep {
         stage = .option
-        return .prompt(Prompt(message: "Enter crop option", kind: .keyword, options: [PromptOption("R", "Rectangular"), PromptOption("P", "Polygonal"), PromptOption("C", "Circular"), PromptOption("I", "Invert"), PromptOption("ON", "ON"), PromptOption("OFF", "OFF")], defaultValue: "Rectangular"))
+        return .prompt(Prompt(message: "Enter crop option", kind: .keyword, options: [PromptOption("R", "Rectangular"), PromptOption("P", "Polygonal"), PromptOption("C", "Circular"), PromptOption("E", "Elevation"), PromptOption("I", "Invert"), PromptOption("ON", "ON"), PromptOption("OFF", "OFF")], defaultValue: "Rectangular"))
     }
 
     func begin(_ ctx: CommandContext) -> CommandStep {
@@ -68,6 +69,7 @@ final class PointCloudCropCommand: CadCommand {
         switch k {
         case "P": stage = .polygon; pts = []; return .prompt(Prompt(message: "Specify first point of crop polygon", kind: .point(base: nil)))
         case "C": stage = .center; return .prompt(Prompt(message: "Specify center of crop circle", kind: .point(base: nil)))
+        case "E": stage = .zmin; return .prompt(Prompt(message: "Specify minimum elevation to keep", kind: .distance(base: nil)))
         default: stage = .rect1; return .prompt(Prompt(message: "Specify first corner of crop rectangle", kind: .point(base: nil)))
         }
     }
@@ -79,6 +81,12 @@ final class PointCloudCropCommand: CadCommand {
         case (.option, .keyword("R")), (.option, .enter): return kind("R")
         case (.option, .keyword("P")): return kind("P")
         case (.option, .keyword("C")): return kind("C")
+        case (.option, .keyword("E")): return kind("E")
+        case (.zmin, .number(let z)): zLow = z; stage = .zmax; return .prompt(Prompt(message: "Specify maximum elevation to keep", kind: .distance(base: nil)))
+        case (.zmax, .number(let z)):
+            guard let id = cloudID, let c = ctx.project.pointCloud(id: id), let b = c.bounds(drawingUnit: ctx.project.linearUnit) else { return .done }
+            let lo = min(zLow, z), hi = max(zLow, z)
+            add(PointCloudCrop(name: "Elevation", vertices: [Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)], minZ: lo, maxZ: hi), ctx); return .done
         case (.option, .keyword("I")): invert(ctx); return .done
         case (.option, .keyword("ON")): toggle(true, ctx); return .done
         case (.option, .keyword("OFF")): toggle(false, ctx); return .done
@@ -191,6 +199,18 @@ final class PointCloudDensityCommand: CadCommand {
         return .done
     }
     static func format(_ n: Int) -> String { n >= 1_000_000 ? "\(n / 1_000_000) M" : "\(n)" }
+}
+
+final class PointCloudSurfaceCommand: CadCommand {
+    static let names = ["CREATESURFACEFROMPOINTCLOUD", "PCSURFACE", "POINTCLOUDSURFACE"]
+    static let title = "Create Surface from Point Cloud"
+    static let help = "Builds a TIN surface from a point cloud: grid sampling, ground classification or an automatic ground filter"
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        guard !ctx.project.pointClouds.isEmpty else { ctx.error("No point clouds in the drawing. Use POINTCLOUDATTACH first."); return .done }
+        ctx.document.commands.present(.createSurfaceFromPointCloud(pickedCloud(ctx)))
+        return .done
+    }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
 }
 
 final class PointCloudReloadCommand: CadCommand {

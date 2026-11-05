@@ -1,0 +1,11 @@
+@wait
+@zoom
+@wait
+@select pointcloud
+POINTCLOUDCROP
+E
+118
+127
+@wait
+@select pointcloud
+@describe
