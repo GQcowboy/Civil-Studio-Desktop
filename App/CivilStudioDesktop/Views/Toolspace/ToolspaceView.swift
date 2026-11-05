@@ -191,6 +191,26 @@ struct ToolspaceView: View {
                     Label("PDF Underlays (\(p.pdfUnderlays.count))", systemImage: "doc.richtext")
                         .contextMenu { Button("Place PDF…") { commands.attachPdf() } }
                 }
+
+                DisclosureGroup {
+                    if p.pointClouds.isEmpty { Text("No point clouds — Attach Point Cloud… indexes a LAS/LAZ file").foregroundStyle(.secondary).font(.caption) }
+                    ForEach(p.pointClouds) { c in
+                        Label(c.name + (c.isUnloaded ? "  (unloaded)" : ""), systemImage: "aqi.medium").tag(Selection.pointCloud(c.id))
+                            .contextMenu {
+                                Button("Style…") { commands.present(.pointCloudStyle(c.id)) }
+                                Button(c.isUnloaded ? "Reload" : "Unload") { commands.setPointCloudUnloaded(c.id, !c.isUnloaded) }
+                                Button("Zoom to") { viewState.selection = .pointCloud(c.id); commands.zoomExtents() }
+                                Divider()
+                                Button("Detach", role: .destructive) { commands.detachPointCloud(c.id) }
+                            }
+                    }
+                } label: {
+                    Label("Point Clouds (\(p.pointClouds.count))", systemImage: "aqi.medium")
+                        .contextMenu {
+                            Button("Attach Point Cloud…") { commands.attachPointCloud() }
+                            Button("Point Cloud Manager…") { commands.present(.pointCloudManager) }
+                        }
+                }
             }
         }
         .listStyle(.sidebar)
@@ -368,6 +388,7 @@ struct ToolspaceView: View {
                 LabeledContent("Blocks", value: "\(p.namedBlocks.count) (\(p.entities.filter { $0.geometry.isInsert }.count) references)")
                 LabeledContent("External references", value: "\(p.xrefs.count)")
                 LabeledContent("PDF underlays", value: "\(p.pdfUnderlays.count)")
+                LabeledContent("Point clouds", value: "\(p.pointClouds.count) (\(p.pointClouds.reduce(0) { $0 + Int($1.pointCount) }) points)")
                 LabeledContent("Points", value: "\(p.points.count)")
                 LabeledContent("Surfaces", value: "\(p.surfaces.count) (+\(document.derivedSurfaces.count) derived)")
                 LabeledContent("Alignments", value: "\(p.alignments.count)")

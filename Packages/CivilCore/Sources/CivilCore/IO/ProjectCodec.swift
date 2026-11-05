@@ -70,16 +70,17 @@ public enum ProjectCodec {
         public var blocks: Int
         public var xrefs: Int
         public var pdfUnderlays: Int
+        public var pointClouds: Int
 
         public init(_ p: Project, application: String = "Civil Studio Desktop", savedAt: Date = Date()) {
             name = p.name; linearUnit = p.linearUnit; formatVersion = p.formatVersion; self.application = application; self.savedAt = savedAt
             points = p.points.count; surfaces = p.surfaces.count; alignments = p.alignments.count; sites = p.sites.count
             corridors = p.corridors.count; pipeNetworks = p.pipeNetworks.count; entities = p.entities.count
             coordinateSystem = p.geoLocation?.systemCode ?? p.geoLocation?.name
-            blocks = p.blocks.count; xrefs = p.xrefs.count; pdfUnderlays = p.pdfUnderlays.count
+            blocks = p.blocks.count; xrefs = p.xrefs.count; pdfUnderlays = p.pdfUnderlays.count; pointClouds = p.pointClouds.count
         }
 
-        private enum CodingKeys: String, CodingKey { case name, linearUnit, formatVersion, application, savedAt, points, surfaces, alignments, sites, corridors, pipeNetworks, entities, coordinateSystem, blocks, xrefs, pdfUnderlays }
+        private enum CodingKeys: String, CodingKey { case name, linearUnit, formatVersion, application, savedAt, points, surfaces, alignments, sites, corridors, pipeNetworks, entities, coordinateSystem, blocks, xrefs, pdfUnderlays, pointClouds }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -96,6 +97,7 @@ public enum ProjectCodec {
             blocks = try c.decodeIfPresent(Int.self, forKey: .blocks) ?? 0
             xrefs = try c.decodeIfPresent(Int.self, forKey: .xrefs) ?? 0
             pdfUnderlays = try c.decodeIfPresent(Int.self, forKey: .pdfUnderlays) ?? 0
+            pointClouds = try c.decodeIfPresent(Int.self, forKey: .pointClouds) ?? 0
         }
     }
 

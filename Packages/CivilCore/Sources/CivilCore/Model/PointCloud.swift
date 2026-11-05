@@ -1,0 +1,169 @@
+import Foundation
+
+/// How a point cloud is coloured and drawn (Civil 3D's point cloud style:
+/// scan colour, intensity, elevation, classification, single colour).
+public struct PointCloudStyle: Codable, Hashable, Sendable {
+    public enum ColorMode: String, Codable, CaseIterable, Sendable {
+        case scan = "Scan Color"
+        case intensity = "Intensity"
+        case elevation = "Elevation"
+        case classification = "Classification"
+        case single = "Single Color"
+    }
+
+    public var colorMode: ColorMode
+    /// ACI colour for `.single`.
+    public var singleColor: Int
+    /// On-screen point size in pixels.
+    public var pointSize: Double
+    /// Elevation ramp range (nil = the cloud's own Z range).
+    public var elevationMin: Double?
+    public var elevationMax: Double?
+    /// Intensity stretch (nil = measured from the data).
+    public var intensityMin: Double?
+    public var intensityMax: Double?
+    /// Eye-Dome Lighting relief shading in 3D.
+    public var eyeDomeLighting: Bool
+    /// Fraction of the point budget this cloud may use (Civil 3D's density).
+    public var density: Double
+    /// ACI colour per ASPRS classification code; missing codes use `PointCloudStyle.defaultClassificationColors`.
+    public var classificationColors: [Int: Int]
+    /// Classification codes hidden from display.
+    public var hiddenClasses: Set<Int>
+
+    public init(colorMode: ColorMode = .scan, singleColor: Int = 7, pointSize: Double = 2, elevationMin: Double? = nil, elevationMax: Double? = nil, intensityMin: Double? = nil, intensityMax: Double? = nil, eyeDomeLighting: Bool = true, density: Double = 1, classificationColors: [Int: Int] = [:], hiddenClasses: Set<Int> = []) {
+        self.colorMode = colorMode; self.singleColor = singleColor; self.pointSize = pointSize
+        self.elevationMin = elevationMin; self.elevationMax = elevationMax
+        self.intensityMin = intensityMin; self.intensityMax = intensityMax
+        self.eyeDomeLighting = eyeDomeLighting; self.density = density
+        self.classificationColors = classificationColors; self.hiddenClasses = hiddenClasses
+    }
+
+    /// ASPRS LAS classification codes with Civil 3D-like colours (ACI).
+    public static let defaultClassificationColors: [Int: Int] = [
+        0: 8, 1: 9, 2: 32, 3: 94, 4: 3, 5: 92, 6: 1, 7: 6, 8: 8, 9: 5, 10: 2, 11: 8, 12: 8, 13: 40, 14: 140, 15: 142, 16: 150, 17: 2, 18: 6,
+    ]
+    public static let classificationNames: [Int: String] = [
+        0: "Created, never classified", 1: "Unclassified", 2: "Ground", 3: "Low vegetation", 4: "Medium vegetation", 5: "High vegetation", 6: "Building", 7: "Low point (noise)", 8: "Reserved", 9: "Water", 10: "Rail", 11: "Road surface", 12: "Reserved", 13: "Wire – guard", 14: "Wire – conductor", 15: "Transmission tower", 16: "Wire-structure connector", 17: "Bridge deck", 18: "High noise",
+    ]
+
+    public func color(forClass c: Int) -> Int { classificationColors[c] ?? PointCloudStyle.defaultClassificationColors[c] ?? 7 }
+}
+
+/// A plan-view crop (Civil 3D's POINTCLOUDCROP rectangular/polygonal/circular):
+/// only points inside (or, inverted, outside) the polygon are shown.
+public struct PointCloudCrop: Identifiable, Codable, Hashable, Sendable {
+    public var id: UUID
+    public var name: String
+    /// Drawing-space polygon.
+    public var vertices: [Point2D]
+    public var inverted: Bool
+    public var isEnabled: Bool
+    /// Optional elevation limits (drawing units) for a 3D crop box.
+    public var minZ: Double?
+    public var maxZ: Double?
+
+    public init(id: UUID = UUID(), name: String = "Crop", vertices: [Point2D], inverted: Bool = false, isEnabled: Bool = true, minZ: Double? = nil, maxZ: Double? = nil) {
+        self.id = id; self.name = name; self.vertices = vertices; self.inverted = inverted; self.isEnabled = isEnabled; self.minZ = minZ; self.maxZ = maxZ
+    }
+
+    public var bounds: Bounds2D? { Bounds2D(points: vertices) }
+}
+
+/// A point cloud attached to the drawing (Civil 3D's `AeccDbPointCloud` over a
+/// ReCap scan). The points live in a COPC file next to the drawing; the drawing
+/// stores where the file is, how it is placed and how it is styled.
+public struct PointCloud: Identifiable, Codable, Hashable, Sendable {
+    public var id: UUID
+    public var name: String
+    /// Path of the indexed COPC file (absolute, or relative to the drawing when `isRelative`).
+    public var path: String
+    public var isRelative: Bool
+    /// The file the cloud was indexed from, for information.
+    public var sourcePath: String?
+    /// Layer the cloud sits on.
+    public var layer: String
+    /// Placement in drawing space (insertion point, scale, rotation) applied after the unit conversion.
+    public var placement: BlockPlacement
+    /// Linear unit of the file's coordinates; nil = the drawing's unit.
+    public var unit: LinearUnit?
+    /// Coordinate system name from the file's WKT, for information.
+    public var coordinateSystem: String?
+    public var pointCount: UInt64
+    /// Extents in file coordinates.
+    public var minimum: Point3D
+    public var maximum: Point3D
+    public var style: PointCloudStyle
+    public var crops: [PointCloudCrop]
+    /// Unloaded clouds keep their record but draw nothing.
+    public var isUnloaded: Bool
+    public var description: String
+
+    public init(id: UUID = UUID(), name: String, path: String, isRelative: Bool = false, sourcePath: String? = nil, layer: String = "0", placement: BlockPlacement = BlockPlacement(position: .zero), unit: LinearUnit? = nil, coordinateSystem: String? = nil, pointCount: UInt64 = 0, minimum: Point3D = Point3D(x: 0, y: 0, z: 0), maximum: Point3D = Point3D(x: 0, y: 0, z: 0), style: PointCloudStyle = PointCloudStyle(), crops: [PointCloudCrop] = [], isUnloaded: Bool = false, description: String = "") {
+        self.id = id; self.name = name; self.path = path; self.isRelative = isRelative; self.sourcePath = sourcePath
+        self.layer = layer; self.placement = placement; self.unit = unit; self.coordinateSystem = coordinateSystem
+        self.pointCount = pointCount; self.minimum = minimum; self.maximum = maximum
+        self.style = style; self.crops = crops; self.isUnloaded = isUnloaded; self.description = description
+    }
+
+    /// The COPC file, given the drawing's URL (for relative paths).
+    public func fileURL(hostURL: URL?) -> URL? {
+        if !isRelative, path.hasPrefix("/") { return URL(fileURLWithPath: path) }
+        guard let host = hostURL else { return path.hasPrefix("/") ? URL(fileURLWithPath: path) : nil }
+        return URL(fileURLWithPath: path, relativeTo: host.deletingLastPathComponent()).standardizedFileURL
+    }
+
+    /// File unit → drawing unit factor.
+    public func unitScale(drawingUnit: LinearUnit) -> Double {
+        guard let u = unit, u != drawingUnit else { return 1 }
+        return u.metersPerUnit / drawingUnit.metersPerUnit
+    }
+
+    /// File space → drawing space (plan).
+    public func transform(drawingUnit: LinearUnit) -> Transform2D {
+        Transform2D.scaling(unitScale(drawingUnit: drawingUnit), about: .zero).concatenated(placement.transform(basePoint: .zero))
+    }
+
+    /// Drawing-space point of a file-space point.
+    public func toDrawing(_ p: Point3D, drawingUnit: LinearUnit) -> Point3D {
+        let s = unitScale(drawingUnit: drawingUnit)
+        let q = placement.transform(basePoint: .zero).apply(Point2D(x: p.x * s, y: p.y * s))
+        return Point3D(x: q.x, y: q.y, z: p.z * s)
+    }
+
+    /// File-space point of a drawing-space point.
+    public func toFile(_ p: Point3D, drawingUnit: LinearUnit) -> Point3D {
+        let s = unitScale(drawingUnit: drawingUnit)
+        let q = (placement.transform(basePoint: .zero).inverted ?? Transform2D.identity).apply(Point2D(x: p.x, y: p.y))
+        return Point3D(x: q.x / s, y: q.y / s, z: p.z / s)
+    }
+
+    /// Plan extents in drawing space.
+    public func bounds(drawingUnit: LinearUnit) -> Bounds2D? {
+        let corners = [Point3D(x: minimum.x, y: minimum.y, z: 0), Point3D(x: maximum.x, y: minimum.y, z: 0), Point3D(x: maximum.x, y: maximum.y, z: 0), Point3D(x: minimum.x, y: maximum.y, z: 0)]
+        return Bounds2D(points: corners.map { toDrawing($0, drawingUnit: drawingUnit).plan })
+    }
+
+    /// Elevation range in drawing units.
+    public func elevationRange(drawingUnit: LinearUnit) -> ClosedRange<Double> {
+        let s = unitScale(drawingUnit: drawingUnit)
+        return (minimum.z * s)...(Swift.max(minimum.z * s, maximum.z * s))
+    }
+
+    public func applying(_ t: Transform2D) -> PointCloud {
+        var c = self
+        c.placement = placement.applying(t)
+        return c
+    }
+
+    /// True when the drawing-space point passes every enabled crop.
+    public func passesCrops(_ p: Point3D) -> Bool {
+        for crop in crops where crop.isEnabled && crop.vertices.count >= 3 {
+            let inside = PolygonGeometry.contains(crop.vertices, p.plan)
+            if inside == crop.inverted { return false }
+            if let z = crop.minZ, p.z < z { return false }
+            if let z = crop.maxZ, p.z > z { return false }
+        }
+        return true
+    }
+}

@@ -9,8 +9,17 @@ let package = Package(
         .executable(name: "civilstudio", targets: ["CivilStudioCLI"]),
     ],
     targets: [
-        .target(name: "CivilCore", path: "Sources/CivilCore"),
+        // laz-perf (Apache-2.0): LAZ point compression used by the LAS/COPC reader and writer.
+        .target(
+            name: "LazPerf",
+            path: "Sources/LazPerf",
+            exclude: ["LICENSE"],
+            publicHeadersPath: "include",
+            cxxSettings: [.headerSearchPath(".")]
+        ),
+        .target(name: "CivilCore", dependencies: ["LazPerf"], path: "Sources/CivilCore"),
         .executableTarget(name: "CivilStudioCLI", dependencies: ["CivilCore"], path: "Sources/CivilStudioCLI"),
         .testTarget(name: "CivilCoreTests", dependencies: ["CivilCore"], path: "Tests/CivilCoreTests"),
-    ]
+    ],
+    cxxLanguageStandard: .cxx17
 )

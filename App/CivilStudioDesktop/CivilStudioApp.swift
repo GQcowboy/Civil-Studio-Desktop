@@ -151,6 +151,15 @@ struct DrawMenu: View {
             item("Place PDF…", "PDFATTACH")
             Button("Re-place Selected PDF…") { document?.commands.replaceSelectedPdf() }.disabled(document == nil)
         }
+        Menu("Point Cloud") {
+            item("Attach Point Cloud…", "POINTCLOUDATTACH")
+            item("Point Cloud Manager…", "POINTCLOUDMANAGER")
+            item("Style…", "POINTCLOUDSTYLE")
+            item("Crop…", "POINTCLOUDCROP")
+            item("Uncrop", "POINTCLOUDUNCROP")
+            item("Density…", "POINTCLOUDDENSITY")
+            item("Reload All", "POINTCLOUDRELOAD")
+        }
         Menu("External Reference") {
             item("Attach…", "XATTACH")
             item("External References…", "XREF")

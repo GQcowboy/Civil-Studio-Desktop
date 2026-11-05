@@ -61,6 +61,26 @@ enum SnapshotSupport {
                     document.commands.addPdfUnderlay(PdfUnderlay(name: url.deletingPathExtension().lastPathComponent, path: url.path, pageIndex: Int(nums[0]), pageWidth: Double(size.width), pageHeight: Double(size.height), pagePoints: [Point2D(x: nums[1], y: nums[2]), Point2D(x: nums[3], y: nums[4])], worldPoints: [Point2D(x: nums[5], y: nums[6]), Point2D(x: nums[7], y: nums[8])], layer: document.project.currentLayer))
                 }
             }
+            // CIVILSTUDIO_SNAPSHOT_POINTCLOUD=path[,x,y] attaches a point cloud before the script runs.
+            // A LAS/LAZ that is not COPC is indexed first (to <name>.copc.laz next to it, reused when present).
+            if let spec = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_POINTCLOUD"] {
+                let parts = spec.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
+                if let path = parts.first {
+                    let nums = parts.dropFirst().compactMap { Double($0) }
+                    var url = URL(fileURLWithPath: path)
+                    do {
+                        var f = try LasFile(url: url)
+                        if !f.isCOPC {
+                            let out = url.deletingLastPathComponent().appendingPathComponent(url.deletingPathExtension().lastPathComponent + ".copc.laz")
+                            if !FileManager.default.fileExists(atPath: out.path) { _ = try PointCloudIndexer.build(source: f, to: out) }
+                            url = out; f = try LasFile(url: out)
+                        }
+                        var c = PointCloud(name: url.deletingPathExtension().deletingPathExtension().lastPathComponent, path: url.path, sourcePath: path, layer: document.project.currentLayer, unit: f.crsUnit, coordinateSystem: f.wkt.flatMap { AttachPointCloudSheet.crsName(fromWKT: $0) }, pointCount: f.header.pointCount, minimum: f.header.min, maximum: f.header.max)
+                        if nums.count >= 2 { c.placement.position = Point2D(x: nums[0], y: nums[1]) }
+                        document.commands.addPointCloud(c)
+                    } catch { document.engine.log("snapshot: point cloud \(path) failed: \(error.localizedDescription)") }
+                }
+            }
             // CIVILSTUDIO_SNAPSHOT_SCRIPT: a file of command-line entries, one per
             // line, fed through the command engine (blank line = Return).
             if let script = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SCRIPT"], let text = try? String(contentsOfFile: script, encoding: .utf8) {
@@ -210,6 +230,7 @@ enum SnapshotSupport {
                     if line.hasPrefix("@select ") {
                         if line.hasSuffix(" xref"), let x = document.project.xrefs.first { document.viewState.selectedRefs = [.xref(x.id)]; continue }
                         if line.hasSuffix(" pdf"), let u = document.project.pdfUnderlays.first { document.viewState.selectedRefs = [.pdf(u.id)]; continue }
+                        if line.hasSuffix(" pointcloud"), let c = document.project.pointClouds.first { document.viewState.selectedRefs = [.pointCloud(c.id)]; continue }
                         document.viewState.selectedRefs = CommandSupport.refs(in: Bounds2D(minX: -1e12, minY: -1e12, maxX: 1e12, maxY: 1e12), crossing: true, document)
                         continue
                     }
@@ -238,6 +259,7 @@ enum SnapshotSupport {
             case "block": if let b = p.namedBlocks.first { document.viewState.selectedRefs = []; document.viewState.selection = .block(b.id) }
             case "xref": if let x = p.xrefs.first { document.viewState.selectedRefs = [.xref(x.id)] }
             case "pdf": if let u = p.pdfUnderlays.first { document.viewState.selectedRefs = [.pdf(u.id)] }
+            case "pointcloud": if let c = p.pointClouds.first { document.viewState.selectedRefs = [.pointCloud(c.id)] }
             case "superline": if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.viewState.selection = .featureLine(site: s.id, line: fl.id) }
             default: break
             }
@@ -267,6 +289,9 @@ enum SnapshotSupport {
             case "xrefManager": document.commands.present(.xrefManager)
             case "placePdf": if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_PDF"]?.split(separator: ",").first { document.commands.present(.placePdf(URL(fileURLWithPath: String(path)), p.pdfUnderlays.first?.id)) }
             case "attachXref": if let x = p.xrefs.first, let u = document.xrefs.resolved(x).url { document.commands.present(.attachXref(u, .attach)) }
+            case "pointCloudManager": document.commands.present(.pointCloudManager)
+            case "pointCloudStyle": if let c = p.pointClouds.first { document.commands.present(.pointCloudStyle(c.id)) }
+            case "attachPointCloud": if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_POINTCLOUD"]?.split(separator: ",").first { document.commands.present(.attachPointCloud(URL(fileURLWithPath: String(path)))) }
             default: break
             }
             // CIVILSTUDIO_SNAPSHOT_SIZE=WxH resizes the document window first.
@@ -304,7 +329,7 @@ enum SnapshotSupport {
                 for s in scnViews {
                     var f = s.convert(s.bounds, to: view)
                     if view.isFlipped { f.origin.y = view.bounds.height - f.origin.y - f.height }
-                    s.snapshot().draw(in: f)
+                    ((s as? ModelSCNView)?.offscreenSnapshot() ?? s.snapshot()).draw(in: f)
                 }
                 return true
             }

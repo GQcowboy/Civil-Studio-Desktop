@@ -407,10 +407,24 @@ struct RibbonBar: View {
         }
     }
 
+    /// Insert ▸ Point Cloud (Civil 3D's Point Cloud panel: attach, manager, style, crop).
+    @ViewBuilder private var pointCloudPanel: some View {
+        RibbonPanel("Point Cloud") {
+            RibbonButton("Attach", system: "aqi.medium", large: true) { commands.attachPointCloud() }
+            RibbonButton("Point Cloud Manager", system: "list.bullet.rectangle", large: true) { commands.present(.pointCloudManager) }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Style", system: "paintpalette") { commands.run("POINTCLOUDSTYLE") }.disabled(document.project.pointClouds.isEmpty)
+                RibbonButton("Crop", system: "crop") { commands.run("POINTCLOUDCROP") }.disabled(document.project.pointClouds.isEmpty)
+                RibbonButton("Uncrop", system: "crop.rotate") { commands.run("POINTCLOUDUNCROP") }.disabled(document.project.pointClouds.isEmpty)
+            }
+        }
+    }
+
     @ViewBuilder private var insertPanels: some View {
         blockPanel
         referencePanel
         pdfPanel
+        pointCloudPanel
         RibbonPanel("Import") {
             RibbonButton("LandXML", system: "doc.badge.arrow.up", large: true) { commands.importLandXML() }
             RibbonButton("Points from File", system: "square.and.arrow.down", large: true) { commands.importPoints() }

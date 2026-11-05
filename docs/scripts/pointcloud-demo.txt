@@ -1,0 +1,15 @@
+# Point cloud demo (run with CIVILSTUDIO_SNAPSHOT_POINTCLOUD=<file.copc.laz> on a
+# US-foot drawing): the AGHS survey cloud is attached first; then a
+# rectangular crop is applied, the cloud is selected and described.
+@wait
+@zoom
+@wait
+@select pointcloud
+@describe
+POINTCLOUDCROP
+R
+5790900,2236700
+5791300,2237200
+@wait
+@select pointcloud
+@describe

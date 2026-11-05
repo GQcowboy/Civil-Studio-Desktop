@@ -321,6 +321,53 @@ control-point grips refit the sheet and the centre grip moves it;
 MOVE/ROTATE/SCALE carry the control points along; the frame corners and
 control points are snappable. Drawing format 7 adds `pdfUnderlays`.
 
+## Point clouds
+
+Insert ▸ Point Cloud ▸ **Attach** (`POINTCLOUDATTACH`) attaches a LAS, LAZ
+or COPC survey/LiDAR/photogrammetry cloud the way Civil 3D's Point Cloud
+panel does, without a separate ReCap step: the Attach Point Cloud sheet
+shows the file's points, format, coordinate system and detected unit, and
+indexes the file once into a **COPC** octree (`<name>.copc.laz` next to the
+drawing). COPC is a standard LAZ 1.4 file whose chunks are octree nodes, so
+the indexed file is also a lossless archive any GIS tool (QGIS, PDAL,
+CloudCompare, LAStools) can read; a file that is already COPC is attached
+in place. The drawing stores only a reference (`Model/PointCloud.swift`:
+file path, unit, placement, style, crops; format 8), like an xref.
+
+The indexer (`PointCloud/PointCloudIndexer.swift`) follows PotreeConverter
+2.0: a counting grid, octree-aligned chunks of a few million points, local
+octrees built in parallel with 10 000-point leaves and parents that keep
+the point nearest each cell centre of a 128³ grid taken from their
+children, then a merge of the chunk roots. Every point lives in exactly one
+node; nothing is thinned away. LAZ compression comes from a vendored copy
+of [laz-perf](https://github.com/hobuinc/laz-perf) (Apache-2.0,
+`Packages/CivilCore/Sources/LazPerf`). A 70-million-point drone survey
+indexes in about 8 s on an M-series Mac (`civilstudio pointcloud-index`
+from the CLI does the same).
+
+Rendering (`Render/PointCloudRenderer.swift`) is a Metal pass shared by
+both views: each frame it walks the octree front to back by projected
+size, stops at a **point budget** (Point Cloud Manager, 1–20 M points,
+default 5 M), streams the missing nodes in the background from the
+memory-mapped file, and shades with **Eye-Dome Lighting** so bare LiDAR
+reads as relief. Points reach the GPU as the file's integer coordinates and
+are placed relative to their node, so state-plane coordinates render
+without jitter. In the 3D view the pass is composited into SceneKit's frame
+with depth, so surfaces, pipes and the cloud occlude each other; the plan
+view renders the visible window top-down into an image under the drawing.
+Shaders compile at run time, so no Metal toolchain is needed to build.
+
+Point Cloud Manager (`POINTCLOUDMANAGER`) lists clouds with status, unload/
+reload, detach and the budget; **Style** (`POINTCLOUDSTYLE`) colours by scan
+colour, intensity, elevation ramp, classification (ASPRS codes with Civil
+3D-like colours, classes can be hidden) or a single colour, sets point size,
+lighting and density (`POINTCLOUDDENSITY`); **Crop** (`POINTCLOUDCROP`)
+applies rectangular, polygonal or circular boundaries (invert, on/off) and
+**Uncrop** removes them. A cloud is one selectable object: it selects by its
+nearest point, MOVE/ROTATE/SCALE change its placement, Node/Nearest snaps
+pick cloud points, and LIST describes it. Units in the file's WKT (US
+survey foot, foot, metre) convert to the drawing's unit automatically.
+
 ## Pipe networks
 
 Pipe networks work the way you draw them, not the way Civil 3D's structure-to-
@@ -386,7 +433,7 @@ BIM tools arrive as runs, pipe types and structure parts in the catalogs.
 ## Headless UI check
 
 Set `CIVILSTUDIO_SNAPSHOT=/path/out.png` (and optionally
-`CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe|structure|entity|entities|insert|block|xref|pdf`,
+`CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe|structure|entity|entities|insert|block|xref|pdf|pointcloud`,
 `CIVILSTUDIO_SNAPSHOT_LAYOUT=plan|planAndModel|model`, `CIVILSTUDIO_SNAPSHOT_TAB=home|view|…`,
 `CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings|pipeRunElevations|pipeCatalog|structureCatalog|takeoff|createSurface|createPointGroup|descriptionKeys|setLocation` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_TOOLSPACE=settings`, `CIVILSTUDIO_SNAPSHOT_IMPORT=file.xml|.dxf|.ifc`, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
 document path; it renders the window (compositing the SceneKit view) to the
@@ -395,7 +442,7 @@ first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@zoom` zooms to the drawing's extents with nothing selected; `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
 `@wheel3d` does the same in the 3D model view; `@surface name` creates a surface from the
 selection; `@cs CODE` ties the drawing to a catalog coordinate system (e.g. `CO83-C`), `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
-(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it); `@wait` lets the UI render before the
+(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`); `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a
 value, `@describe` logs the selected object)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so

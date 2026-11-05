@@ -72,6 +72,7 @@ final class XrefCache: ObservableObject {
     /// Extents of the host drawing and its references.
     var bounds: Bounds2D? {
         var b = Bounds2D.union(document.project.bounds, document.project.pdfBounds)
+        b = Bounds2D.union(b, document.project.pointCloudBounds)
         for r in visible() { b = Bounds2D.union(b, r.bounds) }
         return b
     }

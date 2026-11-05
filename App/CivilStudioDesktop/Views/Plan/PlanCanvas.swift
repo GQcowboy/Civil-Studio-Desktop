@@ -127,6 +127,7 @@ final class PlanNSView: NSView {
         doc.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
         doc.viewState.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
         doc.engine.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
+        doc.pointClouds.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
         ThemeStore.shared.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
     }
 
@@ -177,6 +178,7 @@ final class PlanNSView: NSView {
         case .block(let id): return doc.project.block(id: id)?.bounds?.expanded(by: 5)
         case .xref(let id): return doc.project.xref(id: id).flatMap { doc.xrefs.resolved($0).bounds }?.expanded(by: 5)
         case .pdfUnderlay(let id): return doc.project.pdfUnderlay(id: id)?.bounds?.expanded(by: 5)
+        case .pointCloud(let id): return doc.project.pointCloud(id: id)?.bounds(drawingUnit: doc.project.linearUnit)?.expanded(by: 5)
         }
     }
 
@@ -243,6 +245,7 @@ final class PlanNSView: NSView {
         drawBackgroundMap(ctx, project)
         drawPdfUnderlays(ctx, doc)
         drawGrid(ctx)
+        drawPointClouds(ctx, doc)
         drawXrefs(ctx, doc)
 
         for s in project.surfaces {
@@ -443,6 +446,55 @@ final class PlanNSView: NSView {
                 if isSel { ctx.setLineDash(phase: 0, lengths: [6, 4]) }
                 ctx.move(to: toView(corners[0])); for c in corners.dropFirst() { ctx.addLine(to: toView(c)) }; ctx.closePath(); ctx.strokePath()
                 ctx.setLineDash(phase: 0, lengths: [])
+            }
+        }
+    }
+
+    /// Point clouds under the host content: the Metal renderer draws the
+    /// visible window top-down into an image (budgeted octree nodes, EDL).
+    var lastPointCloudStats = PointCloudRenderStats()
+    private func drawPointClouds(_ ctx: CGContext, _ doc: ProjectDocument) {
+        let project = doc.project
+        guard !project.pointClouds.isEmpty else { return }
+        let unit = project.linearUnit
+        let vis = visibleWorld
+        let selected = Set(doc.viewState.selectedRefs.compactMap { r -> UUID? in if case .pointCloud(let id) = r { return id } else { return nil } })
+        let onScreen = doc.pointClouds.visible().filter { c, _ in
+            guard let b = c.bounds(drawingUnit: unit) else { return false }
+            return b.maxX >= vis.minX && b.minX <= vis.maxX && b.maxY >= vis.minY && b.minY <= vis.maxY
+        }
+        if !onScreen.isEmpty, let renderer = PointCloudRenderer.default {
+            let share = PointCloudSettings.budget / 2 / max(onScreen.count, 1)
+            let specs = onScreen.map { PointCloudDrawSpec(cloud: $0.0, loaded: $0.1, drawingUnit: unit, budget: Int(Double(share) * max(0.01, $0.0.style.density))) }
+            var zlo = Double.infinity, zhi = -Double.infinity
+            for (c, _) in onScreen { let r = c.elevationRange(drawingUnit: unit); zlo = min(zlo, r.lowerBound); zhi = max(zhi, r.upperBound) }
+            let backing = window?.backingScaleFactor ?? 2
+            let px = SIMD2(Int(bounds.width * backing), Int(bounds.height * backing))
+            let t0 = CFAbsoluteTimeGetCurrent()
+            if let (img, stats) = renderer.planImage(specs, window: vis, pixels: px, zRange: zlo...max(zhi, zlo + 1), cache: doc.pointClouds, classColor: PointCloudColors.aci) {
+                if ProcessInfo.processInfo.environment["CIVILSTUDIO_PC_TIMING"] != nil { FileHandle.standardError.write(String(format: "pc plan: %.1f ms, %d nodes (%d pending), %d points, %dx%d\n", (CFAbsoluteTimeGetCurrent() - t0) * 1000, stats.nodesDrawn, stats.nodesPending, stats.pointsDrawn, px.x, px.y).data(using: .utf8)!) }
+                ctx.saveGState()
+                ctx.interpolationQuality = .none
+                ctx.draw(img, in: bounds)
+                ctx.restoreGState()
+                lastPointCloudStats = stats
+            }
+        }
+        // Frames: missing/unloaded clouds in red, the selection dashed blue.
+        let visible = project.visibleLayerNames
+        for c in project.pointClouds where visible.contains(c.layer.lowercased()) {
+            guard let b = c.bounds(drawingUnit: unit) else { continue }
+            let corners = [Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)]
+            let st = doc.pointClouds.status(of: c)
+            let isSel = selected.contains(c.id)
+            guard isSel || st.loaded == nil else { continue }
+            ctx.setStrokeColor((isSel ? NSColor.systemBlue : NSColor.systemRed.withAlphaComponent(0.8)).cgColor)
+            ctx.setLineWidth(isSel ? 1.5 : 1)
+            ctx.setLineDash(phase: 0, lengths: [6, 4])
+            ctx.move(to: toView(corners[0])); for q in corners.dropFirst() { ctx.addLine(to: toView(q)) }; ctx.closePath(); ctx.strokePath()
+            ctx.setLineDash(phase: 0, lengths: [])
+            if st.loaded == nil {
+                NSAttributedString(string: "\(c.name): \(st.text)", attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.systemRed]).draw(at: toView(corners[3]))
             }
         }
     }
@@ -715,6 +767,8 @@ final class PlanNSView: NSView {
                     for (i, q) in u.worldPoints.enumerated() { out.append(Grip(ref: r, kind: .vertex(i), point: q)) }
                     if let b = u.bounds { out.append(Grip(ref: r, kind: .move, point: b.center)) }
                 }
+            case .pointCloud(let id):
+                if let c = p.pointCloud(id: id), let b = c.bounds(drawingUnit: p.linearUnit) { out.append(Grip(ref: r, kind: .move, point: b.center)) }
             }
         }
         return out
@@ -876,6 +930,8 @@ final class PlanNSView: NSView {
                 guard let i = proj.pdfUnderlayIndex(id) else { return }
                 if case .vertex(let k) = g.kind, k < proj.pdfUnderlays[i].worldPoints.count { proj.pdfUnderlays[i].worldPoints[k] = p }
                 else { proj.pdfUnderlays[i] = proj.pdfUnderlays[i].applying(.translation(p - g.point)) }
+            case .pointCloud(let id):
+                proj.transformPointClouds([id], by: .translation(p - g.point))
             }
         }
     }

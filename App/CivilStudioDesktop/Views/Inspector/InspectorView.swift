@@ -47,6 +47,8 @@ struct InspectorView: View {
             if let i = document.project.xrefIndex(id) { XrefEditor(document: document, commands: commands, index: i) }
         case .pdfUnderlay(let id):
             if let i = document.project.pdfUnderlayIndex(id) { PdfUnderlayEditor(document: document, commands: commands, index: i) }
+        case .pointCloud(let id):
+            if let i = document.project.pointCloudIndex(id) { PointCloudEditor(document: document, commands: commands, index: i) }
         case .point(let id):
             if let i = document.project.points.firstIndex(where: { $0.id == id }) { PointEditor(document: document, index: i) }
         case .pointGroup(let id):

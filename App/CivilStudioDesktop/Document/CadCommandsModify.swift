@@ -913,6 +913,8 @@ final class StretchCommand: SelectionCommandBase, CadCommand {
                     if let x = p.xref(id: id), self.inside(x.placement.position) { p.transformXrefs([id], by: .translation(v)) }
                 case .pdf(let id):
                     if let i = p.pdfUnderlayIndex(id) { p.pdfUnderlays[i].worldPoints = p.pdfUnderlays[i].worldPoints.map { self.inside($0) ? $0 + v : $0 } }
+                case .pointCloud(let id):
+                    if let c = p.pointCloud(id: id), self.inside(c.placement.position) { p.transformPointClouds([id], by: .translation(v)) }
                 }
             }
         }

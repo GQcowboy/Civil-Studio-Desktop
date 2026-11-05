@@ -30,7 +30,22 @@ struct ModelView3D: NSViewRepresentable {
 }
 
 final class ModelSCNView: SCNView {
-    weak var document: ProjectDocument?
+    weak var document: ProjectDocument? {
+        didSet {
+            cloudCancellable = document?.pointClouds.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }
+        }
+    }
+    // Point cloud state shared with the SceneKit render thread (see ModelView3D+PointClouds).
+    let cloudLock = NSLock()
+    var cloudSpecs: [PointCloudDrawSpec] = []
+    var cloudOrigin = Point3D(x: 0, y: 0, z: 0)
+    var cloudExaggeration = 1.0
+    var cloudViewportPixels = SIMD2<Int>(0, 0)
+    var pendingCloudOutput: PointCloudRenderer.Output?
+    var lastCloudStats = PointCloudRenderStats()
+    var cloudDiagnosticsCount = 0
+    var cloudDumped = false
+    private var cloudCancellable: AnyCancellable?
     var lastZoomRequest = 0
     private var fingerprint = 0
     private var origin = Point3D(x: 0, y: 0, z: 0)
@@ -77,6 +92,8 @@ final class ModelSCNView: SCNView {
         autoenablesDefaultLighting = false
         antialiasingMode = .multisampling4X
         pointOfView = cameraNode
+        usesReverseZ = false
+        delegate = self
         updateCamera()
     }
 
@@ -213,6 +230,8 @@ final class ModelSCNView: SCNView {
 
     override func layout() {
         super.layout()
+        let px = convertToBacking(bounds).size
+        cloudLock.lock(); cloudViewportPixels = SIMD2(Int(px.width.rounded()), Int(px.height.rounded())); cloudLock.unlock()
         if !framedForSize, bounds.width > 0, fingerprint != 0 { framedForSize = true; frameAll() }
     }
     private var framedForSize = false
@@ -239,12 +258,19 @@ final class ModelSCNView: SCNView {
         guard let b = doc.xrefs.bounds else { return }
         var zs: [Double] = []
         for s in project.surfaces { if let r = s.elevationRange { zs.append(r.lowerBound); zs.append(r.upperBound) } }
+        for c in project.pointClouds where !c.isUnloaded && project.isLayerVisible(c.layer) { let r = c.elevationRange(drawingUnit: project.linearUnit); zs.append(r.lowerBound); zs.append(r.upperBound) }
         if zs.isEmpty { zs = project.points.map(\.location.z) }
         let zmid = zs.isEmpty ? 0 : (zs.min()! + zs.max()!) / 2
         origin = Point3D(x: b.center.x, y: b.center.y, z: zmid)
         extent = max(b.width, b.height)
         let ex = vs.exaggeration3D
         let zlo = zs.min() ?? 0, zhi = zs.max() ?? 1
+        let clouds = doc.pointClouds.visible()
+        let share = PointCloudSettings.budget / max(clouds.count, 1)
+        cloudLock.lock()
+        cloudSpecs = clouds.map { PointCloudDrawSpec(cloud: $0.0, loaded: $0.1, drawingUnit: project.linearUnit, budget: Int(Double(share) * max(0.01, $0.0.style.density))) }
+        cloudOrigin = origin; cloudExaggeration = ex
+        cloudLock.unlock()
 
         addContent(project, into: root, doc: doc, vs: vs, ex: ex, zlo: zlo, zhi: zhi, zmid: zmid, isReference: false)
         for r in doc.xrefs.visible() {

@@ -1,0 +1,290 @@
+import Foundation
+import AppKit
+import Combine
+import Metal
+import CivilCore
+
+/// Opens the COPC files behind the drawing's point clouds, decodes octree
+/// nodes on demand in the background, keeps decoded nodes (and their GPU
+/// buffers) in a bounded LRU cache, and tells the views when new data arrives.
+final class PointCloudCache: ObservableObject {
+    unowned let document: ProjectDocument
+
+    /// Decoded node: file-space integer coordinates plus packed attributes
+    /// (rgba8, intensity u16, classification u8, pad), 20 bytes per point.
+    final class NodeData {
+        let key: VoxelKey
+        let count: Int
+        let positions: [Int32]
+        let attributes: [UInt8]
+        var lastUse: UInt64 = 0
+        private var gpu: (MTLBuffer, MTLBuffer)?
+        private let lock = NSLock()
+
+        init(key: VoxelKey, block: PointBlock, rgbScale: Double) {
+            self.key = key
+            count = block.count
+            positions = block.xyz
+            var a = [UInt8](repeating: 0, count: block.count * 8)
+            for i in 0..<block.count {
+                if let rgb = block.rgb {
+                    a[8 * i] = UInt8(min(255, Double(rgb[3 * i]) * rgbScale))
+                    a[8 * i + 1] = UInt8(min(255, Double(rgb[3 * i + 1]) * rgbScale))
+                    a[8 * i + 2] = UInt8(min(255, Double(rgb[3 * i + 2]) * rgbScale))
+                } else {
+                    a[8 * i] = 200; a[8 * i + 1] = 200; a[8 * i + 2] = 200
+                }
+                a[8 * i + 3] = 255
+                let it = block.intensity[i]
+                a[8 * i + 4] = UInt8(it & 0xFF); a[8 * i + 5] = UInt8(it >> 8)
+                a[8 * i + 6] = block.classification[i]
+            }
+            attributes = a
+        }
+
+        var byteCount: Int { count * 20 }
+
+        /// Vertex buffers on `device`, created once.
+        func buffers(on device: MTLDevice) -> (positions: MTLBuffer, attributes: MTLBuffer)? {
+            lock.lock(); defer { lock.unlock() }
+            if let g = gpu { return g }
+            guard count > 0,
+                  let p = positions.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }),
+                  let a = attributes.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }) else { return nil }
+            p.label = "pc.pos.\(key)"; a.label = "pc.attr.\(key)"
+            gpu = (p, a)
+            return gpu
+        }
+    }
+
+    /// An opened COPC file with its hierarchy and node store.
+    final class Loaded {
+        let url: URL
+        let file: LasFile
+        let hierarchy: PointCloudHierarchy
+        /// Intensity stretch measured on the root node (2nd–98th percentile).
+        let intensityRange: (Double, Double)
+        /// 16-bit → 8-bit colour factor (files often store 8-bit colour in 16-bit fields).
+        let rgbScale: Double
+        let hasColor: Bool
+        private let lock = NSLock()
+        private var nodes: [VoxelKey: NodeData] = [:]
+        private var pending: Set<VoxelKey> = []
+        private(set) var bytesLoaded = 0
+
+        init(url: URL) throws {
+            self.url = url
+            file = try LasFile(url: url)
+            guard let info = file.copc else { throw LasError.unsupported("\(url.lastPathComponent) is not a COPC file (index it with Attach Point Cloud)") }
+            hierarchy = PointCloudHierarchy(info: info, entries: try file.hierarchy())
+            hasColor = file.header.layout.rgbOffset != nil
+            var scale = 1.0 / 65535.0 * 255.0
+            var range = (0.0, 65535.0)
+            if let root = hierarchy.root, root.pointCount > 0, let block = try? file.decode(file.records(of: root)) {
+                if let rgb = block.rgb, rgb.max() ?? 0 <= 255 { scale = 1 }
+                let sorted = block.intensity.sorted()
+                if !sorted.isEmpty {
+                    let lo = Double(sorted[sorted.count * 2 / 100]), hi = Double(sorted[min(sorted.count - 1, sorted.count * 98 / 100)])
+                    if hi > lo { range = (lo, hi) }
+                }
+                let data = NodeData(key: root.key, block: block, rgbScale: scale)
+                nodes[root.key] = data
+                bytesLoaded = data.byteCount
+            }
+            rgbScale = scale
+            intensityRange = range
+        }
+
+        func node(_ key: VoxelKey, tick: UInt64) -> NodeData? {
+            lock.lock(); defer { lock.unlock() }
+            guard let n = nodes[key] else { return nil }
+            n.lastUse = tick
+            return n
+        }
+
+        func isLoadedOrPending(_ key: VoxelKey) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            return nodes[key] != nil || pending.contains(key)
+        }
+
+        var loadedCount: Int { lock.lock(); defer { lock.unlock() }; return nodes.count }
+        var pendingCount: Int { lock.lock(); defer { lock.unlock() }; return pending.count }
+
+        /// Marks keys pending and returns the ones that were not already known.
+        fileprivate func claim(_ keys: [VoxelKey]) -> [VoxelKey] {
+            lock.lock(); defer { lock.unlock() }
+            var out: [VoxelKey] = []
+            for k in keys where nodes[k] == nil && !pending.contains(k) { pending.insert(k); out.append(k) }
+            return out
+        }
+
+        fileprivate func store(_ data: NodeData?, for key: VoxelKey) {
+            lock.lock(); defer { lock.unlock() }
+            pending.remove(key)
+            if let data { nodes[key] = data; bytesLoaded += data.byteCount }
+        }
+
+        /// Drops least-recently used nodes (never the root) above `budget` bytes.
+        fileprivate func evict(to budget: Int, keeping tick: UInt64) {
+            lock.lock(); defer { lock.unlock() }
+            guard bytesLoaded > budget else { return }
+            let victims = nodes.values.filter { $0.key != .root && $0.lastUse < tick }.sorted { $0.lastUse < $1.lastUse }
+            for v in victims {
+                guard bytesLoaded > budget else { break }
+                nodes[v.key] = nil
+                bytesLoaded -= v.byteCount
+            }
+        }
+
+        /// Loaded nodes whose cube (file space) intersects `box`.
+        func loadedNodes(intersecting lo: Point3D, _ hi: Point3D) -> [NodeData] {
+            lock.lock(); defer { lock.unlock() }
+            return nodes.values.filter { n in
+                let b = hierarchy.bounds(of: n.key)
+                return b.max.x >= lo.x && b.min.x <= hi.x && b.max.y >= lo.y && b.min.y <= hi.y && b.max.z >= lo.z && b.min.z <= hi.z
+            }
+        }
+    }
+
+    enum Status {
+        case loaded(Loaded)
+        case notFound(String)
+        case error(String)
+        case unloaded
+
+        var loaded: Loaded? { if case .loaded(let l) = self { return l } else { return nil } }
+        var text: String {
+            switch self {
+            case .loaded(let l): return "Loaded (\(l.hierarchy.entries.count) nodes)"
+            case .notFound(let p): return "Not found: \(p)"
+            case .error(let e): return "Error: \(e)"
+            case .unloaded: return "Unloaded"
+            }
+        }
+    }
+
+    private var entries: [UUID: (fingerprint: Int, status: Status)] = [:]
+    private var files: [String: Loaded] = [:]
+    private let decodeQueue = DispatchQueue(label: "civilstudio.pointcloud.decode", qos: .userInitiated, attributes: .concurrent)
+    private let decodeLimit = DispatchSemaphore(value: max(2, min(8, ProcessInfo.processInfo.activeProcessorCount - 2)))
+    private var bumpScheduled = false
+    /// Bumped whenever node data arrives or a file is (re)opened.
+    @Published private(set) var generation = 0
+    var onChange: (() -> Void)?
+    /// Bytes of decoded nodes kept per file.
+    var memoryBudget = 1_200_000_000
+    /// Incremented per rendered frame; nodes used in the frame are safe from eviction.
+    private(set) var tick: UInt64 = 1
+
+    init(document: ProjectDocument) { self.document = document }
+
+    // MARK: Opening
+
+    func status(of c: PointCloud) -> Status {
+        if c.isUnloaded { return .unloaded }
+        var h = Hasher()
+        h.combine(c.path); h.combine(c.isRelative); h.combine(document.fileURL?.standardizedFileURL.path ?? "")
+        let fp = h.finalize()
+        if let e = entries[c.id], e.fingerprint == fp { return e.status }
+        let status: Status
+        if let url = c.fileURL(hostURL: document.fileURL) {
+            let key = url.standardizedFileURL.path
+            if let l = files[key] { status = .loaded(l) }
+            else if !FileManager.default.fileExists(atPath: key) { status = .notFound(c.path) }
+            else {
+                do { let l = try Loaded(url: url); files[key] = l; status = .loaded(l) }
+                catch { status = .error(error.localizedDescription) }
+            }
+        } else {
+            status = .notFound(c.path)
+        }
+        entries[c.id] = (fp, status)
+        return status
+    }
+
+    func loaded(_ c: PointCloud) -> Loaded? { status(of: c).loaded }
+
+    /// Loaded, visible clouds with their files.
+    func visible() -> [(PointCloud, Loaded)] {
+        let p = document.project
+        return p.pointClouds.compactMap { c in
+            guard !c.isUnloaded, p.isLayerVisible(c.layer), let l = loaded(c) else { return nil }
+            return (c, l)
+        }
+    }
+
+    /// Forgets one cloud's file (or all) so it is re-read.
+    func reload(_ id: UUID? = nil) {
+        if let id, let e = entries[id], case .loaded(let l) = e.status { files[l.url.standardizedFileURL.path] = nil; entries[id] = nil }
+        else { files.removeAll(); entries.removeAll() }
+        bump()
+    }
+
+    func invalidate() { entries.removeAll(); bump() }
+
+    private func bump() { generation += 1; onChange?() }
+
+    func nextTick() { tick &+= 1 }
+
+    // MARK: Loading
+
+    /// Schedules background decoding of nodes not yet loaded. Safe from any thread.
+    func request(_ l: Loaded, keys: [VoxelKey]) {
+        let fresh = l.claim(keys)
+        guard !fresh.isEmpty else { return }
+        for key in fresh {
+            decodeQueue.async { [weak self] in
+                guard let self else { return }
+                self.decodeLimit.wait()
+                defer { self.decodeLimit.signal() }
+                var data: NodeData? = nil
+                if let e = l.hierarchy.entry(key), let records = try? l.file.records(of: e) {
+                    data = NodeData(key: key, block: l.file.decode(records), rgbScale: l.rgbScale)
+                }
+                l.store(data, for: key)
+                l.evict(to: self.memoryBudget, keeping: self.tick)
+                self.scheduleBump()
+            }
+        }
+    }
+
+    private func scheduleBump() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.bumpScheduled else { return }
+            self.bumpScheduled = true
+            // Coalesce arrivals into at most ~30 redraws a second.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.033) {
+                self.bumpScheduled = false
+                self.bump()
+            }
+        }
+    }
+
+    // MARK: Geometry queries
+
+    /// Nearest loaded point (drawing space) to a plan position within `tolerance`.
+    func nearestPoint(to w: Point2D, in c: PointCloud, tolerance tol: Double) -> Point3D? {
+        guard let l = loaded(c) else { return nil }
+        let unit = document.project.linearUnit
+        let lo = c.toFile(Point3D(x: w.x - tol, y: w.y - tol, z: 0), drawingUnit: unit), hi = c.toFile(Point3D(x: w.x + tol, y: w.y + tol, z: 0), drawingUnit: unit)
+        let box = (Point3D(x: min(lo.x, hi.x), y: min(lo.y, hi.y), z: -.infinity), Point3D(x: max(lo.x, hi.x), y: max(lo.y, hi.y), z: .infinity))
+        let h = l.file.header
+        var best: (Double, Point3D)? = nil
+        for n in l.loadedNodes(intersecting: box.0, box.1) {
+            for i in 0..<n.count {
+                let fp = h.coordinate(x: n.positions[3 * i], y: n.positions[3 * i + 1], z: n.positions[3 * i + 2])
+                guard fp.x >= box.0.x, fp.x <= box.1.x, fp.y >= box.0.y, fp.y <= box.1.y else { continue }
+                let d = c.toDrawing(fp, drawingUnit: unit)
+                guard c.passesCrops(d) else { continue }
+                let dist = d.plan.distance(to: w)
+                if dist <= tol, best == nil || dist < best!.0 { best = (dist, d) }
+            }
+        }
+        return best?.1
+    }
+
+    /// Plan distance to the nearest loaded point (infinite when none is near).
+    func distance(from w: Point2D, to c: PointCloud, tolerance tol: Double) -> Double {
+        nearestPoint(to: w, in: c, tolerance: tol).map { $0.plan.distance(to: w) } ?? .infinity
+    }
+}

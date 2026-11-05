@@ -9,6 +9,8 @@ import CivilCore
 ///   civilstudio info <file.civil|file.xml>
 ///   civilstudio export-landxml <file.civil> -o out.xml
 ///   civilstudio export-dxf <file.civil> -o out.dxf [--surfaces]
+///   civilstudio pointcloud-index <in.las|laz> [out.copc.laz]
+///   civilstudio pointcloud-info <file.las|laz>
 ///   civilstudio import-dxf <file.dxf> [-o out.civil]
 ///   civilstudio build-sample <file.civil> -o out.civil
 ///       adds an assembly, corridor, parcels, graded pad and pipe network to a
@@ -20,7 +22,7 @@ func fail(_ msg: String) -> Never {
 }
 
 var args = Array(CommandLine.arguments.dropFirst())
-guard let command = args.first else { fail("usage: civilstudio import|info|convert|export-landxml|export-dxf|import-dxf|import-ifc|export-ifc|build-sample …") }
+guard let command = args.first else { fail("usage: civilstudio import|info|convert|export-landxml|export-dxf|import-dxf|import-ifc|export-ifc|pointcloud-index|pointcloud-info|build-sample …") }
 args.removeFirst()
 
 func option(_ name: String) -> String? {
@@ -123,6 +125,40 @@ case "convert":
         try data.write(to: URL(fileURLWithPath: output))
         print("wrote \(output) (\(ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)))")
     } catch { fail("convert failed: \(error.localizedDescription)") }
+case "pointcloud-index":
+    // pointcloud-index <in.las|laz> [out.copc.laz]: builds the COPC octree the app streams from.
+    guard let first = args.first else { fail("pointcloud-index: missing input file") }
+    let input = URL(fileURLWithPath: first)
+    let output = args.count >= 2 ? URL(fileURLWithPath: args[1]) : input.deletingLastPathComponent().appendingPathComponent(input.deletingPathExtension().lastPathComponent.replacingOccurrences(of: ".copc", with: "") + ".copc.laz")
+    do {
+        let f = try LasFile(url: input)
+        print("\(input.lastPathComponent): LAS \(f.header.version) point format \(f.header.pointFormat), \(f.header.pointCount) points, \(f.crsUnit?.rawValue ?? "unknown unit")\(f.isCOPC ? " (already COPC)" : "")")
+        let t0 = Date()
+        var lastPhase: PointCloudIndexer.Phase? = nil
+        let r = try PointCloudIndexer.build(source: f, to: output, progress: { ph, _ in if ph != lastPhase { lastPhase = ph; print(String(format: "  %5.1f s  %@…", Date().timeIntervalSince(t0), ph.rawValue)) } })
+        print(String(format: "wrote %@: %llu points, %d nodes, %d levels, %@ in %.1f s", output.path, r.pointCount, r.nodeCount, r.levels, ByteCountFormatter.string(fromByteCount: Int64(r.byteCount), countStyle: .file), Date().timeIntervalSince(t0)))
+    } catch { fail("pointcloud-index: \(error.localizedDescription)") }
+case "pointcloud-info":
+    guard let first = args.first else { fail("pointcloud-info: missing file") }
+    do {
+        let f = try LasFile(url: URL(fileURLWithPath: first))
+        let h = f.header
+        print("LAS \(h.version) point format \(h.pointFormat)\(h.isCompressed ? " (LAZ)" : ""), record \(h.recordLength) bytes (\(h.extraBytes) extra), \(h.pointCount) points")
+        print(String(format: "scale %g %g %g  offset %.4f %.4f %.4f", h.scale.x, h.scale.y, h.scale.z, h.offset.x, h.offset.y, h.offset.z))
+        print(String(format: "extents X %.4f–%.4f  Y %.4f–%.4f  Z %.4f–%.4f", h.min.x, h.max.x, h.min.y, h.max.y, h.min.z, h.max.z))
+        print("unit: \(f.crsUnit?.rawValue ?? "unknown")  software: \(h.generatingSoftware)")
+        if let w = f.wkt { print("CRS: \(w.prefix(160))\(w.count > 160 ? "…" : "")") }
+        print("VLRs: " + f.vlrs.map { "\($0.userID)/\($0.recordID)\($0.isExtended ? " (E)" : "") \($0.payloadLength) B" }.joined(separator: ", "))
+        if let info = f.copc {
+            let hier = PointCloudHierarchy(info: info, entries: try f.hierarchy())
+            print(String(format: "COPC: centre %.3f %.3f %.3f  half size %.3f  root spacing %.4f  %d nodes, %d levels", info.center.x, info.center.y, info.center.z, info.halfSize, info.spacing, hier.entries.count, hier.maxLevel + 1))
+            var perLevel: [Int: (Int, Int)] = [:]
+            for e in hier.entries.values { perLevel[Int(e.key.level), default: (0, 0)].0 += 1; perLevel[Int(e.key.level), default: (0, 0)].1 += Int(e.pointCount) }
+            for (l, v) in perLevel.sorted(by: { $0.key < $1.key }) { print("  level \(l): \(v.0) nodes, \(v.1) points") }
+        } else {
+            print("not COPC (\(try f.chunks().count) chunks)")
+        }
+    } catch { fail("pointcloud-info: \(error.localizedDescription)") }
 case "info":
     guard let path = args.first else { fail("info: missing file") }
     var project = Project()
@@ -143,6 +179,10 @@ case "info":
             let r = XrefResolver.resolve(x, hostURL: host, hostUnit: project.linearUnit, loader: loader)
             print(String(format: "  %@  %@  %@  %@  at %.3f, %.3f  scale %.3f  rotation %.2f°%@", x.name, x.kind.rawValue, r.status.text, x.path, x.placement.position.x, x.placement.position.y, x.placement.scale.dx, x.placement.rotation * 180 / .pi, r.status.isLoaded ? "  (\(r.project.entities.count) entities, \(r.project.surfaces.count) surfaces, \(r.nested.count) nested)" : ""))
         }
+    }
+    if !project.pointClouds.isEmpty {
+        print("Point clouds: \(project.pointClouds.count)")
+        for c in project.pointClouds { print(String(format: "  %@  %llu points  %@  %@  %@", c.name, c.pointCount, c.path, (c.unit ?? project.linearUnit).rawValue, c.coordinateSystem ?? "")) }
     }
     if !project.pdfUnderlays.isEmpty {
         print("PDF underlays: \(project.pdfUnderlays.count)")

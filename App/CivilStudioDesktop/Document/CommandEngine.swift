@@ -15,6 +15,7 @@ enum EntityRef: Hashable {
     case pipeRun(network: UUID, run: UUID)
     case xref(UUID)
     case pdf(UUID)
+    case pointCloud(UUID)
 
     var drawingID: UUID? { if case .drawing(let id) = self { return id } else { return nil } }
 
@@ -30,6 +31,7 @@ enum EntityRef: Hashable {
         case .pipeRun(let n, let r): return .pipe(network: n, pipe: r)
         case .xref(let id): return .xref(id)
         case .pdf(let id): return .pdfUnderlay(id)
+        case .pointCloud(let id): return .pointCloud(id)
         }
     }
 
@@ -44,6 +46,7 @@ enum EntityRef: Hashable {
         case .pipe(let n, let r): self = .pipeRun(network: n, run: r)
         case .xref(let id): self = .xref(id)
         case .pdfUnderlay(let id): self = .pdf(id)
+        case .pointCloud(let id): self = .pointCloud(id)
         default: return nil
         }
     }
@@ -387,6 +390,7 @@ final class CommandEngine: ObservableObject {
         BlockCommand.self, InsertCommand.self, BlockEditCommand.self, BlockSaveCommand.self, BlockCloseCommand.self, AttDefCommand.self, EditAttributesCommand.self, BlockAttributeManagerCommand.self, WriteBlockCommand.self, PurgeCommand.self,
         XAttachCommand.self, XrefPlaceCommand.self, XrefManagerCommand.self, XrefCLICommand.self, XOpenCommand.self, XClipCommand.self, XBindCommand.self, XFadeCommand.self,
         PdfAttachCommand.self, PdfPlaceCommand.self,
+        PointCloudAttachCommand.self, PointCloudManagerCommand.self, PointCloudCropCommand.self, PointCloudUncropCommand.self, PointCloudStyleCommand.self, PointCloudDensityCommand.self, PointCloudReloadCommand.self, PointCloudDetachCommand.self,
     ]
 
     static func commandType(named raw: String) -> CadCommand.Type? {

@@ -27,6 +27,8 @@ enum Selection: Hashable {
     case xref(UUID)
     /// A placed PDF plan sheet.
     case pdfUnderlay(UUID)
+    /// An attached point cloud (one selectable object).
+    case pointCloud(UUID)
 
     var entityID: UUID? {
         if case .entity(let id) = self { return id }

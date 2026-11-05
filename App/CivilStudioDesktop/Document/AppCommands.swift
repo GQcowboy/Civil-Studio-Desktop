@@ -14,6 +14,9 @@ enum SheetKind: Identifiable {
     case insertBlock, editAttributes(UUID), blockAttributes(UUID)
     case attachXref(URL, ExternalReference.Kind), xrefManager
     case placePdf(URL, UUID?)
+    case attachPointCloud(URL)
+    case pointCloudManager
+    case pointCloudStyle(UUID)
 
     var id: String {
         switch self {
@@ -52,6 +55,9 @@ enum SheetKind: Identifiable {
         case .attachXref(let u, _): return "attachXref:\(u.path)"
         case .xrefManager: return "xrefManager"
         case .placePdf(let u, let id): return "placePdf:\(u.path):\(id?.uuidString ?? "")"
+        case .attachPointCloud(let u): return "attachPointCloud:\(u.path)"
+        case .pointCloudManager: return "pointCloudManager"
+        case .pointCloudStyle(let id): return "pointCloudStyle:\(id)"
         }
     }
 }
@@ -1011,6 +1017,94 @@ final class AppCommands: ObservableObject {
         present(.placePdf(url, id))
     }
 
+    // MARK: Point clouds
+
+    /// POINTCLOUDATTACH: choose a LAS/LAZ/COPC file, then the Attach Point Cloud sheet (which indexes it).
+    func attachPointCloud() {
+        let panel = NSOpenPanel()
+        panel.title = "Attach Point Cloud"
+        panel.allowedContentTypes = ["las", "laz", "copc"].compactMap { UTType(filenameExtension: $0) } + [.data]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard ["las", "laz"].contains(url.pathExtension.lowercased()) else { vs.log("\(url.lastPathComponent) is not a LAS or LAZ point cloud."); return }
+        present(.attachPointCloud(url))
+    }
+
+    /// Where the indexed COPC copy of `source` goes: next to the drawing, else next to the source.
+    func defaultCopcURL(for source: URL) -> URL {
+        let base = source.deletingPathExtension().lastPathComponent.replacingOccurrences(of: ".copc", with: "")
+        let folder = document.fileURL?.deletingLastPathComponent() ?? source.deletingLastPathComponent()
+        return folder.appendingPathComponent(base + ".copc.laz")
+    }
+
+    func addPointCloud(_ c: PointCloud) {
+        var cloud = c
+        cloud.name = project.uniquePointCloudName(c.name)
+        if let host = document.fileURL, let rel = ExternalReference.relativePath(of: URL(fileURLWithPath: c.path), to: host) { cloud.path = rel; cloud.isRelative = true }
+        document.mutate("Attach Point Cloud") { p in p.ensureLayer(cloud.layer); p.pointClouds.append(cloud) }
+        vs.selectedRefs = [.pointCloud(cloud.id)]
+        vs.log(String(format: "Point cloud \"%@\" attached: %llu points, %@.", cloud.name, cloud.pointCount, cloud.coordinateSystem ?? "no coordinate system"))
+        vs.zoomExtentsRequested += 1
+    }
+
+    func updatePointCloud(_ c: PointCloud, action: String = "Edit Point Cloud") {
+        document.mutate(action) { p in if let i = p.pointCloudIndex(c.id) { p.pointClouds[i] = c } }
+    }
+
+    func setPointCloudStyle(_ id: UUID, _ style: PointCloudStyle) {
+        document.mutate("Point Cloud Style") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].style = style } }
+    }
+
+    func setPointCloudDensity(_ id: UUID, _ density: Double) {
+        document.mutate("Point Cloud Density") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].style.density = max(0.01, min(1, density)) } }
+    }
+
+    func addPointCloudCrop(_ id: UUID, _ crop: PointCloudCrop) {
+        document.mutate("Crop Point Cloud") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].crops.append(crop) } }
+    }
+
+    func updatePointCloudCrop(_ id: UUID, _ crop: PointCloudCrop) {
+        document.mutate("Edit Crop") { p in if let i = p.pointCloudIndex(id), let k = p.pointClouds[i].crops.firstIndex(where: { $0.id == crop.id }) { p.pointClouds[i].crops[k] = crop } }
+    }
+
+    func removeLastPointCloudCrop(_ id: UUID) {
+        document.mutate("Uncrop Point Cloud") { p in if let i = p.pointCloudIndex(id), !p.pointClouds[i].crops.isEmpty { p.pointClouds[i].crops.removeLast() } }
+    }
+
+    func removePointCloudCrop(_ id: UUID, _ cropID: UUID) {
+        document.mutate("Remove Crop") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].crops.removeAll { $0.id == cropID } } }
+    }
+
+    func clearPointCloudCrops(_ id: UUID) {
+        document.mutate("Uncrop Point Cloud") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].crops.removeAll() } }
+    }
+
+    func setPointCloudUnloaded(_ id: UUID, _ unloaded: Bool) {
+        document.mutate(unloaded ? "Unload Point Cloud" : "Reload Point Cloud") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].isUnloaded = unloaded } }
+        document.pointClouds.invalidate()
+    }
+
+    func reloadPointCloud(_ id: UUID?) { document.pointClouds.reload(id) }
+
+    func detachPointCloud(_ id: UUID) {
+        guard let c = project.pointCloud(id: id) else { return }
+        document.mutate("Detach Point Cloud") { p in p.pointClouds.removeAll { $0.id == id } }
+        vs.selectedRefs.removeAll { $0 == .pointCloud(id) }
+        if vs.selection == .pointCloud(id) { vs.selection = nil }
+        vs.log("Point cloud \"\(c.name)\" detached; its file stays at \(c.path).")
+    }
+
+    func renamePointCloud(_ id: UUID, to name: String) {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty else { return }
+        document.mutate("Rename Point Cloud") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].name = n } }
+    }
+
+    func setPointCloudPath(_ id: UUID, path: String, relative: Bool) {
+        document.mutate("Point Cloud Path") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].path = path; p.pointClouds[i].isRelative = relative } }
+        document.pointClouds.reload(id)
+    }
+
     // MARK: Block Editor session
 
     func beginBlockEdit(_ blockID: UUID) {
@@ -1104,6 +1198,7 @@ final class AppCommands: ObservableObject {
                 p.blocks.removeAll { $0.id == id }
             case .xref(let id): p.xrefs.removeAll { $0.id == id }
             case .pdfUnderlay(let id): p.pdfUnderlays.removeAll { $0.id == id }
+            case .pointCloud(let id): p.pointClouds.removeAll { $0.id == id }
             }
         }
         vs.selection = nil

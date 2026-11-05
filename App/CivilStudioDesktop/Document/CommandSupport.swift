@@ -8,7 +8,7 @@ enum CommandSupport {
     // MARK: Transforms and copies
 
     static func transform(_ refs: [EntityRef], by t: Transform2D, in p: inout Project) {
-        var ents = Set<UUID>(), pts = Set<UUID>(), parcels = Set<UUID>(), fls = Set<UUID>(), aligns = Set<UUID>(), structs = Set<UUID>(), runs = Set<UUID>(), xrefs = Set<UUID>(), pdfs = Set<UUID>()
+        var ents = Set<UUID>(), pts = Set<UUID>(), parcels = Set<UUID>(), fls = Set<UUID>(), aligns = Set<UUID>(), structs = Set<UUID>(), runs = Set<UUID>(), xrefs = Set<UUID>(), pdfs = Set<UUID>(), clouds = Set<UUID>()
         for r in refs {
             switch r {
             case .drawing(let id): ents.insert(id)
@@ -20,9 +20,11 @@ enum CommandSupport {
             case .pipeRun(_, let id): runs.insert(id)
             case .xref(let id): xrefs.insert(id)
             case .pdf(let id): pdfs.insert(id)
+            case .pointCloud(let id): clouds.insert(id)
             }
         }
         p.transformXrefs(xrefs, by: t)
+        p.transformPointClouds(clouds, by: t)
         p.transformPdfUnderlays(pdfs, by: t)
         p.transformEntities(ents, by: t)
         p.transformPoints(pts, by: t)
@@ -76,6 +78,10 @@ enum CommandSupport {
                 guard let u = p.pdfUnderlay(id: id) else { continue }
                 var c = u.applying(t); c.id = UUID(); c.name = p.uniquePdfName(u.name)
                 p.pdfUnderlays.append(c); out.append(.pdf(c.id))
+            case .pointCloud(let id):
+                guard let pc = p.pointCloud(id: id) else { continue }
+                var c = pc.applying(t); c.id = UUID(); c.name = p.uniquePointCloudName(pc.name)
+                p.pointClouds.append(c); out.append(.pointCloud(c.id))
             }
         }
         return out
@@ -99,6 +105,7 @@ enum CommandSupport {
             case .pipeRun(let nid, let rid): if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeRun(rid) }
             case .xref(let id): p.xrefs.removeAll { $0.id == id }
             case .pdf(let id): p.pdfUnderlays.removeAll { $0.id == id }
+            case .pointCloud(let id): p.pointClouds.removeAll { $0.id == id }
             }
         }
     }
@@ -146,6 +153,9 @@ enum CommandSupport {
         case .pdf(let id):
             guard let u = p.pdfUnderlay(id: id) else { return nil }
             return DrawingEntity(layer: u.layer, geometry: .polyline(vertices: u.worldCorners.map { PolylineVertex($0) }, closed: true))
+        case .pointCloud(let id):
+            guard let c = p.pointCloud(id: id), let b = c.bounds(drawingUnit: p.linearUnit) else { return nil }
+            return DrawingEntity(layer: c.layer, geometry: .polyline(vertices: [Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)].map { PolylineVertex($0) }, closed: true))
         }
     }
 
@@ -211,6 +221,13 @@ enum CommandSupport {
             guard let u = p.pdfUnderlay(id: id) else { return "" }
             let a = u.worldPoints.first ?? .zero, b = u.worldPoints.count > 1 ? u.worldPoints[1] : .zero
             return String(format: "PDF_UNDERLAY  \"%@\"  page %d  Layer: \"%@\"\n  file %@\n  paper %.1f × %.1f in  scale 1 in = %.4f  rotation %.4f°\n  A: X=%.4f  Y=%.4f   B: X=%.4f  Y=%.4f", u.name, u.pageIndex + 1, u.layer, u.path, u.pageWidth / 72, u.pageHeight / 72, u.unitsPerInch, u.rotation * 180 / .pi, a.x, a.y, b.x, b.y)
+        case .pointCloud(let id):
+            guard let c = p.pointCloud(id: id) else { return "" }
+            let st = doc.pointClouds.status(of: c)
+            var s = String(format: "AECC_POINT_CLOUD  \"%@\"  %@  Layer: \"%@\"\n  file %@%@\n  %llu points  %@  unit %@\n  extents X %.3f to %.3f  Y %.3f to %.3f  Z %.3f to %.3f (file units)\n  at point, X=%.4f  Y=%.4f  scale %.4f × %.4f  rotation %.4f°\n  style %@, point size %.0f px%@, density %.0f%%", c.name, st.text, c.layer, c.path, c.isRelative ? " (relative)" : "", c.pointCount, c.coordinateSystem ?? "no coordinate system", (c.unit ?? p.linearUnit).rawValue, c.minimum.x, c.maximum.x, c.minimum.y, c.maximum.y, c.minimum.z, c.maximum.z, c.placement.position.x, c.placement.position.y, c.placement.scale.dx, c.placement.scale.dy, c.placement.rotation * 180 / .pi, c.style.colorMode.rawValue, c.style.pointSize, c.style.eyeDomeLighting ? ", EDL" : "", c.style.density * 100)
+            for crop in c.crops { s += "\n  crop \"\(crop.name)\": \(crop.vertices.count) vertices\(crop.inverted ? ", inverted" : "")\(crop.isEnabled ? "" : ", off")" }
+            if let l = st.loaded { s += "\n  octree: \(l.hierarchy.entries.count) nodes, \(l.hierarchy.maxLevel + 1) levels, \(l.loadedCount) loaded" }
+            return s
         }
     }
 
@@ -250,6 +267,10 @@ enum CommandSupport {
         // PDF underlays select by their frame, so drawing on top of a sheet stays pickable.
         for u in p.pdfUnderlays where u.isOn && visible.contains(u.layer.lowercased()) && !locked.contains(u.layer.lowercased()) {
             consider(PolygonGeometry.distance(from: w, toPolyline: u.worldCorners, closed: true) + tol * 0.1, .pdf(u.id))
+        }
+        // Point clouds select by their nearest loaded point (Civil 3D's node snap), under host content.
+        for c in p.pointClouds where !c.isUnloaded && visible.contains(c.layer.lowercased()) && !locked.contains(c.layer.lowercased()) {
+            consider(doc.pointClouds.distance(from: w, to: c, tolerance: tol) + tol * 0.08, .pointCloud(c.id))
         }
         if vs.showPipeNetworks {
             for n in p.pipeNetworks {
@@ -331,6 +352,10 @@ enum CommandSupport {
         for u in p.pdfUnderlays where u.isOn && visible.contains(u.layer.lowercased()) && !locked.contains(u.layer.lowercased()) {
             if polyTest(u.worldCorners, closed: true) { out.append(.pdf(u.id)) }
         }
+        for c in p.pointClouds where !c.isUnloaded && visible.contains(c.layer.lowercased()) && !locked.contains(c.layer.lowercased()) {
+            guard let b = c.bounds(drawingUnit: p.linearUnit) else { continue }
+            if polyTest([Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)], closed: true) { out.append(.pointCloud(c.id)) }
+        }
         for site in p.sites {
             if doc.viewState.showParcels { for pc in site.parcels where polyTest(pc.vertices, closed: true) { out.append(.parcel(site: site.id, parcel: pc.id)) } }
             if doc.viewState.showFeatureLines { for fl in site.featureLines where polyTest(fl.points.map(\.plan), closed: fl.closed) { out.append(.featureLine(site: site.id, line: fl.id)) } }
@@ -383,6 +408,12 @@ enum CommandSupport {
         for u in p.pdfUnderlays where u.isOn && visible.contains(u.layer.lowercased()) && near(u.bounds) {
             nearEntities.append(DrawingEntity(geometry: .polyline(vertices: u.worldCorners.map { PolylineVertex($0) }, closed: true)))
             for q in u.worldPoints { nearEntities.append(DrawingEntity(geometry: .point(q))) }
+        }
+        let c0 = c
+        if modes.contains(.node) || modes.contains(.nearest) {
+            for c in p.pointClouds where !c.isUnloaded && visible.contains(c.layer.lowercased()) && near(c.bounds(drawingUnit: p.linearUnit)) {
+                if let q = doc.pointClouds.nearestPoint(to: c0, in: c, tolerance: tol) { nearEntities.append(DrawingEntity(geometry: .point(q.plan))) }
+            }
         }
         for e in nearEntities {
             if modes.contains(.endpoint) { for q in e.endpoints { add(q, .endpoint, 0) } }

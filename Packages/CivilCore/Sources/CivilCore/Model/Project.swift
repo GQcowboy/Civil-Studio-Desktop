@@ -3,7 +3,7 @@ import Foundation
 /// The drawing-level container. In Civil 3D these collections live in the DWG
 /// and are shown in the Toolspace Prospector tree in this order.
 public struct Project: Codable, Hashable, Sendable {
-    public static let formatVersion = 7
+    public static let formatVersion = 8
 
     public var formatVersion: Int
     public var name: String
@@ -37,6 +37,7 @@ public struct Project: Codable, Hashable, Sendable {
     public var xrefs: [ExternalReference]
     /// PDF plan sheets placed under the drawing.
     public var pdfUnderlays: [PdfUnderlay]
+    public var pointClouds: [PointCloud]
 
     public init(name: String = "Drawing1", linearUnit: LinearUnit = .meter) {
         self.formatVersion = Project.formatVersion
@@ -62,10 +63,11 @@ public struct Project: Codable, Hashable, Sendable {
         self.blocks = []
         self.xrefs = []
         self.pdfUnderlays = []
+        self.pointClouds = []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays
+        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -95,6 +97,7 @@ public struct Project: Codable, Hashable, Sendable {
         blocks = try c.decodeIfPresent([BlockDefinition].self, forKey: .blocks) ?? []
         xrefs = try c.decodeIfPresent([ExternalReference].self, forKey: .xrefs) ?? []
         pdfUnderlays = try c.decodeIfPresent([PdfUnderlay].self, forKey: .pdfUnderlays) ?? []
+        pointClouds = try c.decodeIfPresent([PointCloud].self, forKey: .pointClouds) ?? []
         formatVersion = Project.formatVersion
         // Format 3 networks arrive with the pipe types their pipes were drawn with.
         for i in pipeNetworks.indices { absorbPendingTypes(networkIndex: i) }
@@ -324,6 +327,23 @@ public struct Project: Codable, Hashable, Sendable {
 
     public mutating func transformPdfUnderlays(_ ids: Set<UUID>, by t: Transform2D) {
         for i in pdfUnderlays.indices where ids.contains(pdfUnderlays[i].id) { pdfUnderlays[i] = pdfUnderlays[i].applying(t) }
+    }
+
+    // MARK: Point clouds
+
+    public func pointCloud(id: UUID?) -> PointCloud? { guard let id else { return nil }; return pointClouds.first { $0.id == id } }
+    public func pointCloudIndex(_ id: UUID) -> Int? { pointClouds.firstIndex { $0.id == id } }
+    public func uniquePointCloudName(_ base: String) -> String { uniqueName(base, existing: pointClouds.map(\.name)) }
+
+    public mutating func transformPointClouds(_ ids: Set<UUID>, by t: Transform2D) {
+        for i in pointClouds.indices where ids.contains(pointClouds[i].id) { pointClouds[i] = pointClouds[i].applying(t) }
+    }
+
+    /// Extents of the loaded, visible point clouds.
+    public var pointCloudBounds: Bounds2D? {
+        var b: Bounds2D? = nil
+        for c in pointClouds where !c.isUnloaded && isLayerVisible(c.layer) { b = Bounds2D.union(b, c.bounds(drawingUnit: linearUnit)) }
+        return b
     }
 
     /// Extents of the visible PDF underlays' frames.

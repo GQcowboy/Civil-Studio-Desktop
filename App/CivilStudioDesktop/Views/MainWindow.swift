@@ -214,6 +214,9 @@ struct SheetRouter: View {
         case .attachXref(let url, let kind): AttachXrefSheet(document: document, commands: commands, url: url, kind: kind)
         case .xrefManager: XrefManagerSheet(document: document, commands: commands)
         case .placePdf(let url, let id): PlacePdfSheet(document: document, commands: commands, url: url, existing: id)
+        case .attachPointCloud(let url): AttachPointCloudSheet(document: document, commands: commands, url: url)
+        case .pointCloudManager: PointCloudManagerSheet(document: document, commands: commands)
+        case .pointCloudStyle(let id): PointCloudStyleSheet(document: document, commands: commands, cloudID: id)
         case .superlinesFromObjects: CreateSuperlinesFromObjectsSheet(document: document, viewState: viewState, commands: commands)
         }
     }
