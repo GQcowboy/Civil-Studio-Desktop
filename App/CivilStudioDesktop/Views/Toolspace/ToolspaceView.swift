@@ -182,6 +182,10 @@ struct ToolspaceView: View {
                             .contextMenu {
                                 Button("Re-place…") { if let url = u.fileURL(hostURL: document.fileURL) { commands.present(.placePdf(url, u.id)) } }
                                 Button(u.isOn ? "Hide" : "Show") { document.mutate(u.isOn ? "Hide PDF" : "Show PDF") { if let i = $0.pdfUnderlayIndex(u.id) { $0.pdfUnderlays[i].isOn.toggle() } } }
+                                Menu("Draw Order") {
+                                    Button("Bring to Front") { commands.drawOrder([.pdf(u.id)], .front) }
+                                    Button("Send to Back") { commands.drawOrder([.pdf(u.id)], .back) }
+                                }
                                 Button("Zoom to") { viewState.selection = .pdfUnderlay(u.id); commands.zoomExtents() }
                                 Divider()
                                 Button("Delete", role: .destructive) { commands.delete(.pdfUnderlay(u.id)) }
@@ -198,7 +202,20 @@ struct ToolspaceView: View {
                         Label(c.name + (c.isUnloaded ? "  (unloaded)" : ""), systemImage: "aqi.medium").tag(Selection.pointCloud(c.id))
                             .contextMenu {
                                 Button("Style…") { commands.present(.pointCloudStyle(c.id)) }
+                                Menu("Show") {
+                                    ForEach(PointCloudStyle.ClassFilter.allCases.filter { $0 != .custom }, id: \.self) { f in
+                                        Button(f.rawValue + (c.style.classFilter == f ? "  ✓" : "")) { commands.setPointCloudClassFilter(c.id, f) }
+                                    }
+                                }
+                                Button("Classify Region…") { viewState.selectedRefs = [.pointCloud(c.id)]; commands.run("POINTCLOUDCLASSIFY") }
+                                Button("Quick Profile…") { commands.run("CREATEQUICKPROFILE") }
+                                Menu("Draw Order") {
+                                    Button("Bring to Front") { commands.drawOrder([.pointCloud(c.id)], .front) }
+                                    Button("Send to Back") { commands.drawOrder([.pointCloud(c.id)], .back) }
+                                }
                                 Button("Create Surface…") { commands.present(.createSurfaceFromPointCloud(c.id)) }
+                                Button("Classify Ground…") { commands.present(.classifyPointCloud(c.id)) }
+                                Button("Export…") { commands.present(.exportPointCloud(c.id)) }
                                 Button(c.isUnloaded ? "Reload" : "Unload") { commands.setPointCloudUnloaded(c.id, !c.isUnloaded) }
                                 Button("Zoom to") { viewState.selection = .pointCloud(c.id); commands.zoomExtents() }
                                 Divider()

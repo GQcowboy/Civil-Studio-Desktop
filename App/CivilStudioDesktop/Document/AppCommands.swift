@@ -18,6 +18,8 @@ enum SheetKind: Identifiable {
     case pointCloudManager
     case pointCloudStyle(UUID)
     case createSurfaceFromPointCloud(UUID?)
+    case exportPointCloud(UUID?)
+    case classifyPointCloud(UUID?)
 
     var id: String {
         switch self {
@@ -60,6 +62,8 @@ enum SheetKind: Identifiable {
         case .pointCloudManager: return "pointCloudManager"
         case .pointCloudStyle(let id): return "pointCloudStyle:\(id)"
         case .createSurfaceFromPointCloud(let id): return "createSurfaceFromPointCloud:\(id?.uuidString ?? "")"
+        case .exportPointCloud(let id): return "exportPointCloud:\(id?.uuidString ?? "")"
+        case .classifyPointCloud(let id): return "classifyPointCloud:\(id?.uuidString ?? "")"
         }
     }
 }
@@ -1082,6 +1086,133 @@ final class AppCommands: ObservableObject {
         document.mutate("Uncrop Point Cloud") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].crops.removeAll() } }
     }
 
+    /// Show all points, ground only, non-ground only (Civil 3D's point cloud
+    /// filter by classification), or keep the style sheet's custom set.
+    func setPointCloudClassFilter(_ id: UUID, _ filter: PointCloudStyle.ClassFilter) {
+        document.mutate("Point Cloud Filter") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].style.setClassFilter(filter) } }
+        if let c = project.pointCloud(id: id) { vs.log("\(c.name): showing \(filter.rawValue.lowercased()).") }
+    }
+
+    func addPointCloudClassRegion(_ id: UUID, _ region: PointCloudClassRegion) {
+        document.mutate("Classify Point Cloud Region") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].classRegions.append(region) } }
+    }
+
+    func updatePointCloudClassRegion(_ id: UUID, _ region: PointCloudClassRegion) {
+        document.mutate("Edit Classification Region") { p in if let i = p.pointCloudIndex(id), let k = p.pointClouds[i].classRegions.firstIndex(where: { $0.id == region.id }) { p.pointClouds[i].classRegions[k] = region } }
+    }
+
+    func removePointCloudClassRegion(_ id: UUID, _ regionID: UUID?) {
+        document.mutate("Remove Classification Region") { p in
+            guard let i = p.pointCloudIndex(id) else { return }
+            if let r = regionID { p.pointClouds[i].classRegions.removeAll { $0.id == r } } else if !p.pointClouds[i].classRegions.isEmpty { p.pointClouds[i].classRegions.removeLast() }
+        }
+    }
+
+    func clearPointCloudClassRegions(_ id: UUID) {
+        document.mutate("Clear Classification Regions") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].classRegions.removeAll() } }
+    }
+
+    // MARK: Object isolation and draw order
+
+    /// HIDEOBJECTS: the objects disappear until End Object Isolation.
+    func hideObjects(_ refs: [EntityRef]) {
+        guard !refs.isEmpty else { return }
+        vs.hiddenRefs.formUnion(refs)
+        vs.selectedRefs.removeAll { vs.hiddenRefs.contains($0) }
+        if let sel = vs.selection, let r = EntityRef(sel), vs.hiddenRefs.contains(r) { vs.selection = nil }
+        vs.log("\(refs.count) object(s) hidden (\(vs.hiddenRefs.count) in all). Modify ▸ End Object Isolation shows them again.")
+    }
+
+    /// ISOLATEOBJECTS: everything but the objects disappears.
+    func isolateObjects(_ refs: [EntityRef]) {
+        guard !refs.isEmpty else { return }
+        let keep = Set(refs)
+        vs.hiddenRefs = Set(CommandSupport.allRefs(document).filter { !keep.contains($0) })
+        vs.log("\(refs.count) object(s) isolated; \(vs.hiddenRefs.count) hidden.")
+    }
+
+    /// UNISOLATEOBJECTS: every hidden object comes back.
+    func endIsolation() {
+        let n = vs.hiddenRefs.count
+        vs.hiddenRefs = []
+        vs.log(n == 0 ? "No hidden objects." : "\(n) hidden object(s) shown again.")
+    }
+
+    enum DrawOrderMove { case front, back, above(EntityRef), under(EntityRef) }
+
+    /// DRAWORDER: drawing entities reorder within the entity list; PDF sheets,
+    /// point clouds and references reorder among the underlays (entities
+    /// always draw over the underlays).
+    func drawOrder(_ refs: [EntityRef], _ move: DrawOrderMove) {
+        guard !refs.isEmpty else { return }
+        let ids = Set(refs.compactMap(\.drawingID))
+        let underlays = refs.filter { if case .drawing = $0 { return false } else { return true } }
+        document.mutate("Draw Order") { p in
+            if !ids.isEmpty {
+                let moving = p.entities.filter { ids.contains($0.id) }
+                var rest = p.entities.filter { !ids.contains($0.id) }
+                switch move {
+                case .front: rest.append(contentsOf: moving)
+                case .back: rest.insert(contentsOf: moving, at: 0)
+                case .above(let r):
+                    if let rid = r.drawingID, let i = rest.firstIndex(where: { $0.id == rid }) { rest.insert(contentsOf: moving, at: i + 1) } else { rest.append(contentsOf: moving) }
+                case .under(let r):
+                    if let rid = r.drawingID, let i = rest.firstIndex(where: { $0.id == rid }) { rest.insert(contentsOf: moving, at: i) } else { rest.insert(contentsOf: moving, at: 0) }
+                }
+                p.entities = rest
+            }
+            guard !underlays.isEmpty else { return }
+            func order(_ r: EntityRef) -> Int? {
+                switch r {
+                case .pdf(let id): return p.pdfUnderlays.first { $0.id == id }?.drawOrder
+                case .pointCloud(let id): return p.pointCloud(id: id)?.drawOrder
+                case .xref(let id): return p.xrefs.first { $0.id == id }?.drawOrder
+                default: return nil
+                }
+            }
+            let all = p.pdfUnderlays.map(\.drawOrder) + p.pointClouds.map(\.drawOrder) + p.xrefs.map(\.drawOrder)
+            let target: Int
+            switch move {
+            case .front: target = (all.max() ?? 0) + 1
+            case .back: target = (all.min() ?? 0) - 1
+            case .above(let r): target = (order(r) ?? (all.max() ?? 0)) + 1
+            case .under(let r): target = (order(r) ?? (all.min() ?? 0)) - 1
+            }
+            for r in underlays {
+                switch r {
+                case .pdf(let id): if let i = p.pdfUnderlayIndex(id) { p.pdfUnderlays[i].drawOrder = target }
+                case .pointCloud(let id): if let i = p.pointCloudIndex(id) { p.pointClouds[i].drawOrder = target }
+                case .xref(let id): if let i = p.xrefs.firstIndex(where: { $0.id == id }) { p.xrefs[i].drawOrder = target }
+                default: break
+                }
+            }
+        }
+        let what: String
+        switch move {
+        case .front: what = "brought to the front"
+        case .back: what = "sent to the back"
+        case .above: what = "brought above the reference object"
+        case .under: what = "sent under the reference object"
+        }
+        vs.log("\(refs.count) object(s) \(what).")
+    }
+
+    // MARK: Quick profile
+
+    /// CreateQuickProfile: samples every surface and the point clouds along the
+    /// path into the profile view (temporary, not saved with the drawing).
+    func createQuickProfile(_ path: PolylinePath, thickness: Double? = nil) {
+        guard path.isValid else { vs.log("A quick profile needs a line with some length."); return }
+        if let t = thickness { vs.sectionCloudThickness = max(0.05, t) }
+        let qp = QuickProfileBuilder.make(path: path, thickness: vs.sectionCloudThickness, document: document)
+        vs.quickProfile = qp
+        vs.showProfileView = true
+        vs.hoveredStation = nil
+        vs.log(String(format: "Quick profile: %.2f %@ long, %d surface(s), %d point cloud points in a %.2f slab.", path.length, project.linearUnit.abbreviation, qp.surfaces.count, qp.cloud.count, vs.sectionCloudThickness))
+    }
+
+    func clearQuickProfile() { vs.quickProfile = nil; vs.hoveredStation = nil }
+
     func setPointCloudUnloaded(_ id: UUID, _ unloaded: Bool) {
         document.mutate(unloaded ? "Unload Point Cloud" : "Reload Point Cloud") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].isUnloaded = unloaded } }
         document.pointClouds.invalidate()
@@ -1103,6 +1234,32 @@ final class AppCommands: ObservableObject {
         vs.selection = .surface(s.id)
         vs.showContours = true
         vs.log(String(format: "Surface \"%@\" created from the point cloud: %d points read, %d cells, %d vertices, %d triangles.", s.name, pointsRead, cells, s.vertices.count, s.triangles.count))
+    }
+
+    /// A COGO point from a cloud pick; returns its number.
+    @discardableResult
+    func addCloudPoint(_ q: Point3D, description: String) -> Int {
+        let pt = CogoPoint(number: project.nextPointNumber, location: q, rawDescription: description, fullDescription: description, layer: project.currentLayer)
+        document.mutate("Point from Point Cloud") { _ = $0.addPoints([pt]) }
+        vs.showPoints = true
+        return pt.number
+    }
+
+    /// A superline from extracted 3D points in the "Point Cloud Features" site; returns its name.
+    @discardableResult
+    func addCloudFeatureLine(_ pts: [Point3D], name base: String) -> String {
+        let sid: UUID
+        if let s = project.sites.first(where: { $0.name == "Point Cloud Features" }) { sid = s.id } else {
+            let s = Site(name: "Point Cloud Features")
+            document.mutate("Create Site") { $0.sites.append(s) }
+            sid = s.id
+        }
+        guard let site = project.site(id: sid) else { return base }
+        let fl = FeatureLine(name: project.uniqueName(base, existing: site.featureLines.map(\.name)), points: pts)
+        document.mutate("Extract from Point Cloud") { p in if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].featureLines.append(fl) } }
+        vs.showFeatureLines = true
+        vs.selection = .featureLine(site: sid, line: fl.id)
+        return fl.name
     }
 
     func renamePointCloud(_ id: UUID, to name: String) {

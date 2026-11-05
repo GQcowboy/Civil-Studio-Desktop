@@ -238,7 +238,8 @@ enum CommandSupport {
         let p = doc.project
         let vs = doc.viewState
         var best: (Double, EntityRef)? = nil
-        func consider(_ d: Double, _ r: EntityRef) { if d < tol, best == nil || d < best!.0 { best = (d, r) } }
+        let hidden = vs.hiddenRefs
+        func consider(_ d: Double, _ r: EntityRef) { if d < tol, !hidden.contains(r), best == nil || d < best!.0 { best = (d, r) } }
         // Drawing entities (visible, unlocked layers); text by its box.
         let visible = p.visibleLayerNames, locked = p.lockedLayerNames
         for e in p.entities where visible.contains(e.layer.lowercased()) && !locked.contains(e.layer.lowercased()) {
@@ -297,8 +298,29 @@ enum CommandSupport {
         return best?.1
     }
 
+    /// Every object that can be hidden or isolated (drawing entities, points,
+    /// civil objects with a reference, underlays), visible layers only.
+    static func allRefs(_ doc: ProjectDocument) -> [EntityRef] {
+        let p = doc.project
+        let visible = p.visibleLayerNames
+        var out: [EntityRef] = p.entities.filter { visible.contains($0.layer.lowercased()) }.map { .drawing($0.id) }
+        out += p.points.map { .cogoPoint($0.id) }
+        for s in p.sites { out += s.parcels.map { .parcel(site: s.id, parcel: $0.id) }; out += s.featureLines.map { .featureLine(site: s.id, line: $0.id) } }
+        out += p.alignments.map { .alignment($0.id) }
+        for n in p.pipeNetworks { out += n.structures.map { .structure(network: n.id, structure: $0.id) }; out += n.runs.map { .pipeRun(network: n.id, run: $0.id) } }
+        out += p.xrefs.filter { visible.contains($0.layer.lowercased()) }.map { .xref($0.id) }
+        out += p.pdfUnderlays.filter { $0.isOn && visible.contains($0.layer.lowercased()) }.map { .pdf($0.id) }
+        out += p.pointClouds.filter { !$0.isUnloaded && visible.contains($0.layer.lowercased()) }.map { .pointCloud($0.id) }
+        return out
+    }
+
     /// Objects inside a window (all vertices inside) or crossing it.
     static func refs(in r: Bounds2D, crossing: Bool, _ doc: ProjectDocument) -> [EntityRef] {
+        let hidden = doc.viewState.hiddenRefs
+        return refsUnfiltered(in: r, crossing: crossing, doc).filter { !hidden.contains($0) }
+    }
+
+    private static func refsUnfiltered(in r: Bounds2D, crossing: Bool, _ doc: ProjectDocument) -> [EntityRef] {
         let p = doc.project
         var out: [EntityRef] = []
         func inside(_ q: Point2D) -> Bool { q.x >= r.minX && q.x <= r.maxX && q.y >= r.minY && q.y <= r.maxY }

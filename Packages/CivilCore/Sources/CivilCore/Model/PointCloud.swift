@@ -48,6 +48,74 @@ public struct PointCloudStyle: Codable, Hashable, Sendable {
     ]
 
     public func color(forClass c: Int) -> Int { classificationColors[c] ?? PointCloudStyle.defaultClassificationColors[c] ?? 7 }
+
+    /// ASPRS code for ground.
+    public static let groundClass = 2
+
+    /// Which classes the cloud shows: everything, ground only (class 2), the
+    /// rest (everything but class 2), or a custom set from the style sheet.
+    public enum ClassFilter: String, CaseIterable, Sendable {
+        case all = "All points", ground = "Ground only", nonGround = "Non-ground only", custom = "Custom"
+    }
+
+    public var classFilter: ClassFilter {
+        if hiddenClasses.isEmpty { return .all }
+        if hiddenClasses == [PointCloudStyle.groundClass] { return .nonGround }
+        if hiddenClasses == PointCloudStyle.allButGround { return .ground }
+        return .custom
+    }
+
+    static let allButGround: Set<Int> = Set((0..<256).filter { $0 != PointCloudStyle.groundClass })
+
+    /// Hidden classes for a filter (`.custom` keeps the current set).
+    public mutating func setClassFilter(_ f: ClassFilter) {
+        switch f {
+        case .all: hiddenClasses = []
+        case .ground: hiddenClasses = PointCloudStyle.allButGround
+        case .nonGround: hiddenClasses = [PointCloudStyle.groundClass]
+        case .custom: break
+        }
+    }
+
+    public func shows(class c: Int) -> Bool { !hiddenClasses.contains(c) }
+}
+
+/// A manual classification: every point inside the plan polygon (and the
+/// elevation range) takes `toClass` (ReCap's "classify selection"). Regions
+/// are applied on top of the file's classes when the cloud is drawn, sampled,
+/// sectioned or exported, so the file is not rewritten; later regions win
+/// where regions overlap.
+public struct PointCloudClassRegion: Identifiable, Codable, Hashable, Sendable {
+    public var id: UUID
+    public var name: String
+    /// Drawing-space polygon.
+    public var vertices: [Point2D]
+    /// Optional elevation limits (drawing units).
+    public var minZ: Double?
+    public var maxZ: Double?
+    /// Only points of this class are reclassified; nil = every point in the region.
+    public var fromClass: Int?
+    /// The class assigned.
+    public var toClass: Int
+    public var isEnabled: Bool
+
+    public init(id: UUID = UUID(), name: String = "", vertices: [Point2D], minZ: Double? = nil, maxZ: Double? = nil, fromClass: Int? = nil, toClass: Int, isEnabled: Bool = true) {
+        self.id = id
+        self.name = name.isEmpty ? (PointCloudStyle.classificationNames[toClass] ?? "Class \(toClass)") : name
+        self.vertices = vertices; self.minZ = minZ; self.maxZ = maxZ
+        self.fromClass = fromClass; self.toClass = toClass; self.isEnabled = isEnabled
+    }
+
+    public var bounds: Bounds2D? { Bounds2D(points: vertices) }
+
+    /// Whether the region applies to a drawing-space point of class `c`.
+    public func applies(to p: Point3D, class c: Int) -> Bool {
+        guard isEnabled, vertices.count >= 3 else { return false }
+        if let f = fromClass, f != c { return false }
+        if let z = minZ, p.z < z { return false }
+        if let z = maxZ, p.z > z { return false }
+        return PolygonGeometry.contains(vertices, p.plan)
+    }
 }
 
 /// A plan-view crop (Civil 3D's POINTCLOUDCROP rectangular/polygonal/circular):
@@ -95,15 +163,48 @@ public struct PointCloud: Identifiable, Codable, Hashable, Sendable {
     public var maximum: Point3D
     public var style: PointCloudStyle
     public var crops: [PointCloudCrop]
+    /// Manual classification regions, applied over the file's classes.
+    public var classRegions: [PointCloudClassRegion]
     /// Unloaded clouds keep their record but draw nothing.
     public var isUnloaded: Bool
     public var description: String
+    /// Draw order among the drawing's underlays (PDF sheets, point clouds,
+    /// external references): lower values draw first, so a higher value is
+    /// nearer the front. Drawing entities always draw over the underlays.
+    public var drawOrder: Int
 
-    public init(id: UUID = UUID(), name: String, path: String, isRelative: Bool = false, sourcePath: String? = nil, layer: String = "0", placement: BlockPlacement = BlockPlacement(position: .zero), unit: LinearUnit? = nil, coordinateSystem: String? = nil, pointCount: UInt64 = 0, minimum: Point3D = Point3D(x: 0, y: 0, z: 0), maximum: Point3D = Point3D(x: 0, y: 0, z: 0), style: PointCloudStyle = PointCloudStyle(), crops: [PointCloudCrop] = [], isUnloaded: Bool = false, description: String = "") {
+    public init(id: UUID = UUID(), name: String, path: String, isRelative: Bool = false, sourcePath: String? = nil, layer: String = "0", placement: BlockPlacement = BlockPlacement(position: .zero), unit: LinearUnit? = nil, coordinateSystem: String? = nil, pointCount: UInt64 = 0, minimum: Point3D = Point3D(x: 0, y: 0, z: 0), maximum: Point3D = Point3D(x: 0, y: 0, z: 0), style: PointCloudStyle = PointCloudStyle(), crops: [PointCloudCrop] = [], classRegions: [PointCloudClassRegion] = [], isUnloaded: Bool = false, description: String = "", drawOrder: Int = 0) {
         self.id = id; self.name = name; self.path = path; self.isRelative = isRelative; self.sourcePath = sourcePath
         self.layer = layer; self.placement = placement; self.unit = unit; self.coordinateSystem = coordinateSystem
         self.pointCount = pointCount; self.minimum = minimum; self.maximum = maximum
-        self.style = style; self.crops = crops; self.isUnloaded = isUnloaded; self.description = description
+        self.style = style; self.crops = crops; self.classRegions = classRegions; self.isUnloaded = isUnloaded; self.description = description
+        self.drawOrder = drawOrder
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, path, isRelative, sourcePath, layer, placement, unit, coordinateSystem, pointCount, minimum, maximum, style, crops, classRegions, isUnloaded, description, drawOrder
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        path = try c.decode(String.self, forKey: .path)
+        isRelative = try c.decodeIfPresent(Bool.self, forKey: .isRelative) ?? false
+        sourcePath = try c.decodeIfPresent(String.self, forKey: .sourcePath)
+        layer = try c.decodeIfPresent(String.self, forKey: .layer) ?? "0"
+        placement = try c.decodeIfPresent(BlockPlacement.self, forKey: .placement) ?? BlockPlacement(position: .zero)
+        unit = try c.decodeIfPresent(LinearUnit.self, forKey: .unit)
+        coordinateSystem = try c.decodeIfPresent(String.self, forKey: .coordinateSystem)
+        pointCount = try c.decodeIfPresent(UInt64.self, forKey: .pointCount) ?? 0
+        minimum = try c.decodeIfPresent(Point3D.self, forKey: .minimum) ?? Point3D(x: 0, y: 0, z: 0)
+        maximum = try c.decodeIfPresent(Point3D.self, forKey: .maximum) ?? Point3D(x: 0, y: 0, z: 0)
+        style = try c.decodeIfPresent(PointCloudStyle.self, forKey: .style) ?? PointCloudStyle()
+        crops = try c.decodeIfPresent([PointCloudCrop].self, forKey: .crops) ?? []
+        classRegions = try c.decodeIfPresent([PointCloudClassRegion].self, forKey: .classRegions) ?? []
+        isUnloaded = try c.decodeIfPresent(Bool.self, forKey: .isUnloaded) ?? false
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        drawOrder = try c.decodeIfPresent(Int.self, forKey: .drawOrder) ?? 0
     }
 
     /// The COPC file, given the drawing's URL (for relative paths).
@@ -155,6 +256,22 @@ public struct PointCloud: Identifiable, Codable, Hashable, Sendable {
         c.placement = placement.applying(t)
         return c
     }
+
+    /// The class a drawing-space point shows with: the file's class, overridden
+    /// by the enabled classification regions (the last matching region wins).
+    public func classification(of p: Point3D, original: Int) -> Int {
+        var c = original
+        for r in classRegions where r.applies(to: p, class: original) { c = r.toClass }
+        return c
+    }
+
+    /// Whether a drawing-space point of file class `original` is shown:
+    /// inside the crops and of a class the style does not hide (regions applied).
+    public func shows(_ p: Point3D, class original: Int) -> Bool {
+        passesCrops(p) && style.shows(class: classification(of: p, original: original))
+    }
+
+    public var hasClassRegions: Bool { classRegions.contains { $0.isEnabled && $0.vertices.count >= 3 } }
 
     /// True when the drawing-space point passes every enabled crop.
     public func passesCrops(_ p: Point3D) -> Bool {

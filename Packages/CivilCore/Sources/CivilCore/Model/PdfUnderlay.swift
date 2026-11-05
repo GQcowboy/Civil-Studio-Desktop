@@ -27,8 +27,11 @@ public struct PdfUnderlay: Identifiable, Hashable, Codable, Sendable {
     public var showFrame: Bool
     /// Draw the page in greyscale.
     public var isMonochrome: Bool
+    /// Draw order among the underlays (PDF sheets, point clouds, references);
+    /// higher draws later, nearer the front. See `PointCloud.drawOrder`.
+    public var drawOrder: Int
 
-    public init(id: UUID = UUID(), name: String, path: String, isRelative: Bool = false, pageIndex: Int = 0, pageWidth: Double = 612, pageHeight: Double = 792, pagePoints: [Point2D], worldPoints: [Point2D], opacity: Double = 0.7, layer: String = "0", isOn: Bool = true, showFrame: Bool = true, isMonochrome: Bool = false) {
+    public init(id: UUID = UUID(), name: String, path: String, isRelative: Bool = false, pageIndex: Int = 0, pageWidth: Double = 612, pageHeight: Double = 792, pagePoints: [Point2D], worldPoints: [Point2D], opacity: Double = 0.7, layer: String = "0", isOn: Bool = true, showFrame: Bool = true, isMonochrome: Bool = false, drawOrder: Int = 0) {
         self.id = id
         self.name = name
         self.path = path
@@ -43,6 +46,30 @@ public struct PdfUnderlay: Identifiable, Hashable, Codable, Sendable {
         self.isOn = isOn
         self.showFrame = showFrame
         self.isMonochrome = isMonochrome
+        self.drawOrder = drawOrder
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, path, isRelative, pageIndex, pageWidth, pageHeight, pagePoints, worldPoints, opacity, layer, isOn, showFrame, isMonochrome, drawOrder
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        path = try c.decode(String.self, forKey: .path)
+        isRelative = try c.decodeIfPresent(Bool.self, forKey: .isRelative) ?? false
+        pageIndex = try c.decodeIfPresent(Int.self, forKey: .pageIndex) ?? 0
+        pageWidth = try c.decodeIfPresent(Double.self, forKey: .pageWidth) ?? 612
+        pageHeight = try c.decodeIfPresent(Double.self, forKey: .pageHeight) ?? 792
+        pagePoints = try c.decodeIfPresent([Point2D].self, forKey: .pagePoints) ?? []
+        worldPoints = try c.decodeIfPresent([Point2D].self, forKey: .worldPoints) ?? []
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 0.7
+        layer = try c.decodeIfPresent(String.self, forKey: .layer) ?? "0"
+        isOn = try c.decodeIfPresent(Bool.self, forKey: .isOn) ?? true
+        showFrame = try c.decodeIfPresent(Bool.self, forKey: .showFrame) ?? true
+        isMonochrome = try c.decodeIfPresent(Bool.self, forKey: .isMonochrome) ?? false
+        drawOrder = try c.decodeIfPresent(Int.self, forKey: .drawOrder) ?? 0
     }
 
     /// Page space (points) → drawing space: scale and rotate so A and B land

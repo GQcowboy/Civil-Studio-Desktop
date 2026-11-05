@@ -243,10 +243,16 @@ final class PlanNSView: NSView {
         if !didInitialZoom, doc.xrefs.bounds != nil { zoomExtents() }
 
         drawBackgroundMap(ctx, project)
-        drawPdfUnderlays(ctx, doc)
         drawGrid(ctx)
-        drawPointClouds(ctx, doc)
-        drawXrefs(ctx, doc)
+        // Underlays (PDF sheets, point clouds, references) in draw order: lower
+        // values first, so DRAWORDER Front/Back works across the three kinds.
+        let hidden = vs.hiddenRefs
+        let orders = Set(project.pdfUnderlays.map(\.drawOrder) + project.pointClouds.map(\.drawOrder) + project.xrefs.map(\.drawOrder)).sorted()
+        for o in orders {
+            drawPdfUnderlays(ctx, doc, order: o, hidden: hidden)
+            drawPointClouds(ctx, doc, order: o, hidden: hidden)
+            drawXrefs(ctx, doc, order: o, hidden: hidden)
+        }
 
         for s in project.surfaces {
             let selected = vs.selection?.surfaceID == s.id
@@ -260,20 +266,37 @@ final class PlanNSView: NSView {
             drawContours(ctx, doc.cache.contours(for: s), selected: true)
             drawSurfaceBoundary(ctx, s)
         }
-        drawEntities(ctx, project)
-        if vs.showParcels { for site in project.sites { drawParcels(ctx, site, selection: vs.selection) } }
-        if vs.showFeatureLines { for site in project.sites { drawFeatureLinesAndGrading(ctx, site, doc: doc, selection: vs.selection) } }
-        if vs.showPoints { drawPoints(ctx, project.points, selection: vs.selection, labels: vs.showPointLabels) }
+        drawEntities(ctx, project, hidden: Set(hidden.compactMap(\.drawingID)))
+        // Hidden civil objects (HIDEOBJECTS) are dropped from what the passes see.
+        let sites: [Site] = project.sites.map { site in
+            guard !hidden.isEmpty else { return site }
+            var s = site
+            s.parcels.removeAll { hidden.contains(.parcel(site: site.id, parcel: $0.id)) }
+            s.featureLines.removeAll { hidden.contains(.featureLine(site: site.id, line: $0.id)) }
+            return s
+        }
+        if vs.showParcels { for site in sites { drawParcels(ctx, site, selection: vs.selection) } }
+        if vs.showFeatureLines { for site in sites { drawFeatureLinesAndGrading(ctx, site, doc: doc, selection: vs.selection) } }
+        if vs.showPoints { drawPoints(ctx, hidden.isEmpty ? project.points : project.points.filter { !hidden.contains(.cogoPoint($0.id)) }, selection: vs.selection, labels: vs.showPointLabels) }
         if vs.showCorridors {
             for c in project.corridors { drawCorridor(ctx, c, model: doc.cache.corridorModel(for: c, project: project), selected: vs.selection?.corridorID == c.id, sections: vs.showCorridorSections) }
         }
-        for a in project.alignments {
+        for a in project.alignments where !hidden.contains(.alignment(a.id)) {
             drawAlignment(ctx, a, geometry: doc.cache.geometry(for: a), selected: vs.selection?.alignmentID == a.id, unit: project.linearUnit, showStations: vs.showAlignmentStations)
             if case .sampleLineGroup(let aid, let gid) = vs.selection, aid == a.id, let g = a.sampleLineGroups.first(where: { $0.id == gid }) {
                 drawSampleLines(ctx, group: g, geometry: doc.cache.geometry(for: a), highlight: vs.sectionStation)
             }
         }
-        if vs.showPipeNetworks { for n in project.pipeNetworks { drawPipeNetwork(ctx, n, selection: vs.selection) } }
+        if vs.showPipeNetworks {
+            for n in project.pipeNetworks {
+                guard !hidden.isEmpty else { drawPipeNetwork(ctx, n, selection: vs.selection); continue }
+                var m = n
+                m.runs.removeAll { hidden.contains(.pipeRun(network: n.id, run: $0.id)) }
+                m.structures.removeAll { hidden.contains(.structure(network: n.id, structure: $0.id)) }
+                drawPipeNetwork(ctx, m, selection: vs.selection)
+            }
+        }
+        drawQuickProfile(ctx, doc)
         drawSelectionHighlights(ctx, doc)
         drawRubberBand(ctx, doc)
         drawCommandPreview(ctx, doc)
@@ -282,7 +305,14 @@ final class PlanNSView: NSView {
         drawSnapMarker(ctx)
         drawBlockEditorBanner(ctx, doc)
         drawDynamicInput(ctx, doc)
-        if let sta = vs.hoveredStation, let aid = doc.contextAlignmentID, let g = doc.geometry(for: aid), let (p, d) = g.point(at: sta) {
+        if let sta = vs.hoveredStation, let qp = vs.quickProfile, let (p, d) = qp.path.point(at: sta) {
+            // Station marker driven by the quick profile hover.
+            let n = Vector2D(dx: d.dy, dy: -d.dx)
+            ctx.setStrokeColor(NSColor.systemYellow.cgColor); ctx.setLineWidth(1.5)
+            ctx.move(to: toView(p + n * (-10 / Double(scale))))
+            ctx.addLine(to: toView(p + n * (10 / Double(scale))))
+            ctx.strokePath()
+        } else if let sta = vs.hoveredStation, let aid = doc.contextAlignmentID, let g = doc.geometry(for: aid), let (p, d) = g.point(at: sta) {
             // Station marker driven by the profile view hover.
             let n = Vector2D(dx: d.dy, dy: -d.dx)
             ctx.setStrokeColor(NSColor.systemYellow.cgColor); ctx.setLineWidth(1.5)
@@ -414,13 +444,13 @@ final class PlanNSView: NSView {
 
     /// PDF plan sheets under everything (above the map): each page is drawn
     /// through the affine that maps its points onto the drawing.
-    private func drawPdfUnderlays(_ ctx: CGContext, _ doc: ProjectDocument) {
+    private func drawPdfUnderlays(_ ctx: CGContext, _ doc: ProjectDocument, order: Int, hidden: Set<EntityRef>) {
         let project = doc.project
-        guard !project.pdfUnderlays.isEmpty else { return }
+        guard project.pdfUnderlays.contains(where: { $0.drawOrder == order }) else { return }
         let visible = project.visibleLayerNames, vis = visibleWorld
         let selected = Set(doc.viewState.selectedRefs.compactMap { r -> UUID? in if case .pdf(let id) = r { return id } else { return nil } })
         let backing = window?.backingScaleFactor ?? 2
-        for u in project.pdfUnderlays where u.isOn && visible.contains(u.layer.lowercased()) {
+        for u in project.pdfUnderlays where u.drawOrder == order && u.isOn && visible.contains(u.layer.lowercased()) && !hidden.contains(.pdf(u.id)) {
             guard let b = u.bounds, b.maxX >= vis.minX, b.minX <= vis.maxX, b.maxY >= vis.minY, b.minY <= vis.maxY else { continue }
             let corners = u.worldCorners
             if let url = u.fileURL(hostURL: doc.fileURL), let img = PdfRenderCache.shared.image(at: url, page: u.pageIndex, pixelWidth: CGFloat(u.pageWidth * u.scale) * scale * backing, monochrome: u.isMonochrome) {
@@ -453,14 +483,14 @@ final class PlanNSView: NSView {
     /// Point clouds under the host content: the Metal renderer draws the
     /// visible window top-down into an image (budgeted octree nodes, EDL).
     var lastPointCloudStats = PointCloudRenderStats()
-    private func drawPointClouds(_ ctx: CGContext, _ doc: ProjectDocument) {
+    private func drawPointClouds(_ ctx: CGContext, _ doc: ProjectDocument, order: Int, hidden: Set<EntityRef>) {
         let project = doc.project
-        guard !project.pointClouds.isEmpty else { return }
+        guard project.pointClouds.contains(where: { $0.drawOrder == order }) else { return }
         let unit = project.linearUnit
         let vis = visibleWorld
         let selected = Set(doc.viewState.selectedRefs.compactMap { r -> UUID? in if case .pointCloud(let id) = r { return id } else { return nil } })
         let onScreen = doc.pointClouds.visible().filter { c, _ in
-            guard let b = c.bounds(drawingUnit: unit) else { return false }
+            guard c.drawOrder == order, !hidden.contains(.pointCloud(c.id)), let b = c.bounds(drawingUnit: unit) else { return false }
             return b.maxX >= vis.minX && b.minX <= vis.maxX && b.maxY >= vis.minY && b.minY <= vis.maxY
         }
         if !onScreen.isEmpty, let renderer = PointCloudRenderer.default {
@@ -482,7 +512,7 @@ final class PlanNSView: NSView {
         }
         // Frames: missing/unloaded clouds in red, the selection dashed blue.
         let visible = project.visibleLayerNames
-        for c in project.pointClouds where visible.contains(c.layer.lowercased()) {
+        for c in project.pointClouds where c.drawOrder == order && visible.contains(c.layer.lowercased()) && !hidden.contains(.pointCloud(c.id)) {
             guard let b = c.bounds(drawingUnit: unit) else { continue }
             let corners = [Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)]
             let st = doc.pointClouds.status(of: c)
@@ -500,14 +530,14 @@ final class PlanNSView: NSView {
     }
 
     /// External references under the host content: faded, clipped, read-only.
-    private func drawXrefs(_ ctx: CGContext, _ doc: ProjectDocument) {
+    private func drawXrefs(_ ctx: CGContext, _ doc: ProjectDocument, order: Int, hidden: Set<EntityRef>) {
         let host = doc.project
-        guard !host.xrefs.isEmpty else { return }
+        guard host.xrefs.contains(where: { $0.drawOrder == order }) else { return }
         let vs = doc.viewState
         let fade = CGFloat(ThemeStore.shared.xrefFade)
         let selected = Set(vs.selectedRefs.compactMap { r -> UUID? in if case .xref(let id) = r { return id } else { return nil } })
         let visible = host.visibleLayerNames
-        for x in host.xrefs where visible.contains(x.layer.lowercased()) {
+        for x in host.xrefs where x.drawOrder == order && visible.contains(x.layer.lowercased()) && !hidden.contains(.xref(x.id)) {
             let r = doc.xrefs.resolved(x)
             guard r.status.isLoaded else {
                 // Unloaded or missing: a dashed marker with the status.
@@ -551,7 +581,7 @@ final class PlanNSView: NSView {
         }
     }
 
-    private func drawEntities(_ ctx: CGContext, _ project: Project) {
+    private func drawEntities(_ ctx: CGContext, _ project: Project, hidden: Set<UUID> = []) {
         let visible = visibleWorld.expanded(by: 10 / Double(scale))
         let selected = Set(document?.viewState.selectedRefs.compactMap(\.drawingID) ?? [])
         let table = project.layerTable
@@ -593,7 +623,7 @@ final class PlanNSView: NSView {
             }
         }
         for e in project.entities {
-            guard let layer = table[e.layer.lowercased()], layer.isVisible else { continue }
+            guard let layer = table[e.layer.lowercased()], layer.isVisible, !hidden.contains(e.id) else { continue }
             if case .xline = e.geometry {} else if let b = cache?.bounds(of: e, project: project) ?? e.bounds, b.maxX < visible.minX || b.minX > visible.maxX || b.maxY < visible.minY || b.minY > visible.maxY { continue }
             drawOne(e)
         }
@@ -615,6 +645,45 @@ final class PlanNSView: NSView {
     }
 
     /// Block Editor banner and the block's base point marker.
+    /// The quick profile's path: a dashed line with station ticks and the
+    /// slab width, so the profile view's stations can be read in plan.
+    private func drawQuickProfile(_ ctx: CGContext, _ doc: ProjectDocument) {
+        guard let qp = doc.viewState.quickProfile, qp.path.points.count >= 2 else { return }
+        let color = NSColor(calibratedRed: 0.2, green: 0.85, blue: 0.95, alpha: 1)
+        ctx.saveGState()
+        // Slab outline when it is wider than a few pixels.
+        if qp.thickness * Double(scale) > 4 {
+            ctx.setStrokeColor(color.withAlphaComponent(0.35).cgColor); ctx.setLineWidth(CGFloat(qp.thickness) * scale); ctx.setLineCap(.butt)
+            ctx.move(to: toView(qp.path.points[0])); for q in qp.path.points.dropFirst() { ctx.addLine(to: toView(q)) }; ctx.strokePath()
+        }
+        ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(1.5); ctx.setLineDash(phase: 0, lengths: [8, 4])
+        ctx.move(to: toView(qp.path.points[0])); for q in qp.path.points.dropFirst() { ctx.addLine(to: toView(q)) }; ctx.strokePath()
+        ctx.setLineDash(phase: 0, lengths: [])
+        // Ticks every nice step; labels at the ends.
+        let stepTarget = qp.length / max(Double(bounds.width) / 90, 1)
+        let pw = pow(10, floor(log10(max(stepTarget, 1e-9))))
+        let step = [1.0, 2.0, 2.5, 5.0, 10.0].map { pw * $0 }.first { $0 >= stepTarget } ?? pw * 10
+        var st = 0.0
+        ctx.setLineWidth(1)
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium), .foregroundColor: color]
+        let f = StationFormatter(unit: doc.project.linearUnit, decimals: 0)
+        while st <= qp.length + 1e-9 {
+            if let (p, d) = qp.path.point(at: st) {
+                let n = Vector2D(dx: d.dy, dy: -d.dx)
+                ctx.move(to: toView(p + n * (-4 / Double(scale)))); ctx.addLine(to: toView(p + n * (4 / Double(scale)))); ctx.strokePath()
+                if st == 0 || st + step > qp.length + 1e-9 || Int((st / step).rounded()) % 2 == 0 {
+                    NSAttributedString(string: f.string(for: st), attributes: attrs).draw(at: toView(p + n * (6 / Double(scale))))
+                }
+            }
+            st += step
+        }
+        if let (p, _) = qp.path.point(at: qp.length), st - step < qp.length - 1e-9 {
+            NSAttributedString(string: f.string(for: qp.length), attributes: attrs).draw(at: toView(p))
+        }
+        NSAttributedString(string: "Quick Profile", attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: color]).draw(at: { let v = toView(qp.path.points[0]); return CGPoint(x: v.x + 6, y: v.y - 16) }())
+        ctx.restoreGState()
+    }
+
     private func drawBlockEditorBanner(_ ctx: CGContext, _ doc: ProjectDocument) {
         guard let s = doc.viewState.blockEdit else { return }
         let o = toView(.zero)
@@ -1600,8 +1669,45 @@ final class PlanNSView: NSView {
             menu.addItem(item); menu.setSubmenu(recent, for: item)
         }
         menu.addItem(.separator())
+        let sel = doc.viewState.selectedRefs
+        // Isolate (AutoCAD's context menu): hide / isolate the selection, end isolation.
+        let isolate = NSMenu()
+        if !sel.isEmpty {
+            isolate.addItem(withTitle: "Isolate Objects", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = "ISOLATEOBJECTS"
+            isolate.addItem(withTitle: "Hide Objects", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = "HIDEOBJECTS"
+        }
+        let unhide = isolate.addItem(withTitle: doc.viewState.hiddenRefs.isEmpty ? "End Object Isolation" : "End Object Isolation (\(doc.viewState.hiddenRefs.count) hidden)", action: #selector(menuRun(_:)), keyEquivalent: "")
+        unhide.representedObject = "UNISOLATEOBJECTS"; unhide.isEnabled = !doc.viewState.hiddenRefs.isEmpty
+        let isoItem = NSMenuItem(title: "Isolate", action: nil, keyEquivalent: "")
+        menu.addItem(isoItem); menu.setSubmenu(isolate, for: isoItem)
+        if !sel.isEmpty {
+            let order = NSMenu()
+            for (t, n) in [("Bring to Front", "BRINGTOFRONT"), ("Send to Back", "SENDTOBACK"), ("Bring Above Objects…", "DRAWORDER A"), ("Send Under Objects…", "DRAWORDER U")] {
+                order.addItem(withTitle: t, action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = n
+            }
+            let orderItem = NSMenuItem(title: "Draw Order", action: nil, keyEquivalent: "")
+            menu.addItem(orderItem); menu.setSubmenu(order, for: orderItem)
+        }
+        if let cid = sel.compactMap({ r -> UUID? in if case .pointCloud(let id) = r { return id } else { return nil } }).first, let c = doc.project.pointCloud(id: cid) {
+            let pc = NSMenu()
+            for f in PointCloudStyle.ClassFilter.allCases where f != .custom {
+                let it = pc.addItem(withTitle: f.rawValue, action: #selector(menuCloudFilter(_:)), keyEquivalent: "")
+                it.representedObject = f.rawValue; it.state = c.style.classFilter == f ? .on : .off
+            }
+            if c.style.classFilter == .custom { let it = pc.addItem(withTitle: "Custom (style sheet)", action: nil, keyEquivalent: ""); it.state = .on }
+            pc.addItem(.separator())
+            for (t, n) in [("Classify Region…", "POINTCLOUDCLASSIFY"), ("Crop…", "POINTCLOUDCROP"), ("Style…", "POINTCLOUDSTYLE"), ("Quick Profile", "CREATEQUICKPROFILE")] {
+                pc.addItem(withTitle: t, action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = n
+            }
+            let pcItem = NSMenuItem(title: "Point Cloud", action: nil, keyEquivalent: "")
+            menu.addItem(pcItem); menu.setSubmenu(pc, for: pcItem)
+        }
+        menu.addItem(.separator())
         if !doc.viewState.selectedRefs.isEmpty {
             for n in ["ERASE", "MOVE", "COPY", "ROTATE", "SCALE", "MIRROR", "LIST"] { menu.addItem(withTitle: n.capitalized, action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = n }
+            if sel.contains(where: { r in if case .drawing = r { return true }; if case .featureLine = r { return true }; if case .alignment = r { return true }; return false }) {
+                menu.addItem(withTitle: "Quick Profile Along Object", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = "CREATEQUICKPROFILE"
+            }
             menu.addItem(.separator())
             if let cmd = commands, !cmd.definitionFromSelection().isEmpty {
                 menu.addItem(withTitle: "Create Surface from Selection…", action: #selector(menuCreateSurface), keyEquivalent: "")
@@ -1617,17 +1723,29 @@ final class PlanNSView: NSView {
             menu.addItem(withTitle: "Deselect All", action: #selector(menuDeselect), keyEquivalent: "")
         } else {
             for n in ["LINE", "PLINE", "CIRCLE", "ARC", "RECTANG", "TEXT"] { menu.addItem(withTitle: n.capitalized, action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = n }
+            if !doc.project.surfaces.isEmpty || !doc.project.pointClouds.isEmpty {
+                menu.addItem(withTitle: "Quick Profile…", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = "CREATEQUICKPROFILE"
+            }
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Zoom Extents", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = "ZOOM"
         for item in menu.items { item.target = self }
+        for sub in [isolate] + menu.items.compactMap(\.submenu) { for item in sub.items where item.action == #selector(menuRun(_:)) || item.action == #selector(menuCloudFilter(_:)) { item.target = self } }
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
 
     @objc private func menuRun(_ sender: NSMenuItem) {
-        guard let name = sender.representedObject as? String else { return }
+        guard let name = sender.representedObject as? String, let eng = engine else { return }
         if name == "ZOOM" { document?.viewState.requestZoom(.extents); return }
-        engine?.run(name)
+        // "DRAWORDER A": run the command, then feed the option keyword.
+        let parts = name.split(separator: " ")
+        eng.run(String(parts[0]))
+        if parts.count > 1 { eng.inputText = String(parts[1]); eng.submit() }
+    }
+
+    @objc private func menuCloudFilter(_ sender: NSMenuItem) {
+        guard let doc = document, let raw = sender.representedObject as? String, let f = PointCloudStyle.ClassFilter(rawValue: raw) else { return }
+        for r in doc.viewState.selectedRefs { if case .pointCloud(let id) = r { doc.commands.setPointCloudClassFilter(id, f) } }
     }
 
     @objc private func menuDeselect() { document?.viewState.selectedRefs = [] }

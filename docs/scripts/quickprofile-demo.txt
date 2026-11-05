@@ -1,0 +1,13 @@
+# Quick profile demo (run with CIVILSTUDIO_SNAPSHOT_POINTCLOUD=survey.copc.laz and
+# CIVILSTUDIO_SNAPSHOT_PCSURFACE=3,ground): a profile line drawn across the site
+# samples the ground surface and the cloud points in a 2 ft slab.
+CREATEQUICKPROFILE
+T
+2
+5791710,2236520
+5791850,2236650
+5791990,2236780
+
+@wait
+@zoom
+@wait

@@ -93,10 +93,23 @@ enum SnapshotSupport {
                 let filter: CloudSurfaceBuilder.Filter = parts.count > 1 ? (parts[1] == "classified" ? .groundClassified : parts[1] == "lowest" ? .lowest : parts[1] == "nearest" ? .nearest : .groundFilter) : .groundFilter
                 let unit = document.project.linearUnit
                 let t0 = Date()
-                if let r = try? CloudSurfaceBuilder.build(file: l.file, hierarchy: l.hierarchy, options: .init(cellSize: spacing, filter: filter, ground: .defaults(metersPerUnit: (c.unit ?? unit).metersPerUnit), maximumTriangleLength: spacing * 5), accept: c.crops.isEmpty ? nil : { c.passesCrops(c.toDrawing($0, drawingUnit: unit)) }, toDrawing: { c.toDrawing($0, drawingUnit: unit) }) {
+                if let r = try? CloudSurfaceBuilder.build(file: l.file, hierarchy: l.hierarchy, options: .init(cellSize: spacing, filter: filter, ground: .defaults(metersPerUnit: (c.unit ?? unit).metersPerUnit), maximumTriangleLength: spacing * 5), accept: c.crops.isEmpty ? nil : { c.passesCrops(c.toDrawing($0, drawingUnit: unit)) }, classification: c.hasClassRegions ? { p, k in UInt8(c.classification(of: c.toDrawing(p, drawingUnit: unit), original: Int(k))) } : nil, toDrawing: { c.toDrawing($0, drawingUnit: unit) }) {
                     let s = TinSurface(name: "EG from \(c.name)", description: "headless", vertices: r.vertices, triangles: r.triangles, majorContourInterval: unit.defaultMajorContourInterval, minorContourInterval: unit.defaultMinorContourInterval, maximumTriangleLength: spacing * 5)
                     document.commands.addPointCloudSurface(s, pointsRead: r.grid.pointsRead, cells: r.grid.occupied, ground: r.groundCells)
                     document.engine.log(String(format: "snapshot: surface from point cloud in %.1f s", Date().timeIntervalSince(t0)))
+                }
+            }
+            // CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=tolerance classifies the first cloud's ground against the last surface
+            // (the one PCSURFACE just built) into <name>-classified.copc.laz and switches the cloud to it.
+            if let spec = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_PCCLASSIFY"], let tol = Double(spec), let c = document.project.pointClouds.first, let l = document.pointClouds.loaded(c), let s = document.project.surfaces.last, let url = c.fileURL(hostURL: document.fileURL) {
+                let unit = document.project.linearUnit
+                let out = url.deletingLastPathComponent().appendingPathComponent(url.deletingPathExtension().deletingPathExtension().lastPathComponent + "-classified.copc.laz")
+                let query = document.cache.query(for: s)
+                if let (n, g) = try? GroundClassifier.classify(file: l.file, hierarchy: l.hierarchy, ground: query, toDrawing: { c.toDrawing($0, drawingUnit: unit) }, tolerance: tol, to: out, classification: c.hasClassRegions ? { p, k in UInt8(c.classification(of: c.toDrawing(p, drawingUnit: unit), original: Int(k))) } : nil) {
+                    document.commands.setPointCloudPath(c.id, path: out.path, relative: false)
+                    if c.hasClassRegions { document.commands.clearPointCloudClassRegions(c.id) }
+                    document.commands.setPointCloudStyle(c.id, { var st = c.style; st.colorMode = .classification; return st }())
+                    document.engine.log("snapshot: classified \(n) points, \(g) ground")
                 }
             }
             // CIVILSTUDIO_SNAPSHOT_SCRIPT: a file of command-line entries, one per
@@ -318,6 +331,8 @@ enum SnapshotSupport {
             case "attachXref": if let x = p.xrefs.first, let u = document.xrefs.resolved(x).url { document.commands.present(.attachXref(u, .attach)) }
             case "pointCloudManager": document.commands.present(.pointCloudManager)
             case "createSurfaceFromPointCloud": document.commands.present(.createSurfaceFromPointCloud(p.pointClouds.first?.id))
+            case "exportPointCloud": document.commands.present(.exportPointCloud(p.pointClouds.first?.id))
+            case "classifyPointCloud": document.commands.present(.classifyPointCloud(p.pointClouds.first?.id))
             case "pointCloudStyle": if let c = p.pointClouds.first { document.commands.present(.pointCloudStyle(c.id)) }
             case "attachPointCloud": if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_POINTCLOUD"]?.split(separator: ",").first { document.commands.present(.attachPointCloud(URL(fileURLWithPath: String(path)))) }
             default: break

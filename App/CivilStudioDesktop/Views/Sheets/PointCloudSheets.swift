@@ -320,7 +320,11 @@ struct PointCloudStyleSheet: View {
                 Text("Density is the share of the \(PointCloudSettings.budget / 1_000_000) M-point budget this cloud may draw per frame (POINTCLOUDDENSITY).").font(.caption).foregroundStyle(.secondary)
             }
             Section("Classification") {
-                let codes = Array(Set(Array(0...18) + Array(s.classificationColors.keys) + Array(s.hiddenClasses))).sorted()
+                Picker("Show", selection: Binding(get: { s.classFilter }, set: { f in set(c) { $0.setClassFilter(f) } })) {
+                    ForEach(PointCloudStyle.ClassFilter.allCases, id: \.self) { f in Text(f.rawValue).tag(f) }
+                }
+                Text("Ground is class 2. Custom keeps the checkboxes below; Classify Ground and Classify Region give an unclassified scan its classes.").font(.caption).foregroundStyle(.secondary)
+                let codes = Array(Set(Array(0...18) + Array(s.classificationColors.keys) + Array(s.hiddenClasses.filter { $0 > 18 && s.classFilter == .custom }) + c.classRegions.map(\.toClass))).sorted()
                 ForEach(codes, id: \.self) { code in
                     HStack {
                         Toggle("", isOn: Binding(get: { !s.hiddenClasses.contains(code) }, set: { on in set(c) { if on { $0.hiddenClasses.remove(code) } else { $0.hiddenClasses.insert(code) } } })).labelsHidden()
@@ -390,7 +394,31 @@ struct PointCloudEditor: View {
                 HStack { Text("Point size"); Slider(value: Binding(get: { c.style.pointSize }, set: { v in edit(c) { $0.style.pointSize = v.rounded() } }), in: 1...8, step: 1); Text("\(Int(c.style.pointSize)) px").frame(width: 40) }
                 Toggle("Eye-Dome Lighting", isOn: Binding(get: { c.style.eyeDomeLighting }, set: { v in edit(c) { $0.style.eyeDomeLighting = v } }))
                 HStack { Text("Density"); Slider(value: Binding(get: { c.style.density }, set: { v in edit(c) { $0.style.density = v } }), in: 0.05...1); Text("\(Int(c.style.density * 100)) %").frame(width: 40) }
+                Picker("Show", selection: Binding(get: { c.style.classFilter }, set: { f in commands.setPointCloudClassFilter(c.id, f) })) {
+                    ForEach(PointCloudStyle.ClassFilter.allCases, id: \.self) { f in Text(f.rawValue).tag(f) }
+                }
+                HStack {
+                    NumberField(label: "Draw order", value: Binding(get: { Double(c.drawOrder) }, set: { v in edit(c) { $0.drawOrder = Int(v.rounded()) } }), format: "%.0f")
+                    Button("Front") { commands.drawOrder([.pointCloud(c.id)], .front) }
+                    Button("Back") { commands.drawOrder([.pointCloud(c.id)], .back) }
+                }
                 Button("Style…") { commands.present(.pointCloudStyle(c.id)) }
+            }
+            Section("Classification regions (\(c.classRegions.count))") {
+                if c.classRegions.isEmpty { Text("No regions — Classify Region (POINTCLOUDCLASSIFY) assigns a class to the points inside a drawn polygon. Regions apply on top of the file; Export and Classify Ground bake them in.").font(.caption).foregroundStyle(.secondary) }
+                ForEach(c.classRegions) { r in
+                    HStack {
+                        Toggle(r.name + " (\(r.vertices.count) vertices" + (r.fromClass.map { ", from \($0)" } ?? "") + (r.minZ != nil || r.maxZ != nil ? String(format: ", Z %@–%@", r.minZ.map { String(format: "%.2f", $0) } ?? "−∞", r.maxZ.map { String(format: "%.2f", $0) } ?? "∞") : "") + ")", isOn: Binding(get: { r.isEnabled }, set: { v in var n = r; n.isEnabled = v; commands.updatePointCloudClassRegion(c.id, n) }))
+                        Picker("", selection: Binding(get: { r.toClass }, set: { v in var n = r; n.toClass = v; n.name = PointCloudStyle.classificationNames[v] ?? "Class \(v)"; commands.updatePointCloudClassRegion(c.id, n) })) {
+                            ForEach(Array(PointCloudStyle.classificationNames.keys.sorted()) + ([r.toClass].filter { PointCloudStyle.classificationNames[$0] == nil }), id: \.self) { k in Text("\(k) \(PointCloudStyle.classificationNames[k] ?? "")").tag(k) }
+                        }.labelsHidden().frame(width: 150)
+                        Button(role: .destructive) { commands.removePointCloudClassRegion(c.id, r.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                    }
+                }
+                HStack {
+                    Button("Classify Region…") { commands.run("POINTCLOUDCLASSIFY") }
+                    Button("Remove All") { commands.clearPointCloudClassRegions(c.id) }.disabled(c.classRegions.isEmpty)
+                }
             }
             Section("Crops (\(c.crops.count))") {
                 if c.crops.isEmpty { Text("No crops — POINTCLOUDCROP adds a rectangular, polygonal or circular boundary.").font(.caption).foregroundStyle(.secondary) }

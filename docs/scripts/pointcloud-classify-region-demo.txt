@@ -1,0 +1,31 @@
+# Manual classification demo on the synthetic feature site (features.copc.laz):
+# the building block becomes Building (6) and the pole Transmission tower (15)
+# by code, the regions are listed, then everything shows by classification.
+@select pointcloud
+POINTCLOUDCLASSIFY
+B
+R
+5792024,2236024
+5792046,2236046
+
+@wait
+@select pointcloud
+POINTCLOUDCLASSIFY
+C
+15
+P
+5792012,2236042
+5792018,2236042
+5792018,2236048
+5792012,2236048
+
+
+@wait
+@select pointcloud
+POINTCLOUDFILTER
+L
+
+@zoom
+@wait
+@select pointcloud
+@describe

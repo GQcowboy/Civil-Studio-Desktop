@@ -275,7 +275,7 @@ final class PointCloudCache: ObservableObject {
                 let fp = h.coordinate(x: n.positions[3 * i], y: n.positions[3 * i + 1], z: n.positions[3 * i + 2])
                 guard fp.x >= box.0.x, fp.x <= box.1.x, fp.y >= box.0.y, fp.y <= box.1.y else { continue }
                 let d = c.toDrawing(fp, drawingUnit: unit)
-                guard c.passesCrops(d) else { continue }
+                guard c.shows(d, class: Int(n.attributes[8 * i + 6])) else { continue }
                 let dist = d.plan.distance(to: w)
                 if dist <= tol, best == nil || dist < best!.0 { best = (dist, d) }
             }
@@ -285,7 +285,7 @@ final class PointCloudCache: ObservableObject {
 
     /// Points of a cloud within `halfWidth` of the line a→b (drawing space), as
     /// (distance along the line, elevation, rgb). Reads the needed nodes synchronously.
-    func sectionPoints(in c: PointCloud, from a: Point2D, to b: Point2D, halfWidth: Double, limit: Int = 300_000) -> [(offset: Double, z: Double, rgb: (UInt8, UInt8, UInt8))] {
+    func sectionPoints(in c: PointCloud, from a: Point2D, to b: Point2D, halfWidth: Double, limit: Int = 300_000) -> [(offset: Double, z: Double, rgb: (UInt8, UInt8, UInt8), cls: Int)] {
         guard let l = loaded(c) else { return [] }
         let unit = document.project.linearUnit
         let len = a.distance(to: b)
@@ -305,7 +305,7 @@ final class PointCloudCache: ObservableObject {
             stack.append(contentsOf: hier.childKeys(of: k))
         }
         let h = l.file.header
-        var out: [(offset: Double, z: Double, rgb: (UInt8, UInt8, UInt8))] = []
+        var out: [(offset: Double, z: Double, rgb: (UInt8, UInt8, UInt8), cls: Int)] = []
         for k in keys {
             guard let n = l.node(k, tick: tick) ?? loadNow(l, k) else { continue }
             for i in 0..<n.count {
@@ -315,9 +315,41 @@ final class PointCloudCache: ObservableObject {
                 let v = d.plan - a
                 let along = v.dx * dir.dx + v.dy * dir.dy
                 let across = abs(v.dx * dir.dy - v.dy * dir.dx)
-                guard along >= 0, along <= len, across <= halfWidth, c.passesCrops(d) else { continue }
-                out.append((along, d.z, (n.attributes[8 * i], n.attributes[8 * i + 1], n.attributes[8 * i + 2])))
+                guard along >= 0, along <= len, across <= halfWidth, c.shows(d, class: Int(n.attributes[8 * i + 6])) else { continue }
+                out.append((along, d.z, (n.attributes[8 * i], n.attributes[8 * i + 1], n.attributes[8 * i + 2]), c.classification(of: d, original: Int(n.attributes[8 * i + 6]))))
                 if out.count >= limit { return out }
+            }
+        }
+        return out
+    }
+
+    /// Every point of a cloud within `radius` of a plan position (drawing space, crops applied), all levels.
+    func points(near w: Point2D, radius: Double, in c: PointCloud) -> [Point3D] {
+        guard let l = loaded(c) else { return [] }
+        let unit = document.project.linearUnit
+        let corners = [Point2D(x: w.x - radius, y: w.y - radius), Point2D(x: w.x + radius, y: w.y - radius), Point2D(x: w.x + radius, y: w.y + radius), Point2D(x: w.x - radius, y: w.y + radius)].map { c.toFile(Point3D(x: $0.x, y: $0.y, z: 0), drawingUnit: unit) }
+        let lo = Point3D(x: corners.map(\.x).min()!, y: corners.map(\.y).min()!, z: -.infinity), hi = Point3D(x: corners.map(\.x).max()!, y: corners.map(\.y).max()!, z: .infinity)
+        let hier = l.hierarchy
+        var keys: [VoxelKey] = []
+        var stack: [VoxelKey] = [.root]
+        while let k = stack.popLast() {
+            guard let e = hier.entry(k) else { continue }
+            let nb = hier.bounds(of: k)
+            guard nb.max.x >= lo.x, nb.min.x <= hi.x, nb.max.y >= lo.y, nb.min.y <= hi.y else { continue }
+            if e.pointCount > 0 { keys.append(k) }
+            stack.append(contentsOf: hier.childKeys(of: k))
+        }
+        let h = l.file.header
+        var out: [Point3D] = []
+        for k in keys {
+            guard let n = l.node(k, tick: tick) ?? loadNow(l, k) else { continue }
+            for i in 0..<n.count {
+                let fp = h.coordinate(x: n.positions[3 * i], y: n.positions[3 * i + 1], z: n.positions[3 * i + 2])
+                guard fp.x >= lo.x, fp.x <= hi.x, fp.y >= lo.y, fp.y <= hi.y else { continue }
+                let d = c.toDrawing(fp, drawingUnit: unit)
+                guard d.plan.distance(to: w) <= radius, c.shows(d, class: Int(n.attributes[8 * i + 6])) else { continue }
+                out.append(d)
+                if out.count >= 2_000_000 { return out }
             }
         }
         return out

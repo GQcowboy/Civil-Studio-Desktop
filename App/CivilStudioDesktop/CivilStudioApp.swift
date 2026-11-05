@@ -83,6 +83,7 @@ struct CivilMenu: View {
         Button("Create Alignment…") { document?.commands.present(.createAlignment) }.disabled(document == nil)
         Button("Create Surface Profile…") { document?.commands.present(.createSurfaceProfile) }.disabled(document == nil)
         Button("Profile Creation Tools…") { document?.commands.present(.createLayoutProfile) }.disabled(document == nil)
+        Button("Quick Profile") { document?.engine.run("CREATEQUICKPROFILE") }.disabled(document == nil)
         Button("Create Sample Lines…") { document?.commands.present(.createSampleLines) }.disabled(document == nil)
         Divider()
         Button("Create Assembly…") { document?.commands.present(.createAssembly) }.disabled(document == nil)
@@ -114,7 +115,12 @@ struct DrawMenu: View {
     @FocusedObject private var document: ProjectDocument?
 
     private func item(_ title: String, _ command: String, _ key: KeyEquivalent? = nil) -> some View {
-        let b = Button(title) { document?.engine.run(command) }.disabled(document == nil)
+        let b = Button(title) {
+            guard let eng = document?.engine else { return }
+            let parts = command.split(separator: " ")
+            eng.run(String(parts[0]))
+            if parts.count > 1 { eng.inputText = String(parts[1]); eng.submit() }
+        }.disabled(document == nil)
         return Group { if let k = key { b.keyboardShortcut(k, modifiers: [.command, .option]) } else { b } }
     }
 
@@ -158,6 +164,20 @@ struct DrawMenu: View {
             item("Crop…", "POINTCLOUDCROP")
             item("Uncrop", "POINTCLOUDUNCROP")
             item("Create Surface from Point Cloud…", "CREATESURFACEFROMPOINTCLOUD")
+            Divider()
+            item("Points from Cloud", "POINTCLOUDCREATEPOINT")
+            item("Extract Edge", "POINTCLOUDEXTRACTEDGE")
+            item("Extract Corner", "POINTCLOUDEXTRACTCORNER")
+            item("Extract Center Line", "POINTCLOUDEXTRACTCENTERLINE")
+            Divider()
+            Menu("Show") {
+                item("All Points", "POINTCLOUDSHOW A"); item("Ground Only", "POINTCLOUDSHOW G"); item("Non-ground Only", "POINTCLOUDSHOW N"); item("Filter…", "POINTCLOUDFILTER")
+            }
+            item("Classify Region…", "POINTCLOUDCLASSIFY")
+            item("Quick Profile", "CREATEQUICKPROFILE")
+            Divider()
+            item("Export…", "POINTCLOUDEXPORT")
+            item("Classify Ground…", "POINTCLOUDCLASSIFYGROUND")
             item("Density…", "POINTCLOUDDENSITY")
             item("Reload All", "POINTCLOUDRELOAD")
         }
@@ -203,6 +223,13 @@ struct ModifyMenu: View {
             if let d = document, case .featureLine(let sid, let lid)? = d.viewState.selection { d.commands.present(.elevationEditor(site: sid, line: lid)) }
         }.disabled(document == nil)
         item("Quick Elevation Edit", "QUICKELEVATIONEDIT"); item("Elevations from Surface", "ELEVATIONSFROMSURFACE"); item("Raise/Lower Superline", "RAISELOWER"); item("Set Grade Between Points", "SETGRADE")
+        Divider()
+        Menu("Draw Order") {
+            item("Bring to Front", "BRINGTOFRONT"); item("Send to Back", "SENDTOBACK"); item("Draw Order…", "DRAWORDER")
+        }
+        Menu("Isolate") {
+            item("Isolate Objects", "ISOLATEOBJECTS"); item("Hide Objects", "HIDEOBJECTS"); item("End Object Isolation", "UNISOLATEOBJECTS")
+        }
         Divider()
         item("Match Properties", "MATCHPROP"); item("List", "LIST"); item("Measure (Distance/Radius/Angle/Area/Point/Quick)", "MEASUREGEOM"); item("Distance", "DIST"); item("Area", "AREA"); item("ID Point", "ID")
     }

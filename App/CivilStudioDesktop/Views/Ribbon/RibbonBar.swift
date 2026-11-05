@@ -96,6 +96,7 @@ struct RibbonBar: View {
         }
         RibbonPanel("Profile & Section Views") {
             RibbonButton("Profile View", system: "chart.xyaxis.line", large: true) { viewState.showProfileView.toggle() }
+            RibbonButton("Quick Profile", system: "chart.line.uptrend.xyaxis", large: true) { commands.run("CREATEQUICKPROFILE") }.disabled(document.project.surfaces.isEmpty && document.project.pointClouds.isEmpty)
             RibbonButton("3D Model", system: "cube", large: true) { viewState.modelLayout = viewState.modelLayout == .plan ? .planAndModel : .plan }
             RibbonButton("Zoom Extents", system: "arrow.up.left.and.down.right.magnifyingglass", large: true) { commands.zoomExtents() }
         }
@@ -325,6 +326,16 @@ struct RibbonBar: View {
                 RibbonButton("Lengthen", system: "arrow.left.and.line.vertical.and.arrow.right") { commands.run("LENGTHEN") }
                 RibbonButton("Edit Polyline", system: "pencil.and.outline") { commands.run("PEDIT") }
             }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Bring to Front", system: "square.3.stack.3d.top.filled") { commands.run("BRINGTOFRONT") }
+                RibbonButton("Send to Back", system: "square.3.stack.3d.bottom.filled") { commands.run("SENDTOBACK") }
+                RibbonButton("Draw Order…", system: "square.3.stack.3d") { commands.run("DRAWORDER") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Hide Objects", system: "eye.slash") { commands.run("HIDEOBJECTS") }
+                RibbonButton("Isolate Objects", system: "eye") { commands.run("ISOLATEOBJECTS") }
+                RibbonButton(viewState.hiddenRefs.isEmpty ? "End Isolation" : "End Isolation (\(viewState.hiddenRefs.count))", system: "lightbulb") { commands.run("UNISOLATEOBJECTS") }.disabled(viewState.hiddenRefs.isEmpty)
+            }
         }
     }
 
@@ -418,7 +429,33 @@ struct RibbonBar: View {
                 RibbonButton("Uncrop", system: "crop.rotate") { commands.run("POINTCLOUDUNCROP") }.disabled(document.project.pointClouds.isEmpty)
             }
             RibbonButton("Create Surface", system: "square.3.layers.3d.down.right", large: true) { commands.run("CREATESURFACEFROMPOINTCLOUD") }.disabled(document.project.pointClouds.isEmpty)
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Points from Cloud", system: "smallcircle.filled.circle") { commands.run("POINTCLOUDCREATEPOINT") }.disabled(document.project.pointClouds.isEmpty)
+                RibbonButton("Extract Edge", system: "line.diagonal") { commands.run("POINTCLOUDEXTRACTEDGE") }.disabled(document.project.pointClouds.isEmpty)
+                RibbonButton("Extract Corner", system: "arrow.up.left.and.arrow.down.right") { commands.run("POINTCLOUDEXTRACTCORNER") }.disabled(document.project.pointClouds.isEmpty)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Center Line", system: "cylinder") { commands.run("POINTCLOUDEXTRACTCENTERLINE") }.disabled(document.project.pointClouds.isEmpty)
+                RibbonButton("Export", system: "square.and.arrow.up") { commands.run("POINTCLOUDEXPORT") }.disabled(document.project.pointClouds.isEmpty)
+                RibbonButton("Classify Ground", system: "mountain.2") { commands.run("POINTCLOUDCLASSIFYGROUND") }.disabled(document.project.pointClouds.isEmpty || document.project.surfaces.isEmpty)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Show All", system: "circle.grid.3x3.fill") { cloudFilter(.all) }.disabled(document.project.pointClouds.isEmpty)
+                RibbonButton("Ground Only", system: "circle.bottomhalf.filled") { cloudFilter(.ground) }.disabled(document.project.pointClouds.isEmpty)
+                RibbonButton("Non-ground", system: "circle.tophalf.filled") { cloudFilter(.nonGround) }.disabled(document.project.pointClouds.isEmpty)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Classify Region", system: "lasso") { commands.run("POINTCLOUDCLASSIFY") }.disabled(document.project.pointClouds.isEmpty)
+                RibbonButton("Filter…", system: "line.3.horizontal.decrease.circle") { commands.run("POINTCLOUDFILTER") }.disabled(document.project.pointClouds.isEmpty)
+                RibbonButton("Quick Profile", system: "chart.line.uptrend.xyaxis") { commands.run("CREATEQUICKPROFILE") }.disabled(document.project.pointClouds.isEmpty && document.project.surfaces.isEmpty)
+            }
         }
+    }
+
+    /// The selected cloud, else every cloud, takes the class filter.
+    private func cloudFilter(_ f: PointCloudStyle.ClassFilter) {
+        let picked = viewState.selectedRefs.compactMap { r -> UUID? in if case .pointCloud(let id) = r { return id } else { return nil } }
+        for id in (picked.isEmpty ? document.project.pointClouds.map(\.id) : picked) { commands.setPointCloudClassFilter(id, f) }
     }
 
     @ViewBuilder private var insertPanels: some View {

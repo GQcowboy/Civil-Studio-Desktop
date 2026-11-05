@@ -139,6 +139,10 @@ struct StatusBar: View {
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Running object snaps: click to choose modes (F3 toggles; Shift+right-click in the drawing for a one-shot override)")
             Toggle(isOn: $engine.dynamicInput) { Text("DYN") }.toggleStyle(.button).buttonStyle(.borderless).help("Dynamic input (F12)")
             Toggle(isOn: $engine.showCommandLine) { Image(systemName: "terminal") }.toggleStyle(.button).buttonStyle(.borderless).help("Command line")
+            if !viewState.hiddenRefs.isEmpty {
+                Button { commands.endIsolation() } label: { Label("\(viewState.hiddenRefs.count) hidden", systemImage: "lightbulb.slash") }
+                    .buttonStyle(.borderless).foregroundStyle(Color.orange).help("Objects hidden by Hide/Isolate Objects: click to end object isolation")
+            }
             Divider().frame(height: 14)
             Button { commands.zoomExtents() } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }
                 .buttonStyle(.borderless).help("Zoom Extents (⇧⌘E)")
@@ -218,6 +222,8 @@ struct SheetRouter: View {
         case .pointCloudManager: PointCloudManagerSheet(document: document, commands: commands)
         case .pointCloudStyle(let id): PointCloudStyleSheet(document: document, commands: commands, cloudID: id)
         case .createSurfaceFromPointCloud(let id): CreateSurfaceFromPointCloudSheet(document: document, commands: commands, preselected: id)
+        case .exportPointCloud(let id): ExportPointCloudSheet(document: document, commands: commands, preselected: id)
+        case .classifyPointCloud(let id): ClassifyPointCloudSheet(document: document, commands: commands, preselected: id)
         case .superlinesFromObjects: CreateSuperlinesFromObjectsSheet(document: document, viewState: viewState, commands: commands)
         }
     }

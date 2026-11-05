@@ -51,7 +51,7 @@ public enum PointCloudSampler {
     public typealias Progress = (Double) -> Void
 
     /// Bins the cloud. `accept` can reject points (crops) in file coordinates.
-    public static func grid(file: LasFile, hierarchy: PointCloudHierarchy, options o: Options, accept: ((Point3D) -> Bool)? = nil, progress: Progress? = nil, isCancelled: (() -> Bool)? = nil) throws -> Grid {
+    public static func grid(file: LasFile, hierarchy: PointCloudHierarchy, options o: Options, accept: ((Point3D) -> Bool)? = nil, classification: ((Point3D, UInt8) -> UInt8)? = nil, progress: Progress? = nil, isCancelled: (() -> Bool)? = nil) throws -> Grid {
         let h = file.header
         let lo = o.window?.min ?? h.min.plan, hi = o.window?.max ?? h.max.plan
         let cell = max(o.cellSize, 1e-6)
@@ -93,10 +93,10 @@ public enum PointCloudSampler {
             if let f = failure { throw f }
             for case let b? in blocks {
                 for i in 0..<b.count {
-                    let cls = Int(b.classification[i])
-                    if let classes, !classes.contains(cls) { continue }
                     let p = b.point(i, header: h)
                     guard p.x >= lo.x, p.x <= hi.x, p.y >= lo.y, p.y <= hi.y else { continue }
+                    let cls = Int(classification?(p, b.classification[i]) ?? b.classification[i])
+                    if let classes, !classes.contains(cls) { continue }
                     if let accept, !accept(p) { continue }
                     let ix = min(nx - 1, Int((p.x - lo.x) / cell)), iy = min(ny - 1, Int((p.y - lo.y) / cell))
                     let k = iy * nx + ix
@@ -261,10 +261,10 @@ public enum CloudSurfaceBuilder {
 
     /// Full pipeline on a cloud file; `toDrawing` converts vertices before triangulation
     /// so the TIN is in drawing space.
-    public static func build(file: LasFile, hierarchy: PointCloudHierarchy, options o: Options, window: (min: Point2D, max: Point2D)? = nil, accept: ((Point3D) -> Bool)? = nil, toDrawing: (Point3D) -> Point3D, progress: ((String, Double) -> Void)? = nil, isCancelled: (() -> Bool)? = nil) throws -> (vertices: [Point3D], triangles: [TinTriangle], grid: PointCloudSampler.Grid, groundCells: Int) {
+    public static func build(file: LasFile, hierarchy: PointCloudHierarchy, options o: Options, window: (min: Point2D, max: Point2D)? = nil, accept: ((Point3D) -> Bool)? = nil, classification: ((Point3D, UInt8) -> UInt8)? = nil, toDrawing: (Point3D) -> Point3D, progress: ((String, Double) -> Void)? = nil, isCancelled: (() -> Bool)? = nil) throws -> (vertices: [Point3D], triangles: [TinTriangle], grid: PointCloudSampler.Grid, groundCells: Int) {
         var so = PointCloudSampler.Options(cellSize: o.cellSize, window: window, classes: o.filter == .groundClassified ? [2] : nil, detail: o.detail)
         if o.filter == .groundClassified { so.classes = [2] }
-        let g = try PointCloudSampler.grid(file: file, hierarchy: hierarchy, options: so, accept: accept, progress: { progress?("Reading points", $0 * 0.6) }, isCancelled: isCancelled)
+        let g = try PointCloudSampler.grid(file: file, hierarchy: hierarchy, options: so, accept: accept, classification: classification, progress: { progress?("Reading points", $0 * 0.6) }, isCancelled: isCancelled)
         progress?("Filtering", 0.65)
         let (fileVertices, groundCells) = vertices(from: g, filter: o.filter, ground: o.ground)
         if isCancelled?() == true { throw PointCloudIndexer.Cancelled() }

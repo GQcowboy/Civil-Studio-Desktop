@@ -114,7 +114,7 @@ struct CreateSurfaceFromPointCloudSheet: View {
         let majorC = unit.defaultMajorContourInterval, minorC = unit.defaultMinorContourInterval
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let r = try CloudSurfaceBuilder.build(file: loaded.file, hierarchy: loaded.hierarchy, options: opts, accept: crops ? { c.passesCrops(c.toDrawing($0, drawingUnit: unit)) } : nil, toDrawing: { c.toDrawing($0, drawingUnit: unit) }, progress: { ph, fr in DispatchQueue.main.async { phase = ph; fraction = fr } }, isCancelled: { flag.value })
+                let r = try CloudSurfaceBuilder.build(file: loaded.file, hierarchy: loaded.hierarchy, options: opts, accept: crops ? { c.passesCrops(c.toDrawing($0, drawingUnit: unit)) } : nil, classification: c.hasClassRegions ? { p, k in UInt8(c.classification(of: c.toDrawing(p, drawingUnit: unit), original: Int(k))) } : nil, toDrawing: { c.toDrawing($0, drawingUnit: unit) }, progress: { ph, fr in DispatchQueue.main.async { phase = ph; fraction = fr } }, isCancelled: { flag.value })
                 let desc = "From point cloud \(c.name): \(filter.rawValue.lowercased()), \(String(format: "%.2f", cellSize)) \(unit.abbreviation) grid, \(r.grid.pointsRead.formatted()) points read" + (r.vertices.count != r.groundCells ? "" : "")
                 let s = TinSurface(name: surfaceName, description: desc, vertices: r.vertices, triangles: r.triangles, majorContourInterval: majorC, minorContourInterval: minorC, maximumTriangleLength: opts.maximumTriangleLength)
                 DispatchQueue.main.async {

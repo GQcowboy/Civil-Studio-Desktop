@@ -1,0 +1,9 @@
+# Draw order demo (run with CIVILSTUDIO_SNAPSHOT_POINTCLOUD=features.copc.laz and
+# CIVILSTUDIO_SNAPSHOT_PDF=sheet.pdf,0,400,400,1800,450,5792000,2236000,5792065,2236002
+# so the sample sheet lies under the cloud): bring the sheet to the front of the
+# underlays, then hide the cloud and end the isolation.
+@select pdf
+BRINGTOFRONT
+@wait
+@zoom
+@wait

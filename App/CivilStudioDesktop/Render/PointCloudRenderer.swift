@@ -79,8 +79,17 @@ final class PointCloudRenderer {
         var cropSize = SIMD2<Float>(1, 1)
         var cropZ = SIMD2<Float>(0, 0)
         var cropZEnabled: Int32 = 0
-        var pad0: Int32 = 0
+        /// Classification regions in the region table (0 = none).
+        var regionCount: Int32 = 0
     }
+
+    /// One manual classification region on the GPU (see `PointCloudClassRegion`).
+    struct ClassRegionGPU {
+        var z = SIMD2<Float>(-1e30, 1e30)
+        var fromClass: Int32 = -1
+        var toClass: Int32 = 0
+    }
+    static let maxRegions = 255
 
     struct NodeUniforms {
         var originInt = SIMD3<Int32>(0, 0, 0)
@@ -114,6 +123,15 @@ final class PointCloudRenderer {
     private var compositeDepthState: MTLDepthStencilState?
     private var colorTex: MTLTexture?, linearDepthTex: MTLTexture?, depthTex: MTLTexture?, outTex: MTLTexture?
     private var cropMasks: [UUID: (hash: Int, texture: MTLTexture, origin: SIMD2<Float>, size: SIMD2<Float>)] = [:]
+    private var regionMasks: [UUID: (hash: Int, texture: MTLTexture)] = [:]
+    private lazy var emptyRegionMask: MTLTexture? = {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Uint, width: 1, height: 1, mipmapped: false)
+        d.usage = .shaderRead
+        let t = device.makeTexture(descriptor: d)
+        var zero: UInt8 = 0
+        t?.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &zero, bytesPerRow: 1)
+        return t
+    }()
     private let lock = NSLock()
 
     private static var shared: [ObjectIdentifier: PointCloudRenderer] = [:]
@@ -191,9 +209,42 @@ final class PointCloudRenderer {
     // MARK: Crop masks
 
     /// Rasterises the cloud's enabled crops into a mask over its plan bounds (1 = shown).
+    /// The drawing-space frame the crop and region masks cover.
+    private func maskFrame(for c: PointCloud, unit: LinearUnit) -> Bounds2D? { c.bounds(drawingUnit: unit)?.expanded(by: 1) }
+
+    /// Classification regions rasterised into an index mask (0 = no region,
+    /// k = the k-th enabled region, later regions painted over earlier ones).
+    private func regionMask(for c: PointCloud, unit: LinearUnit) -> (MTLTexture, [ClassRegionGPU])? {
+        let regions = Array(c.classRegions.filter { $0.isEnabled && $0.vertices.count >= 3 }.suffix(PointCloudRenderer.maxRegions))
+        guard !regions.isEmpty, let b = maskFrame(for: c, unit: unit) else { regionMasks[c.id] = nil; return nil }
+        let table = regions.map { r in ClassRegionGPU(z: SIMD2(Float(r.minZ ?? -1e30), Float(r.maxZ ?? 1e30)), fromClass: Int32(r.fromClass ?? -1), toClass: Int32(r.toClass)) }
+        var h = Hasher(); h.combine(regions); h.combine(b)
+        let hash = h.finalize()
+        if let m = regionMasks[c.id], m.hash == hash { return (m.texture, table) }
+        let n = 1024
+        var mask = [UInt8](repeating: 0, count: n * n)
+        let cs = CGColorSpaceCreateDeviceGray()
+        mask.withUnsafeMutableBytes { raw in
+            guard let ctx = CGContext(data: raw.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n, space: cs, bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+            ctx.setShouldAntialias(false)
+            for (i, r) in regions.enumerated() {
+                ctx.setFillColor(gray: CGFloat(i + 1) / 255, alpha: 1)
+                let path = CGMutablePath()
+                path.addLines(between: r.vertices.map { CGPoint(x: ($0.x - b.minX) / b.width * Double(n), y: ($0.y - b.minY) / b.height * Double(n)) }); path.closeSubpath()
+                ctx.addPath(path); ctx.fillPath()
+            }
+        }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Uint, width: n, height: n, mipmapped: false)
+        d.usage = .shaderRead
+        guard let tex = device.makeTexture(descriptor: d) else { return nil }
+        tex.replace(region: MTLRegionMake2D(0, 0, n, n), mipmapLevel: 0, withBytes: mask, bytesPerRow: n)
+        regionMasks[c.id] = (hash, tex)
+        return (tex, table)
+    }
+
     private func cropMask(for c: PointCloud, unit: LinearUnit) -> (MTLTexture, SIMD2<Float>, SIMD2<Float>)? {
         let crops = c.crops.filter { $0.isEnabled && $0.vertices.count >= 3 }
-        guard !crops.isEmpty, let b = c.bounds(drawingUnit: unit)?.expanded(by: 1) else { cropMasks[c.id] = nil; return nil }
+        guard !crops.isEmpty, let b = maskFrame(for: c, unit: unit) else { cropMasks[c.id] = nil; return nil }
         var h = Hasher(); h.combine(crops); h.combine(b)
         let hash = h.finalize()
         if let m = cropMasks[c.id], m.hash == hash { return (m.texture, m.origin, m.size) }
@@ -284,12 +335,20 @@ final class PointCloudRenderer {
             }
             var maskTex: MTLTexture? = nil
             if let (tex, origin, size) = cropMask(for: c, unit: unit) { maskTex = tex; u.hasCrop = 1; u.cropOrigin = origin; u.cropSize = size }
+            var regionTex: MTLTexture? = emptyRegionMask
+            var regionTable = [ClassRegionGPU()]
+            if let (tex, table) = regionMask(for: c, unit: unit), let b = maskFrame(for: c, unit: unit) {
+                regionTex = tex; regionTable = table; u.regionCount = Int32(table.count)
+                u.cropOrigin = SIMD2(Float(b.minX), Float(b.minY)); u.cropSize = SIMD2(Float(b.width), Float(b.height))
+            }
             let cropOrigin = Point2D(x: Double(u.cropOrigin.x), y: Double(u.cropOrigin.y))
             var colors = (0..<256).map { k -> SIMD4<Float> in style.hiddenClasses.contains(k) ? SIMD4(0, 0, 0, 0) : classColor(style.color(forClass: k)) }
             if style.colorMode != .classification { for k in 0..<256 where !style.hiddenClasses.contains(k) { colors[k].w = 1 } }
             enc.setVertexBytes(&u, length: MemoryLayout<CloudUniforms>.stride, index: 2)
             enc.setFragmentBytes(&u, length: MemoryLayout<CloudUniforms>.stride, index: 2)
             enc.setVertexBytes(&colors, length: MemoryLayout<SIMD4<Float>>.stride * 256, index: 4)
+            enc.setVertexBytes(&regionTable, length: MemoryLayout<ClassRegionGPU>.stride * regionTable.count, index: 5)
+            enc.setVertexTexture(regionTex, index: 0)
             enc.setFragmentTexture(maskTex, index: 0)
             if style.eyeDomeLighting { anyEDL = true }
 

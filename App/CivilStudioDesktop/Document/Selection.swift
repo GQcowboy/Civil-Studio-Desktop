@@ -189,6 +189,12 @@ final class ViewState: ObservableObject {
     @Published var sectionStation: Double?
     /// Half-width of the slab of point cloud points drawn in section views (drawing units).
     @Published var sectionCloudThickness = 1.0
+    /// Objects hidden by HIDEOBJECTS / ISOLATEOBJECTS (AutoCAD's object
+    /// isolation): not drawn, not selectable, until UNISOLATEOBJECTS. Kept for
+    /// the session, like OBJECTISOLATIONMODE 0.
+    @Published var hiddenRefs: Set<EntityRef> = []
+    /// The temporary quick profile (CreateQuickProfile) shown in the profile view.
+    @Published var quickProfile: QuickProfile?
     @Published var lastMessage: String = "Ready"
     @Published var eventLog: [String] = []
 

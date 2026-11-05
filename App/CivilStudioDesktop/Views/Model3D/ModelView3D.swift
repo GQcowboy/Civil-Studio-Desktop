@@ -244,6 +244,7 @@ final class ModelSCNView: SCNView {
         var h = Hasher()
         h.combine(doc.project)
         h.combine(vs.exaggeration3D); h.combine(vs.shadeSurfaces3D); h.combine(vs.wireframe3D); h.combine(vs.selectedRefs)
+        h.combine(vs.hiddenRefs)
         h.combine(vs.showCorridors); h.combine(vs.showParcels); h.combine(vs.showFeatureLines); h.combine(vs.showPipeNetworks); h.combine(vs.showPoints)
         h.combine(doc.derivedSurfaces.count)
         h.combine(doc.xrefs.generation); h.combine(doc.project.xrefs); h.combine(ThemeStore.shared.xrefFade)
@@ -265,7 +266,8 @@ final class ModelSCNView: SCNView {
         extent = max(b.width, b.height)
         let ex = vs.exaggeration3D
         let zlo = zs.min() ?? 0, zhi = zs.max() ?? 1
-        let clouds = doc.pointClouds.visible()
+        let hiddenRefs = vs.hiddenRefs
+        let clouds = doc.pointClouds.visible().filter { !hiddenRefs.contains(.pointCloud($0.0.id)) }
         let share = PointCloudSettings.budget / max(clouds.count, 1)
         cloudLock.lock()
         cloudSpecs = clouds.map { PointCloudDrawSpec(cloud: $0.0, loaded: $0.1, drawingUnit: project.linearUnit, budget: Int(Double(share) * max(0.01, $0.0.style.density))) }
@@ -273,7 +275,7 @@ final class ModelSCNView: SCNView {
         cloudLock.unlock()
 
         addContent(project, into: root, doc: doc, vs: vs, ex: ex, zlo: zlo, zhi: zhi, zmid: zmid, isReference: false)
-        for r in doc.xrefs.visible() {
+        for r in doc.xrefs.visible() where !hiddenRefs.contains(.xref(r.xref.id)) {
             let group = SCNNode()
             group.opacity = CGFloat(1 - ThemeStore.shared.xrefFade)
             for p in r.allProjects { addContent(p, into: group, doc: doc, vs: vs, ex: ex, zlo: zlo, zhi: zhi, zmid: zmid, isReference: true) }
@@ -297,7 +299,8 @@ final class ModelSCNView: SCNView {
             parent.addChildNode(surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: color))
         }
         // Plain AutoCAD entities at their elevation.
-        for top in project.entities where project.isLayerVisible(top.layer) {
+        let hidden = isReference ? [] : vs.hiddenRefs
+        for top in project.entities where project.isLayerVisible(top.layer) && !hidden.contains(.drawing(top.id)) {
             for e in doc.cache.resolved(top, project: project) where project.isLayerVisible(e.layer) {
                 let (r, g, b) = ACIPalette.rgb(project.effectiveColor(of: e))
                 let color = NSColor(calibratedRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: 1)
@@ -353,7 +356,7 @@ final class ModelSCNView: SCNView {
             for n in project.pipeNetworks { parent.addChildNode(networkNode(n, exaggeration: ex, selection: vs.selection, project: project)) }
         }
         if vs.showPoints, !project.points.isEmpty, project.points.count <= 50_000 {
-            parent.addChildNode(pointsNode(project.points.map(\.location), exaggeration: ex))
+            parent.addChildNode(pointsNode(project.points.filter { !hidden.contains(.cogoPoint($0.id)) }.map(\.location), exaggeration: ex))
         }
     }
 

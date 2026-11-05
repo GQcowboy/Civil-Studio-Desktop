@@ -32,8 +32,11 @@ public struct ExternalReference: Identifiable, Hashable, Codable, Sendable {
     public var layerOverrides: [String: LayerOverride]
     /// Description shown in the External References palette.
     public var description: String
+    /// Draw order among the underlays (PDF sheets, point clouds, references);
+    /// higher draws later, nearer the front. See `PointCloud.drawOrder`.
+    public var drawOrder: Int
 
-    public init(id: UUID = UUID(), name: String, path: String, isRelative: Bool = false, kind: Kind = .attach, placement: BlockPlacement = BlockPlacement(position: .zero), layer: String = "0", isUnloaded: Bool = false, clip: ClipBoundary? = nil, layerOverrides: [String: LayerOverride] = [:], description: String = "") {
+    public init(id: UUID = UUID(), name: String, path: String, isRelative: Bool = false, kind: Kind = .attach, placement: BlockPlacement = BlockPlacement(position: .zero), layer: String = "0", isUnloaded: Bool = false, clip: ClipBoundary? = nil, layerOverrides: [String: LayerOverride] = [:], description: String = "", drawOrder: Int = 0) {
         self.id = id
         self.name = name
         self.path = path
@@ -45,6 +48,27 @@ public struct ExternalReference: Identifiable, Hashable, Codable, Sendable {
         self.clip = clip
         self.layerOverrides = layerOverrides
         self.description = description
+        self.drawOrder = drawOrder
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, path, isRelative, kind, placement, layer, isUnloaded, clip, layerOverrides, description, drawOrder
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        path = try c.decode(String.self, forKey: .path)
+        isRelative = try c.decodeIfPresent(Bool.self, forKey: .isRelative) ?? false
+        kind = try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .attach
+        placement = try c.decodeIfPresent(BlockPlacement.self, forKey: .placement) ?? BlockPlacement(position: .zero)
+        layer = try c.decodeIfPresent(String.self, forKey: .layer) ?? "0"
+        isUnloaded = try c.decodeIfPresent(Bool.self, forKey: .isUnloaded) ?? false
+        clip = try c.decodeIfPresent(ClipBoundary.self, forKey: .clip)
+        layerOverrides = try c.decodeIfPresent([String: LayerOverride].self, forKey: .layerOverrides) ?? [:]
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        drawOrder = try c.decodeIfPresent(Int.self, forKey: .drawOrder) ?? 0
     }
 
     /// Reference space → host space.

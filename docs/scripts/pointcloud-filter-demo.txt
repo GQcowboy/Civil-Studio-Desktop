@@ -1,0 +1,13 @@
+# Classification filter demo (run with CIVILSTUDIO_SNAPSHOT_POINTCLOUD=survey.copc.laz
+# CIVILSTUDIO_SNAPSHOT_PCSURFACE=3,ground CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=0.5 so the
+# synthetic survey is classified against its ground surface first): show the
+# non-ground points only (trees and buildings), then list the filter.
+@select pointcloud
+POINTCLOUDFILTER
+N
+@wait
+@zoom
+@wait
+@select pointcloud
+POINTCLOUDFILTER
+L

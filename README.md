@@ -399,6 +399,76 @@ delimited, optional intensity and RGB, header lines skipped). They convert
 to LAS 1.4 at 1 mm resolution (`PointCloud/PointCloudConverter.swift`) and
 index from there; `civilstudio pointcloud-index` does the same.
 
+**Extraction** (`PointCloud/PointCloudExtraction.swift`, Civil 3D's Extract
+Edge/Corner/Center Line): each tool takes a pick on the cloud and a search
+radius (Radius option, default 2 ft / 0.6 m) and fits planes by RANSAC to
+the neighbourhood. **Extract Edge** (`POINTCLOUDEXTRACTEDGE`) draws the
+intersection of the most perpendicular pair of the three dominant planes as
+a superline (curb lines, building edges); **Extract Corner**
+(`POINTCLOUDEXTRACTCORNER`) creates a COGO point where three planes meet;
+**Extract Center Line** (`POINTCLOUDEXTRACTCENTERLINE`) fits a cylinder
+(principal axis, circle fit, inlier refinement) to a pole or pipe and draws
+its axis as a superline, reporting the diameter. **Points from Cloud**
+(`POINTCLOUDCREATEPOINT`) makes COGO points at picked cloud points with the
+cloud's elevation. Extracted superlines land in a "Point Cloud Features"
+site. **Export** (`POINTCLOUDEXPORT`) writes a cloud, inside its crops, to
+LAS, COPC or PNEZD text; **Classify Ground** (`POINTCLOUDCLASSIFYGROUND`)
+marks points within a tolerance of a ground surface as class 2 (keeping
+other classes) in a new COPC file the cloud is switched to, so a cloud
+without classification can be coloured and surfaced by class afterwards.
+
+**Filtering by class** (Civil 3D filters a cloud by classification): the
+Insert ▸ Point Cloud panel's **Show All / Ground Only / Non-ground** buttons,
+the right-click Point Cloud submenu, the Toolspace node, the properties
+panel's *Show* picker and `POINTCLOUDFILTER` (All / Ground / Nonground / Show
+classes / Hide classes / List) set which classes a cloud draws; the style
+sheet's class table is the custom set. Ground is ASPRS class 2, so after
+Classify Ground the three buttons show everything, the terrain or the
+left-overs (trees, buildings, cars). The filter is honoured everywhere the
+cloud is read: plan and 3D rendering, node snaps, section views, quick
+profiles, extraction picks, and (as an option) export.
+
+**Classify Region** (`POINTCLOUDCLASSIFY`, ReCap's classify-selection) assigns
+a class to the points inside a drawn polygon or rectangle, the current crops,
+or an elevation band: Ground, Building, Vegetation, Water, Road, Noise,
+Unclassified or any code, optionally only for points of one class
+(*From class*) or within Z limits. Regions are stored on the cloud and
+applied over the file's classes when the cloud is drawn (a mask texture in
+the Metal pass), sampled, sectioned, surfaced or exported, so the 600 MB
+file is never rewritten; later regions win where they overlap, and the
+properties panel lists them with their class, an enable toggle and delete.
+Export and Classify Ground bake the regions into the new file (Classify
+Ground then clears them, since the file now carries the classes).
+
+**Draw order** (`DRAWORDER` / `DR`, Modify ▸ Bring to Front / Send to Back,
+the right-click Draw Order submenu): Front, Back, Above objects and Under
+objects. Drawing entities reorder within the entity list, as in AutoCAD;
+PDF sheets, point clouds and external references carry a `drawOrder`
+among the underlays, so a sheet can sit over a cloud (Bring to Front on the
+PDF) or under it, while drawing entities always draw over the underlays.
+
+**Object isolation** (`HIDEOBJECTS`, `ISOLATEOBJECTS`, `UNISOLATEOBJECTS`;
+Modify ▸ Hide / Isolate / End Isolation and the right-click **Isolate**
+submenu, as in AutoCAD): hidden objects (entities, points, parcels,
+superlines, alignments, pipes, structures, PDF sheets, point clouds,
+references) are not drawn in plan or 3D and cannot be picked, windowed or
+selected with ALL until End Object Isolation; the status bar shows an
+orange *n hidden* lightbulb that ends the isolation when clicked. Like
+AutoCAD's default `OBJECTISOLATIONMODE` 0, the hidden set is kept for the
+session, not saved in the drawing.
+
+**Quick Profile** (`CREATEQUICKPROFILE` / `QP`, Home ▸ Quick Profile, Civil ▸
+Quick Profile, the Point Cloud panel, right-click): draw a line (any number of
+points) across the site, or *Select object* to use a line, polyline, arc,
+superline, alignment or parcel, and the profile view shows every surface along
+it as a line and every loaded cloud's points in a slab (*Thickness* option,
+default the section slab thickness) coloured by scan colour or class, with
+stations from 0+00 at the first point. Moving the mouse over the profile shows
+the station, each surface's elevation and the cloud's elevation range there,
+and marks the station on the path in plan, which draws dashed with station
+ticks. The quick profile is temporary (close it with the × in the profile
+view's title bar), as in Civil 3D.
+
 ## Pipe networks
 
 Pipe networks work the way you draw them, not the way Civil 3D's structure-to-
@@ -473,7 +543,7 @@ first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@zoom` zooms to the drawing's extents with nothing selected; `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
 `@wheel3d` does the same in the 3D model view; `@surface name` creates a surface from the
 selection; `@cs CODE` ties the drawing to a catalog coordinate system (e.g. `CO83-C`), `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
-(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment); `@wait` lets the UI render before the
+(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`, `exportPointCloud`, `classifyPointCloud`; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud, `CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=tolerance` then classifies the cloud's ground against it, and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment); `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a
 value, `@describe` logs the selected object)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so

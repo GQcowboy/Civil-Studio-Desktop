@@ -1,0 +1,17 @@
+# Object isolation demo on the feature site: extract a few features, hide the
+# cloud and isolate the extracted superlines.
+POINTCLOUDEXTRACTEDGE
+5792030,2236015
+
+POINTCLOUDEXTRACTCORNER
+5792045,2236045
+
+POINTCLOUDEXTRACTCENTERLINE
+5792015,2236045
+
+@wait
+@select pointcloud
+HIDEOBJECTS
+@wait
+@zoom
+@wait

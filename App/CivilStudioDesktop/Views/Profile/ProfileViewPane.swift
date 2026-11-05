@@ -14,7 +14,10 @@ struct ProfileViewPane: View {
             HStack {
                 Text(title).font(.caption).fontWeight(.semibold)
                 Spacer()
-                if let aid = document.contextAlignmentID, let a = document.alignment(aid), !a.profiles.isEmpty {
+                if let qp = viewState.quickProfile {
+                    Text("\(qp.surfaces.count) surface\(qp.surfaces.count == 1 ? "" : "s"), \(qp.cloud.count) cloud points").font(.caption).foregroundStyle(.secondary)
+                    Button { document.commands.clearQuickProfile() } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless).help("Close the quick profile")
+                } else if let aid = document.contextAlignmentID, let a = document.alignment(aid), !a.profiles.isEmpty {
                     Text("\(a.profiles.count) profile\(a.profiles.count == 1 ? "" : "s")").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -24,6 +27,7 @@ struct ProfileViewPane: View {
     }
 
     private var title: String {
+        if let qp = viewState.quickProfile { return String(format: "Quick Profile — %.2f %@", qp.length, document.project.linearUnit.abbreviation) }
         if let aid = document.contextAlignmentID, let a = document.alignment(aid) { return "Profile View — \(a.name)" }
         return "Profile View — select an alignment"
     }
@@ -106,10 +110,72 @@ final class ProfileNSView: NSView {
         return Frame(staRange: g.startingStation...(g.startingStation + staSpan), elevRange: (zc - zSpan / 2)...(zc + zSpan / 2), plot: plot)
     }
 
+    private func frame(forQuick qp: QuickProfile, exaggeration: Double) -> Frame? {
+        var (zmin, zmax) = qp.elevationRange.map { ($0.lowerBound, $0.upperBound) } ?? (0, 10)
+        if zmax - zmin < 1 { zmax = zmin + 1 }
+        let plot = CGRect(x: margin.width, y: margin.height, width: bounds.width - margin.width - 16, height: bounds.height - margin.height - 12)
+        guard plot.width > 10, plot.height > 10 else { return nil }
+        let staSpan = max(qp.length, 1)
+        let unitsPerPixel = staSpan / Double(plot.width)
+        let neededZSpan = Double(plot.height) * unitsPerPixel / exaggeration
+        let zSpan = max(zmax - zmin, neededZSpan)
+        let zc = (zmin + zmax) / 2
+        return Frame(staRange: 0...staSpan, elevRange: (zc - zSpan / 2)...(zc + zSpan / 2), plot: plot)
+    }
+
+    /// The quick profile: cloud points first (scan colour or class colour),
+    /// then every surface line with its name.
+    private func drawQuick(_ ctx: CGContext, _ qp: QuickProfile, doc: ProjectDocument) {
+        let unit = doc.project.linearUnit
+        guard let fr = frame(forQuick: qp, exaggeration: doc.viewState.profileExaggeration) else { return }
+        drawGrid(ctx, fr, unit: unit)
+        ctx.saveGState()
+        ctx.clip(to: fr.plot)
+        if !qp.cloud.isEmpty {
+            let aci = ThemeStore.shared.canvas
+            let style = doc.project.pointClouds.first?.style
+            for pt in qp.cloud {
+                let color: NSColor = qp.cloudByClass ? aci.aci(style?.color(forClass: pt.cls) ?? 7) : NSColor(calibratedRed: CGFloat(pt.rgb.0) / 255, green: CGFloat(pt.rgb.1) / 255, blue: CGFloat(pt.rgb.2) / 255, alpha: 1)
+                ctx.setFillColor(color.cgColor)
+                ctx.fill(CGRect(x: fr.x(pt.offset) - 0.75, y: fr.y(pt.z) - 0.75, width: 1.5, height: 1.5))
+            }
+        }
+        let colors = [NSColor(calibratedRed: 0.35, green: 0.8, blue: 0.35, alpha: 1), NSColor(calibratedRed: 0.35, green: 0.6, blue: 1, alpha: 1), NSColor.systemOrange, NSColor.systemPurple, NSColor.systemPink]
+        for (i, line) in qp.surfaces.enumerated() {
+            let base = colors[i % colors.count]
+            ctx.setStrokeColor(base.cgColor); ctx.setLineWidth(1.6)
+            for run in line.runs {
+                guard let f = run.first else { continue }
+                ctx.move(to: CGPoint(x: fr.x(f.offset), y: fr.y(f.elevation)))
+                for smp in run.dropFirst() { ctx.addLine(to: CGPoint(x: fr.x(smp.offset), y: fr.y(smp.elevation))) }
+                ctx.strokePath()
+            }
+            if let last = line.runs.last?.last {
+                NSAttributedString(string: line.name, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: base]).draw(at: CGPoint(x: min(fr.x(last.offset) + 4, fr.plot.maxX - 80), y: fr.y(last.elevation) + 4 + CGFloat(i) * 2))
+            }
+        }
+        ctx.restoreGState()
+        if qp.surfaces.isEmpty && qp.cloud.isEmpty { hint(ctx, "Nothing along the line: no surface covers it and no cloud points fall in the slab.") }
+        if let h = doc.viewState.hoveredStation, fr.staRange.contains(h) {
+            let x = fr.x(h)
+            ctx.setStrokeColor(NSColor.systemYellow.withAlphaComponent(0.8).cgColor); ctx.setLineWidth(1)
+            ctx.move(to: CGPoint(x: x, y: fr.plot.minY)); ctx.addLine(to: CGPoint(x: x, y: fr.plot.maxY)); ctx.strokePath()
+            var lines = [StationFormatter(unit: unit).string(for: h)]
+            for (name, z) in qp.elevations(at: h) { lines.append(String(format: "%@: %.3f", name, z)) }
+            let near = qp.cloud.filter { abs($0.offset - h) <= max(qp.length / 400, 0.1) }
+            if let lo = near.map(\.z).min(), let hi = near.map(\.z).max() { lines.append(String(format: "cloud: %.2f – %.2f (%d pts)", lo, hi, near.count)) }
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: ThemeStore.shared.canvas.foreground]
+            let s = NSAttributedString(string: lines.joined(separator: "\n"), attributes: attrs)
+            let size = s.size()
+            s.draw(at: CGPoint(x: min(x + 8, fr.plot.maxX - size.width), y: fr.plot.maxY - size.height - 4))
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext, let doc = document else { return }
         let theme = ThemeStore.shared.canvas
         ctx.setFillColor(theme.profileBackground.cgColor); ctx.fill(bounds)
+        if let qp = doc.viewState.quickProfile { drawQuick(ctx, qp, doc: doc); return }
         guard let aid = doc.contextAlignmentID, let a = doc.alignment(aid) else {
             hint(ctx, "Select an alignment, corridor or pipe network to see profiles.")
             return
@@ -117,7 +183,7 @@ final class ProfileNSView: NSView {
         let g = doc.cache.geometry(for: a)
         guard g.length > 0, let fr = frame(for: a, geometry: g, exaggeration: doc.viewState.profileExaggeration) else { return }
         let unit = doc.project.linearUnit
-        drawGrid(ctx, fr, a: a, unit: unit)
+        drawGrid(ctx, fr, unit: unit)
         if a.profiles.isEmpty { hint(ctx, "No profiles. Use Home ▸ Profile (Create Surface Profile) or Profile Creation Tools.") }
         for p in a.profiles {
             let selected: Bool = { if case .profile(_, let pid) = doc.viewState.selection { return pid == p.id } else { return false } }()
@@ -168,7 +234,7 @@ final class ProfileNSView: NSView {
         return p * 10
     }
 
-    private func drawGrid(_ ctx: CGContext, _ fr: Frame, a: Alignment, unit: LinearUnit) {
+    private func drawGrid(_ ctx: CGContext, _ fr: Frame, unit: LinearUnit) {
         let axis: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: ThemeStore.shared.canvas.dim]
         ctx.setStrokeColor(ThemeStore.shared.canvas.grid.cgColor); ctx.setLineWidth(1)
         let f = StationFormatter(unit: unit, decimals: 0)
@@ -286,7 +352,14 @@ final class ProfileNSView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard let doc = document, let aid = doc.contextAlignmentID, let a = doc.alignment(aid) else { return }
+        guard let doc = document else { return }
+        if let qp = doc.viewState.quickProfile {
+            guard let fr = frame(forQuick: qp, exaggeration: doc.viewState.profileExaggeration) else { return }
+            let v = convert(event.locationInWindow, from: nil)
+            doc.viewState.hoveredStation = fr.plot.contains(v) ? fr.station(atX: v.x) : nil
+            return
+        }
+        guard let aid = doc.contextAlignmentID, let a = doc.alignment(aid) else { return }
         let g = doc.cache.geometry(for: a)
         guard let fr = frame(for: a, geometry: g, exaggeration: doc.viewState.profileExaggeration) else { return }
         let v = convert(event.locationInWindow, from: nil)
@@ -297,7 +370,7 @@ final class ProfileNSView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         // Click in the profile view sets the current section station for sample line groups.
-        guard let doc = document, let h = doc.viewState.hoveredStation else { return }
+        guard let doc = document, doc.viewState.quickProfile == nil, let h = doc.viewState.hoveredStation else { return }
         doc.viewState.sectionStation = h
     }
 }

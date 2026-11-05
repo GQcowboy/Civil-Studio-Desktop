@@ -32,7 +32,15 @@ struct CloudUniforms {
     float2   cropSize;
     float2   cropZ;
     int      cropZEnabled;
-    int      pad0;
+    int      regionCount;   // manual classification regions in the table (0 = none)
+};
+
+// A manual classification region: points inside its mask index (and Z range),
+// of fromClass (or any class when -1), show as toClass.
+struct ClassRegion {
+    float2 z;
+    int    fromClass;
+    int    toClass;
 };
 
 struct NodeUniforms {
@@ -73,10 +81,24 @@ static float3 rampColor(float t) {
 vertex PointOut pointVertex(PointIn in [[stage_in]],
                             constant CloudUniforms &u [[buffer(2)]],
                             constant NodeUniforms &n [[buffer(3)]],
-                            constant float4 *classColors [[buffer(4)]]) {
+                            constant float4 *classColors [[buffer(4)]],
+                            constant ClassRegion *regions [[buffer(5)]],
+                            texture2d<uint> regionMask [[texture(0)]]) {
     PointOut out;
     int3 d = in.position - n.originInt;                 // exact integer offset within the node
     float3 local = float3(d) * u.fileScale;             // file units, small numbers
+    float2 cropUV = (n.originDrawing + u.toDrawing2D * local.xy) / u.cropSize;
+    float zDrawing = n.originZ + local.z * u.unitScale;
+    // Manual classification regions override the file's class.
+    uint cls = in.cls;
+    if (u.regionCount > 0 && all(cropUV >= 0.0) && all(cropUV < 1.0)) {
+        uint2 texel = uint2(cropUV.x * float(regionMask.get_width()), (1.0 - cropUV.y) * float(regionMask.get_height()));
+        uint ri = regionMask.read(texel).r;
+        if (ri > 0 && int(ri) <= u.regionCount) {
+            ClassRegion r = regions[ri - 1];
+            if (zDrawing >= r.z.x && zDrawing <= r.z.y && (r.fromClass < 0 || r.fromClass == int(in.cls))) cls = uint(r.toClass);
+        }
+    }
     float3 render = n.originRel + u.toRender * local;    // camera-relative render space
     float4 clip = u.viewProj * float4(render, 1.0);
     out.position = clip;
@@ -100,15 +122,15 @@ vertex PointOut pointVertex(PointIn in [[stage_in]],
             color = float4(rampColor(t), 1.0);
             break;
         }
-        case 3: color = classColors[in.cls]; break;
+        case 3: color = classColors[cls]; break;
         case 4: color = u.singleColor; break;
         default: color = float4(in.rgba) / 255.0; break;
     }
     // Hidden classes carry alpha 0 in the class table.
-    if (classColors[in.cls].a == 0.0) { color.a = 0.0; out.size = 0.0; out.position = float4(2, 2, 2, 1); }
+    if (classColors[cls].a == 0.0) { color.a = 0.0; out.size = 0.0; out.position = float4(2, 2, 2, 1); }
     out.color = color;
-    out.cropUV = (n.originDrawing + u.toDrawing2D * local.xy) / u.cropSize;
-    out.zDrawing = n.originZ + local.z * u.unitScale;
+    out.cropUV = cropUV;
+    out.zDrawing = zDrawing;
     return out;
 }
 
