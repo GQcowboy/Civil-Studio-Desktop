@@ -552,6 +552,8 @@ public struct PipeNetwork: Identifiable, Hashable, Sendable {
     public var referenceAlignmentID: UUID?
     /// Default depth of the pipe crown below the surface for new run vertices.
     public var defaultCover: Double
+    /// The trench template applied to the runs (Trench Template sheet); nil until one is saved.
+    public var trenchTemplate: TrenchTemplate?
     /// Pipe types that an import or migration needs in the project catalog.
     public var pendingPipeTypes: [PipeType] = []
     /// Structure parts and types an import needs in the project catalog.
@@ -693,7 +695,7 @@ public struct PipeNetwork: Identifiable, Hashable, Sendable {
 
 extension PipeNetwork: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, name, description, runs, structures, referenceSurfaceID, referenceAlignmentID, defaultCover
+        case id, name, description, runs, structures, referenceSurfaceID, referenceAlignmentID, defaultCover, trenchTemplate
         // Format 3 and earlier.
         case pipes, defaults
     }
@@ -717,6 +719,7 @@ extension PipeNetwork: Codable {
             runs = try c.decode([PipeRun].self, forKey: .runs)
             structures = try c.decodeIfPresent([NetworkStructure].self, forKey: .structures) ?? []
             defaultCover = try c.decodeIfPresent(Double.self, forKey: .defaultCover) ?? 1
+            trenchTemplate = try c.decodeIfPresent(TrenchTemplate.self, forKey: .trenchTemplate)
         } else {
             let ls = try c.decodeIfPresent([LegacyStructure].self, forKey: .structures) ?? []
             let lp = try c.decodeIfPresent([LegacyPipe].self, forKey: .pipes) ?? []
@@ -737,6 +740,7 @@ extension PipeNetwork: Codable {
         try c.encodeIfPresent(referenceSurfaceID, forKey: .referenceSurfaceID)
         try c.encodeIfPresent(referenceAlignmentID, forKey: .referenceAlignmentID)
         try c.encode(defaultCover, forKey: .defaultCover)
+        try c.encodeIfPresent(trenchTemplate, forKey: .trenchTemplate)
     }
 
     /// Converts structure-to-structure pipes (format 3 documents, LandXML) into

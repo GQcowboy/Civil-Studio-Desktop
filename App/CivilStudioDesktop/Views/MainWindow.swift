@@ -225,6 +225,10 @@ struct SheetRouter: View {
         case .exportPointCloud(let id): ExportPointCloudSheet(document: document, commands: commands, preselected: id)
         case .classifyPointCloud(let id): ClassifyPointCloudSheet(document: document, commands: commands, preselected: id)
         case .superlinesFromObjects: CreateSuperlinesFromObjectsSheet(document: document, viewState: viewState, commands: commands)
+        case .stakeout(let refs): StakeoutSheet(refs: refs, document: document, viewState: viewState, commands: commands)
+        case .stakeoutReport: StakeoutReportSheet(document: document, commands: commands)
+        case .trenchTemplate(let id): TrenchTemplateSheet(document: document, commands: commands, preselected: id)
+        case .trenchMaterials(let id): TrenchMaterialsSheet(document: document, commands: commands, preselected: id)
         }
     }
 }

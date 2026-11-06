@@ -59,8 +59,9 @@ command and `?` lists everything. Inside any point prompt the Civil 3D
 transparent commands `'BD`, `'AD`, `'ZD`, `'DD`, `'NE`, `'SO`, `'PN`, `'PA` and
 `'PO` enter points by bearing/azimuth/deflection and distance, northing and
 easting, station and offset, or COGO point. The CAD ribbon tab (Draw, Modify,
-Layers, Inquiry, Utilities panels) and the Draw/Modify menus run the same
-commands; the Modify tab keeps the Civil 3D Edit Geometry tools. Click objects
+Layers, Drafting panels) and the Draw/Modify menus run the same commands; the
+Modify tab keeps the Civil 3D Edit Geometry tools, Analyze holds Inquiry and
+View ▸ Visibility the draw order and isolation tools. Click objects
 (Shift adds), drag a window (left→right inside, right→left crossing) and use
 the grips; F3 toggles object snaps, F8 ortho, F12 dynamic input; ⌥-drag or
 middle-drag pans. The mouse wheel zooms 25 % per notch about the cursor,
@@ -72,7 +73,7 @@ under the cursor; middle-drag pans,
 Shift+middle-drag (or a plain drag) orbits, ⌥-drag pans. The OSNAP button in the status bar opens the running
 snap-mode menu, and Shift+right-click in the drawing pops up the object snap
 override menu for a one-shot snap on the next point. Measure (MEASUREGEOM,
-alias MEA; Analyze ▸ Inquiry and CAD ▸ Inquiry) measures distances along a
+alias MEA; Analyze ▸ Inquiry) measures distances along a
 chain of points, radii, angles between lines, areas, a point's elevation and
 station/offset (the Inquiry Tool), or hovers in Quick mode to read the length
 of the object under the cursor and the gaps to its neighbours. Modify commands accept Civil 3D objects as well as plain
@@ -323,7 +324,7 @@ control points are snappable. Drawing format 7 adds `pdfUnderlays`.
 
 ## Point clouds
 
-Insert ▸ Point Cloud ▸ **Attach** (`POINTCLOUDATTACH`) attaches a LAS, LAZ
+Point Cloud ▸ **Attach** (also Insert ▸ Import) (`POINTCLOUDATTACH`) attaches a LAS, LAZ
 or COPC survey/LiDAR/photogrammetry cloud the way Civil 3D's Point Cloud
 panel does, without a separate ReCap step: the Attach Point Cloud sheet
 shows the file's points, format, coordinate system and detected unit, and
@@ -418,7 +419,7 @@ other classes) in a new COPC file the cloud is switched to, so a cloud
 without classification can be coloured and surfaced by class afterwards.
 
 **Filtering by class** (Civil 3D filters a cloud by classification): the
-Insert ▸ Point Cloud panel's **Show All / Ground Only / Non-ground** buttons,
+Point Cloud ▸ Display panel's **Show All / Ground Only / Non-ground** buttons,
 the right-click Point Cloud submenu, the Toolspace node, the properties
 panel's *Show* picker and `POINTCLOUDFILTER` (All / Ground / Nonground / Show
 classes / Hide classes / List) set which classes a cloud draws; the style
@@ -517,7 +518,7 @@ connected inverts to the catalog depths. Plan shows the ports as green (in)
 and orange (out) ticks on the structure. Moving a structure drags the run
 vertices on it and vice versa.
 
-`TAKEOFF` (Analyze ▸ Takeoff) reports pipe length by type (plan and slope
+`TAKEOFF` (Reports ▸ Takeoff) reports pipe length by type (plan and slope
 length, runs, cost) and structures by type with their parts and total riser
 height, with Copy/Save as CSV. Networks save in the drawing (format 4; format 3
 structure-to-structure networks migrate into runs and catalog types), round
@@ -531,19 +532,90 @@ and IfcDistributionChamberElement solids, with units, map conversion, mapped
 items and materials, so larger pipe parts (fire or water mains) from other
 BIM tools arrive as runs, pipe types and structure parts in the catalogs.
 
+## Stakeout, trench templates and the Reports tab
+
+**Stakeout** (Survey ▸ Points ▸ Stakeout, Reports ▸ Survey, the Civil menu,
+the plan context menu, `STAKEOUT` / `STK`) is Points from Objects with the
+stakeout modal of the web version: select lines, polylines, superlines,
+alignments, pipe runs and structures, then choose the station **interval**
+(points also at vertices and alignment geometry points), a **horizontal
+offset** with the side (left, right, both) and whether the centreline is
+staked too, a **vertical offset**, the **elevation source** (the object's own
+elevation — a pipe run's invert, a superline's vertex elevation — or a surface,
+or a fixed value), the description prefix and the point group. Centreline
+points get `STK 1+25.00`, offset points `STK 1+25.00 L5.00` / `R5.00`;
+structures stake their **rim**, **sump** or both (`STK MH - (1) RIM`). The
+sheet shows a live count and sample descriptions. Every stakeout is recorded
+(`Project.stakeoutSets`) so the **Stakeout Report** (Reports ▸ Survey,
+`STAKEOUTREPORT`) lists its points with station, offset, kind, N/E/Z and
+description, with CSV copy/save.
+
+**Trench Template** (Design or Analyze ▸ Pipe Networks, the network's context
+menu, `TRENCHTEMPLATE` / `TRENCH`) is the trench cross-section applied along
+every run of a pipe network: **bedding** below the pipe (depth), the **pipe
+zone** around and over it (cover above the crown) and **backfill** up to the
+existing surface, each with a material, a grade/spec, a side slope (0 =
+vertical) and an optional unit cost; the trench is the pipe's outside
+diameter plus a clearance each side, structures get an excavation box
+(footprint plus clearance, from the sump minus the bedding depth up to grade).
+A live cross-section preview draws the layers around the network's pipe.
+**Build Surfaces** creates (or rebuilds in place) `<Network> Trench Bottom`,
+`<Network> Bedding Top` and `<Network> Pipe Zone Top` as ordinary surfaces —
+strip-triangulated along each run with mitred corners at bends, the
+structure boxes added — so they draw in plan and 3D, work in the Volumes
+Dashboard and export like any surface. The template is saved on the network
+(`PipeNetwork.trenchTemplate`).
+
+**Trench Materials** (Reports ▸ Pipe Networks, `TRENCHMATERIALS`) reports the
+quantities from the template: at every run vertex and section interval the
+template section is cut against the ground surface (the network's reference
+surface, else the first surface) and the end areas are integrated by average
+end area between stations, skipping the structure boxes; the pipe's own
+volume is subtracted from the pipe zone. Per run (bedding, pipe zone,
+backfill, excavation), per structure (box area, depth, bedding, backfill,
+excavation) and totals by material with cost, with CSV copy/save and a Build
+Surfaces button.
+
+The **Reports** ribbon tab now holds every report: Takeoff and Trench
+Materials, Volumes Dashboard and Compute Materials, Alignment Report and
+Parcel Report, Stakeout Report and Stakeout. They left the Analyze and Design
+tabs (Analyze keeps the catalogs, inquiry and surface properties) and the
+Reports menu lists the same items. Verified headlessly with
+`docs/scripts/stakeout-trench-demo.txt` (`docs/screenshots/stakeout-plan.png`,
+`stakeout-sheet.png`, `stakeout-report.png`, `trench-template-sheet.png`,
+`trench-surfaces-3d.png`, `trench-materials-report.png`).
+
+## The ribbon
+
+Eleven tabs, each a row of titled panels: **Home** (Palettes, Create Ground
+Data, Create Design, Profile & Section Views), **Design** (Surfaces,
+Alignments & Profiles, Corridors, Sites, Pipe Networks), **Survey** (Points
+with Stakeout, COGO, Feature Codes, Surfaces), **CAD** (Draw, Modify, Layers,
+Drafting), **Insert** (Block, Reference, PDF, Import, Location), **Point
+Cloud** (Point Cloud, Display, Crop, Extract, Ground), **Modify** (Edit
+Elevations, Edit Geometry, Ground Data, Design), **Analyze** (Inquiry,
+Surfaces, Pipe Networks), **Reports** (Pipe Networks, Volumes and Materials,
+Design, Survey), **View** (Display, Model Viewports, Navigation, Visibility,
+Background Map, Appearance, Profile View) and **Output** (Export). Every
+button has a tooltip. When a tab is wider than the window, panels fold from
+the right into one button that opens the panel in a popover (as AutoCAD's
+ribbon does), so nothing is ever scrolled out of sight
+(`docs/screenshots/ribbon-cad-1440.png`, `ribbon-view-1440.png`,
+`ribbon-pointcloud-1680.png`).
+
 ## Headless UI check
 
 Set `CIVILSTUDIO_SNAPSHOT=/path/out.png` (and optionally
 `CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe|structure|entity|entities|insert|block|xref|pdf|pointcloud`,
 `CIVILSTUDIO_SNAPSHOT_LAYOUT=plan|planAndModel|model`, `CIVILSTUDIO_SNAPSHOT_TAB=home|view|…`,
-`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings|pipeRunElevations|pipeCatalog|structureCatalog|takeoff|createSurface|createPointGroup|descriptionKeys|setLocation` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_TOOLSPACE=settings`, `CIVILSTUDIO_SNAPSHOT_IMPORT=file.xml|.dxf|.ifc`, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
+`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings|pipeRunElevations|pipeCatalog|structureCatalog|takeoff|createSurface|createPointGroup|descriptionKeys|setLocation|stakeout|stakeoutReport|trenchTemplate|trenchMaterials` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_TOOLSPACE=settings`, `CIVILSTUDIO_SNAPSHOT_IMPORT=file.xml|.dxf|.ifc`, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
 document path; it renders the window (compositing the SceneKit view) to the
 PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
 first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@zoom` zooms to the drawing's extents with nothing selected; `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
 `@wheel3d` does the same in the 3D model view; `@surface name` creates a surface from the
 selection; `@cs CODE` ties the drawing to a catalog coordinate system (e.g. `CO83-C`), `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
-(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`, `exportPointCloud`, `classifyPointCloud`; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud, `CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=tolerance` then classifies the cloud's ground against it, and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment); `@wait` lets the UI render before the
+(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`, `exportPointCloud`, `classifyPointCloud`; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud, `CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=tolerance` then classifies the cloud's ground against it, and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment; `@stakeout interval,offset[,vertical]` stakes the selection and `@trench [interval]` saves the stock trench template on the first network and builds its surfaces); `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a
 value, `@describe` logs the selected object)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so

@@ -3,14 +3,20 @@ import CivilCore
 
 /// A ribbon with the Civil 3D tab/panel structure recovered from `c3d.cuix`:
 /// Home (Palettes, Create Ground Data, Create Design, Profile & Section Views),
-/// CAD (the AutoCAD Draw, Modify, Layers and Inquiry panels that Civil 3D
-/// spreads over its Home and Modify tabs), Insert (Import), Modify (civil
-/// object editing), Analyze (Ground Data, Volumes and Materials, Inquiry),
-/// View, Output (Export).
+/// Design (every creation tool), Survey (points, COGO, feature codes), CAD (the
+/// AutoCAD Draw, Modify, Layers and Drafting panels), Insert (blocks,
+/// references, PDF, import, location), Point Cloud, Modify (civil object
+/// editing), Analyze (inquiry, catalogs), Reports (every report), View, Output.
+///
+/// Panels collapse the way AutoCAD's do: when a tab is wider than the window,
+/// panels fold from the right into one large button that opens the panel in a
+/// popover, so nothing scrolls out of sight.
 struct RibbonBar: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
     @ObservedObject var commands: AppCommands
+    /// Natural width and order of every panel seen expanded, per tab.
+    @State private var metrics: [RibbonTab: [String: RibbonPanelMetric]] = [:]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -38,25 +44,53 @@ struct RibbonBar: View {
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(Color(nsColor: .windowBackgroundColor))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 0) {
-                    if viewState.blockEdit != nil { blockEditorPanel }
-                    switch viewState.ribbonTab {
-                    case .home: homePanels
-                    case .design: designPanels
-                    case .survey: surveyPanels
-                    case .cad: cadPanels
-                    case .insert: insertPanels
-                    case .modify: modifyPanels
-                    case .analyze: analyzePanels
-                    case .view: viewPanels
-                    case .output: outputPanels
+            GeometryReader { geo in
+                let tab = viewState.ribbonTab
+                let collapsed = collapsedPanels(for: tab, available: geo.size.width - 16)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 0) {
+                        if viewState.blockEdit != nil { blockEditorPanel }
+                        switch tab {
+                        case .home: homePanels
+                        case .design: designPanels
+                        case .survey: surveyPanels
+                        case .cad: cadPanels
+                        case .insert: insertPanels
+                        case .pointCloud: pointCloudPanels
+                        case .modify: modifyPanels
+                        case .analyze: analyzePanels
+                        case .reports: reportsPanels
+                        case .view: viewPanels
+                        case .output: outputPanels
+                        }
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                    .coordinateSpace(name: "ribbon")
+                    .environment(\.ribbonCollapsedPanels, collapsed)
+                    .onPreferenceChange(RibbonPanelMetricKey.self) { seen in
+                        var m = metrics[tab] ?? [:]
+                        for (k, v) in seen where m[k] != v { m[k] = v }
+                        if m != metrics[tab] { metrics[tab] = m }
                     }
                 }
-                .padding(.horizontal, 8).padding(.vertical, 6)
             }
+            .frame(height: 94)
             .background(Color(nsColor: .controlBackgroundColor))
         }
+    }
+
+    /// Panels that fold into a button so the tab fits: from the right, until
+    /// the expanded widths plus one button per collapsed panel fit.
+    private func collapsedPanels(for tab: RibbonTab, available: CGFloat) -> Set<String> {
+        guard let m = metrics[tab], !m.isEmpty, available > 0 else { return [] }
+        let ordered = m.sorted { $0.value.x < $1.value.x }
+        var total = ordered.reduce(0) { $0 + $1.value.width }
+        var out = Set<String>()
+        for p in ordered.reversed() where total > available {
+            total -= p.value.width - RibbonLayout.collapsedPanelWidth
+            out.insert(p.key)
+        }
+        return out
     }
 
     private var hasSurface: Bool { !document.project.surfaces.isEmpty }
@@ -64,6 +98,10 @@ struct RibbonBar: View {
     private var hasPoints: Bool { !document.project.points.isEmpty }
     private var hasAssembly: Bool { !document.project.assemblies.isEmpty }
     private var hasFeatureLine: Bool { document.project.sites.contains { !$0.featureLines.isEmpty } }
+    private var hasCloud: Bool { !document.project.pointClouds.isEmpty }
+    private var hasNetwork: Bool { !document.project.pipeNetworks.isEmpty }
+
+    // MARK: Home
 
     @ViewBuilder private var homePanels: some View {
         RibbonPanel("Palettes") {
@@ -114,6 +152,8 @@ struct RibbonBar: View {
         }
     }
 
+    // MARK: Design
+
     /// Design tab: every creation tool, grouped as Civil 3D's Create Design menus.
     @ViewBuilder private var designPanels: some View {
         RibbonPanel("Surfaces") {
@@ -134,18 +174,11 @@ struct RibbonBar: View {
                 RibbonButton("Surface Profile", system: "chart.line.uptrend.xyaxis") { commands.present(.createSurfaceProfile) }.disabled(!hasAlignment || !hasSurface)
                 RibbonButton("Profile Creation Tools", system: "pencil.and.ruler") { commands.present(.createLayoutProfile) }.disabled(!hasAlignment)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Sample Lines", system: "rectangle.split.3x1") { commands.present(.createSampleLines) }.disabled(!hasAlignment)
-                RibbonButton("Profile View", system: "chart.xyaxis.line") { viewState.showProfileView.toggle() }
-            }
+            RibbonButton("Sample Lines", system: "rectangle.split.3x1", large: true) { commands.present(.createSampleLines) }.disabled(!hasAlignment)
         }
         RibbonPanel("Corridors") {
             RibbonButton("Assembly", system: "square.split.diagonal", large: true) { commands.present(.createAssembly) }
             RibbonButton("Corridor", system: "road.lanes", large: true) { commands.present(.createCorridor) }.disabled(!hasAlignment || !hasAssembly)
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Compute Materials", system: "function") { if let id = viewState.selection?.corridorID ?? document.project.corridors.first?.id { commands.present(.corridorVolumes(id)) } }.disabled(document.project.corridors.isEmpty)
-                RibbonButton("Volumes Dashboard", system: "chart.bar") { commands.present(.volumes) }
-            }
         }
         RibbonPanel("Sites") {
             RibbonButton("Parcel", system: "square.dashed", large: true) { commands.present(.createParcel) }
@@ -169,10 +202,12 @@ struct RibbonBar: View {
             VStack(alignment: .leading, spacing: 2) {
                 RibbonButton("Pipe Catalog", system: "cylinder") { commands.present(.pipeCatalog) }
                 RibbonButton("Structure Catalog", system: "shippingbox") { commands.present(.structureCatalog) }
-                RibbonButton("Takeoff", system: "list.bullet.rectangle") { commands.present(.takeoff) }
+                RibbonButton("Trench Template", system: "rectangle.split.1x2") { commands.run("TRENCHTEMPLATE") }.disabled(!hasNetwork)
             }
         }
     }
+
+    // MARK: Survey
 
     /// Survey tab: points, COGO, feature codes and surfaces from survey data.
     @ViewBuilder private var surveyPanels: some View {
@@ -181,12 +216,12 @@ struct RibbonBar: View {
             VStack(alignment: .leading, spacing: 2) {
                 RibbonButton("Bearing/Distance", system: "location.north.line") { commands.run("POINTBYBEARING") }
                 RibbonButton("Points from Objects", system: "arrow.triangle.2.circlepath") { commands.run("POINTSFROMENTITIES") }
-                RibbonButton("Import Points", system: "square.and.arrow.down") { commands.importPoints() }
+                RibbonButton("Stakeout", system: "scope") { commands.run("STAKEOUT") }
             }
             VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Import Points", system: "square.and.arrow.down") { commands.importPoints() }
                 RibbonButton("Export Points", system: "square.and.arrow.up") { commands.exportPoints() }.disabled(!hasPoints)
                 RibbonButton("Create Point Group", system: "folder.badge.plus") { commands.present(.createPointGroup) }
-                RibbonButton("Import LandXML", system: "doc.badge.arrow.up") { commands.importLandXML() }
             }
         }
         RibbonPanel("COGO") {
@@ -198,7 +233,7 @@ struct RibbonBar: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 RibbonButton("Area", system: "square.dashed") { commands.run("AREA") }
-                RibbonButton("Line by Bearing ('BD)", system: "line.diagonal") { commands.run("LINE") }
+                RibbonButton("Line by Bearing ('BD)", system: "line.diagonal") { commands.run("LINE"); document.engine.inputText = "'BD"; document.engine.submit() }
                 RibbonButton("Create Line", system: "line.diagonal") { commands.run("LINE") }
             }
         }
@@ -216,61 +251,22 @@ struct RibbonBar: View {
                 RibbonButton("From Selection", system: "cursorarrow.click.2") { commands.present(.createSurface) }.disabled(commands.definitionFromSelection().isEmpty)
                 Menu { ForEach(document.project.surfaces) { s in Button(s.name) { commands.addToSurface(s.id, items: commands.definitionFromSelection()) } }; if document.project.surfaces.isEmpty { Text("No surfaces") } } label: { Label("Add Selection to Surface", systemImage: "plus.square.on.square") }
                     .menuStyle(.borderlessButton).font(.caption).disabled(commands.definitionFromSelection().isEmpty).fixedSize()
+                RibbonButton("Import LandXML", system: "doc.badge.arrow.up") { commands.importLandXML() }
             }
         }
     }
 
-    /// CAD tab: the AutoCAD command panels.
+    // MARK: CAD
+
+    /// CAD tab: the AutoCAD Draw, Modify, Layers and Drafting panels.
     @ViewBuilder private var cadPanels: some View {
         drawPanel
         modifyPanel
-        blockPanel
         layersPanel
-        inquiryPanel
-        utilitiesPanel
+        draftingPanel
     }
 
-    /// CAD ▸ Inquiry (DIST, AREA, ID, LIST).
-    @ViewBuilder private var inquiryPanel: some View {
-        RibbonPanel("Inquiry") {
-            RibbonButton("Measure", system: "ruler", large: true) { commands.run("MEASUREGEOM") }
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Distance", system: "arrow.left.and.right") { document.engine.runMeasure("D") }
-                RibbonButton("Radius", system: "circle.dashed") { document.engine.runMeasure("R") }
-                RibbonButton("Angle", system: "angle") { document.engine.runMeasure("A") }
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Area", system: "square.dashed.inset.filled") { document.engine.runMeasure("AR") }
-                RibbonButton("Quick", system: "bolt") { document.engine.runMeasure("Q") }
-                RibbonButton("Point (station/elevation)", system: "scope") { document.engine.runMeasure("P") }
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("ID Point", system: "mappin.and.ellipse") { commands.run("ID") }
-                RibbonButton("List", system: "list.bullet.rectangle") { commands.run("LIST") }
-                RibbonButton("Match Properties", system: "paintbrush") { commands.run("MATCHPROP") }
-            }
-        }
-    }
-
-    /// CAD ▸ Utilities (view, undo, drafting settings).
-    @ViewBuilder private var utilitiesPanel: some View {
-        RibbonPanel("Utilities") {
-            RibbonButton("Zoom", system: "magnifyingglass", large: true) { commands.run("ZOOM") }
-            RibbonButton("Pan", system: "hand.raised", large: true) { commands.run("PAN") }
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Undo", system: "arrow.uturn.backward") { commands.run("UNDO") }
-                RibbonButton("Redo", system: "arrow.uturn.forward") { commands.run("REDO") }
-                RibbonButton("Drafting Settings", system: "gearshape") { commands.present(.draftingSettings) }
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Toggle("Ortho (F8)", isOn: Binding(get: { document.engine.orthoMode }, set: { document.engine.orthoMode = $0 }))
-                Toggle("Object snap (F3)", isOn: Binding(get: { document.engine.osnapEnabled }, set: { document.engine.osnapEnabled = $0 }))
-                Toggle("Dynamic input (F12)", isOn: Binding(get: { document.engine.dynamicInput }, set: { document.engine.dynamicInput = $0 }))
-            }.toggleStyle(.checkbox).font(.caption)
-        }
-    }
-
-    /// CAD ▸ Draw (AutoCAD draw commands plus the Civil 3D Lines/Curves and Points entries).
+    /// CAD ▸ Draw (AutoCAD draw commands; Create Points and Line by Bearing live on Survey).
     @ViewBuilder private var drawPanel: some View {
         RibbonPanel("Draw") {
             RibbonButton("Line", system: "line.diagonal", large: true) { commands.run("LINE") }
@@ -287,15 +283,10 @@ struct RibbonBar: View {
                 RibbonButton("Construction Line", system: "line.horizontal.3") { commands.run("XLINE") }
                 RibbonButton("Divide / Measure", system: "ruler") { commands.run("DIVIDE") }
             }
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Create Points", system: "smallcircle.filled.circle") { commands.run("CREATEPOINT") }
-                RibbonButton("Curve Between Two Lines", system: "point.topleft.down.to.point.bottomright.curvepath") { commands.run("FILLET") }
-                RibbonButton("Line by Bearing ('BD)", system: "location.north.line") { commands.run("LINE"); document.engine.inputText = "'BD"; document.engine.submit() }
-            }
         }
     }
 
-    /// CAD ▸ Modify (AutoCAD modify commands).
+    /// CAD ▸ Modify (AutoCAD modify commands; draw order and isolation are on View ▸ Visibility).
     @ViewBuilder private var modifyPanel: some View {
         RibbonPanel("Modify") {
             RibbonButton("Move", system: "arrow.up.and.down.and.arrow.left.and.right", large: true) { commands.run("MOVE") }
@@ -326,16 +317,6 @@ struct RibbonBar: View {
                 RibbonButton("Lengthen", system: "arrow.left.and.line.vertical.and.arrow.right") { commands.run("LENGTHEN") }
                 RibbonButton("Edit Polyline", system: "pencil.and.outline") { commands.run("PEDIT") }
             }
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Bring to Front", system: "square.3.stack.3d.top.filled") { commands.run("BRINGTOFRONT") }
-                RibbonButton("Send to Back", system: "square.3.stack.3d.bottom.filled") { commands.run("SENDTOBACK") }
-                RibbonButton("Draw Order…", system: "square.3.stack.3d") { commands.run("DRAWORDER") }
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Hide Objects", system: "eye.slash") { commands.run("HIDEOBJECTS") }
-                RibbonButton("Isolate Objects", system: "eye") { commands.run("ISOLATEOBJECTS") }
-                RibbonButton(viewState.hiddenRefs.isEmpty ? "End Isolation" : "End Isolation (\(viewState.hiddenRefs.count))", system: "lightbulb") { commands.run("UNISOLATEOBJECTS") }.disabled(viewState.hiddenRefs.isEmpty)
-            }
         }
     }
 
@@ -363,6 +344,24 @@ struct RibbonBar: View {
         }
     }
 
+    /// CAD ▸ Drafting (undo/redo, drafting settings, the status-bar toggles).
+    @ViewBuilder private var draftingPanel: some View {
+        RibbonPanel("Drafting") {
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Undo", system: "arrow.uturn.backward") { commands.run("UNDO") }
+                RibbonButton("Redo", system: "arrow.uturn.forward") { commands.run("REDO") }
+                RibbonButton("Drafting Settings", system: "gearshape") { commands.present(.draftingSettings) }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle("Ortho (F8)", isOn: Binding(get: { document.engine.orthoMode }, set: { document.engine.orthoMode = $0 }))
+                Toggle("Object snap (F3)", isOn: Binding(get: { document.engine.osnapEnabled }, set: { document.engine.osnapEnabled = $0 }))
+                Toggle("Dynamic input (F12)", isOn: Binding(get: { document.engine.dynamicInput }, set: { document.engine.dynamicInput = $0 }))
+            }.toggleStyle(.checkbox).font(.caption)
+        }
+    }
+
+    // MARK: Insert
+
     /// Block panel (AutoCAD's Insert ▸ Block / Block Definition).
     @ViewBuilder private var blockPanel: some View {
         RibbonPanel("Block") {
@@ -383,7 +382,7 @@ struct RibbonBar: View {
 
     /// Contextual panel while the Block Editor is open.
     @ViewBuilder private var blockEditorPanel: some View {
-        RibbonPanel("Block Editor: \(viewState.blockEdit?.name ?? "")") {
+        RibbonPanel("Block Editor: \(viewState.blockEdit?.name ?? "")", collapsible: false) {
             RibbonButton("Save Block", system: "checkmark.square", large: true) { commands.run("BSAVE") }
             RibbonButton("Close Editor", system: "xmark.square", large: true) { commands.run("BCLOSE") }
             VStack(alignment: .leading, spacing: 2) {
@@ -418,56 +417,16 @@ struct RibbonBar: View {
         }
     }
 
-    /// Insert ▸ Point Cloud (Civil 3D's Point Cloud panel: attach, manager, style, crop).
-    @ViewBuilder private var pointCloudPanel: some View {
-        RibbonPanel("Point Cloud") {
-            RibbonButton("Attach", system: "aqi.medium", large: true) { commands.attachPointCloud() }
-            RibbonButton("Point Cloud Manager", system: "list.bullet.rectangle", large: true) { commands.present(.pointCloudManager) }
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Style", system: "paintpalette") { commands.run("POINTCLOUDSTYLE") }.disabled(document.project.pointClouds.isEmpty)
-                RibbonButton("Crop", system: "crop") { commands.run("POINTCLOUDCROP") }.disabled(document.project.pointClouds.isEmpty)
-                RibbonButton("Uncrop", system: "crop.rotate") { commands.run("POINTCLOUDUNCROP") }.disabled(document.project.pointClouds.isEmpty)
-            }
-            RibbonButton("Create Surface", system: "square.3.layers.3d.down.right", large: true) { commands.run("CREATESURFACEFROMPOINTCLOUD") }.disabled(document.project.pointClouds.isEmpty)
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Points from Cloud", system: "smallcircle.filled.circle") { commands.run("POINTCLOUDCREATEPOINT") }.disabled(document.project.pointClouds.isEmpty)
-                RibbonButton("Extract Edge", system: "line.diagonal") { commands.run("POINTCLOUDEXTRACTEDGE") }.disabled(document.project.pointClouds.isEmpty)
-                RibbonButton("Extract Corner", system: "arrow.up.left.and.arrow.down.right") { commands.run("POINTCLOUDEXTRACTCORNER") }.disabled(document.project.pointClouds.isEmpty)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Center Line", system: "cylinder") { commands.run("POINTCLOUDEXTRACTCENTERLINE") }.disabled(document.project.pointClouds.isEmpty)
-                RibbonButton("Export", system: "square.and.arrow.up") { commands.run("POINTCLOUDEXPORT") }.disabled(document.project.pointClouds.isEmpty)
-                RibbonButton("Classify Ground", system: "mountain.2") { commands.run("POINTCLOUDCLASSIFYGROUND") }.disabled(document.project.pointClouds.isEmpty || document.project.surfaces.isEmpty)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Show All", system: "circle.grid.3x3.fill") { cloudFilter(.all) }.disabled(document.project.pointClouds.isEmpty)
-                RibbonButton("Ground Only", system: "circle.bottomhalf.filled") { cloudFilter(.ground) }.disabled(document.project.pointClouds.isEmpty)
-                RibbonButton("Non-ground", system: "circle.tophalf.filled") { cloudFilter(.nonGround) }.disabled(document.project.pointClouds.isEmpty)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Classify Region", system: "lasso") { commands.run("POINTCLOUDCLASSIFY") }.disabled(document.project.pointClouds.isEmpty)
-                RibbonButton("Filter…", system: "line.3.horizontal.decrease.circle") { commands.run("POINTCLOUDFILTER") }.disabled(document.project.pointClouds.isEmpty)
-                RibbonButton("Quick Profile", system: "chart.line.uptrend.xyaxis") { commands.run("CREATEQUICKPROFILE") }.disabled(document.project.pointClouds.isEmpty && document.project.surfaces.isEmpty)
-            }
-        }
-    }
-
-    /// The selected cloud, else every cloud, takes the class filter.
-    private func cloudFilter(_ f: PointCloudStyle.ClassFilter) {
-        let picked = viewState.selectedRefs.compactMap { r -> UUID? in if case .pointCloud(let id) = r { return id } else { return nil } }
-        for id in (picked.isEmpty ? document.project.pointClouds.map(\.id) : picked) { commands.setPointCloudClassFilter(id, f) }
-    }
-
     @ViewBuilder private var insertPanels: some View {
         blockPanel
         referencePanel
         pdfPanel
-        pointCloudPanel
         RibbonPanel("Import") {
             RibbonButton("LandXML", system: "doc.badge.arrow.up", large: true) { commands.importLandXML() }
             RibbonButton("Points from File", system: "square.and.arrow.down", large: true) { commands.importPoints() }
             RibbonButton("DXF", system: "doc.richtext", large: true) { commands.importDXF() }
             RibbonButton("IFC", system: "cube.transparent", large: true) { commands.importIFC() }
+            RibbonButton("Point Cloud", system: "aqi.medium", large: true) { commands.attachPointCloud() }
         }
         RibbonPanel("Location") {
             RibbonButton("Set Location", system: "mappin.and.ellipse", large: true) { commands.present(.setLocation) }
@@ -479,6 +438,61 @@ struct RibbonBar: View {
             }
         }
     }
+
+    // MARK: Point Cloud
+
+    /// Point Cloud tab (Civil 3D's Point Cloud panel, spread over attach, display, crop, extract, ground and export).
+    @ViewBuilder private var pointCloudPanels: some View {
+        RibbonPanel("Point Cloud") {
+            RibbonButton("Attach", system: "aqi.medium", large: true) { commands.attachPointCloud() }
+            RibbonButton("Point Cloud Manager", system: "list.bullet.rectangle", large: true) { commands.present(.pointCloudManager) }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Reload", system: "arrow.clockwise") { commands.run("POINTCLOUDRELOAD") }.disabled(!hasCloud)
+                RibbonButton("Detach", system: "xmark.circle") { commands.run("POINTCLOUDDETACH") }.disabled(!hasCloud)
+                RibbonButton("Export", system: "square.and.arrow.up") { commands.run("POINTCLOUDEXPORT") }.disabled(!hasCloud)
+            }
+        }
+        RibbonPanel("Display") {
+            RibbonButton("Style", system: "paintpalette", large: true) { commands.run("POINTCLOUDSTYLE") }.disabled(!hasCloud)
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Show All", system: "circle.grid.3x3.fill") { cloudFilter(.all) }.disabled(!hasCloud)
+                RibbonButton("Ground Only", system: "circle.bottomhalf.filled") { cloudFilter(.ground) }.disabled(!hasCloud)
+                RibbonButton("Non-ground", system: "circle.tophalf.filled") { cloudFilter(.nonGround) }.disabled(!hasCloud)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Filter…", system: "line.3.horizontal.decrease.circle") { commands.run("POINTCLOUDFILTER") }.disabled(!hasCloud)
+                RibbonButton("Density", system: "circle.dotted") { commands.run("POINTCLOUDDENSITY") }.disabled(!hasCloud)
+            }
+        }
+        RibbonPanel("Crop") {
+            RibbonButton("Crop", system: "crop", large: true) { commands.run("POINTCLOUDCROP") }.disabled(!hasCloud)
+            RibbonButton("Uncrop", system: "crop.rotate", large: true) { commands.run("POINTCLOUDUNCROP") }.disabled(!hasCloud)
+        }
+        RibbonPanel("Extract") {
+            RibbonButton("Points from Cloud", system: "smallcircle.filled.circle", large: true) { commands.run("POINTCLOUDCREATEPOINT") }.disabled(!hasCloud)
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Extract Edge", system: "line.diagonal") { commands.run("POINTCLOUDEXTRACTEDGE") }.disabled(!hasCloud)
+                RibbonButton("Extract Corner", system: "arrow.up.left.and.arrow.down.right") { commands.run("POINTCLOUDEXTRACTCORNER") }.disabled(!hasCloud)
+                RibbonButton("Center Line", system: "cylinder") { commands.run("POINTCLOUDEXTRACTCENTERLINE") }.disabled(!hasCloud)
+            }
+        }
+        RibbonPanel("Ground") {
+            RibbonButton("Create Surface", system: "square.3.layers.3d.down.right", large: true) { commands.run("CREATESURFACEFROMPOINTCLOUD") }.disabled(!hasCloud)
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Classify Ground", system: "mountain.2") { commands.run("POINTCLOUDCLASSIFYGROUND") }.disabled(!hasCloud || !hasSurface)
+                RibbonButton("Classify Region", system: "lasso") { commands.run("POINTCLOUDCLASSIFY") }.disabled(!hasCloud)
+                RibbonButton("Quick Profile", system: "chart.line.uptrend.xyaxis") { commands.run("CREATEQUICKPROFILE") }.disabled(!hasCloud && !hasSurface)
+            }
+        }
+    }
+
+    /// The selected cloud, else every cloud, takes the class filter.
+    private func cloudFilter(_ f: PointCloudStyle.ClassFilter) {
+        let picked = viewState.selectedRefs.compactMap { r -> UUID? in if case .pointCloud(let id) = r { return id } else { return nil } }
+        for id in (picked.isEmpty ? document.project.pointClouds.map(\.id) : picked) { commands.setPointCloudClassFilter(id, f) }
+    }
+
+    // MARK: Modify
 
     @ViewBuilder private var modifyPanels: some View {
         RibbonPanel("Edit Elevations") {
@@ -532,25 +546,51 @@ struct RibbonBar: View {
         }
     }
 
+    // MARK: Analyze
+
     @ViewBuilder private var analyzePanels: some View {
-        RibbonPanel("Pipe Networks") {
-            RibbonButton("Takeoff", system: "list.bullet.rectangle", large: true) { commands.present(.takeoff) }
-            VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Pipe Catalog", system: "cylinder") { commands.present(.pipeCatalog) }
-                RibbonButton("Structure Catalog", system: "shippingbox") { commands.present(.structureCatalog) }
-            }
-        }
-        RibbonPanel("Ground Data") {
+        RibbonPanel("Inquiry") {
             RibbonButton("Inquiry Tool", system: "scope", large: true) { document.engine.runMeasure("P") }
             RibbonButton("Measure", system: "ruler", large: true) { commands.run("MEASUREGEOM") }
             VStack(alignment: .leading, spacing: 2) {
                 RibbonButton("Distance", system: "arrow.left.and.right") { document.engine.runMeasure("D") }
-                RibbonButton("Radius / Angle", system: "angle") { document.engine.runMeasure("R") }
-                RibbonButton("Quick Measure", system: "bolt") { document.engine.runMeasure("Q") }
+                RibbonButton("Radius", system: "circle.dashed") { document.engine.runMeasure("R") }
+                RibbonButton("Angle", system: "angle") { document.engine.runMeasure("A") }
             }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Area", system: "square.dashed.inset.filled") { document.engine.runMeasure("AR") }
+                RibbonButton("Quick Measure", system: "bolt") { document.engine.runMeasure("Q") }
+                RibbonButton("Match Properties", system: "paintbrush") { commands.run("MATCHPROP") }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("ID Point", system: "mappin.and.ellipse") { commands.run("ID") }
+                RibbonButton("List", system: "list.bullet.rectangle") { commands.run("LIST") }
+                RibbonButton("Inverse", system: "arrow.left.and.right.square") { commands.run("COGOINVERSE") }
+            }
+        }
+        RibbonPanel("Surfaces") {
             RibbonButton("Surface Properties", system: "info.circle", large: true) {
                 if let id = viewState.selection?.surfaceID ?? document.project.surfaces.first?.id { commands.present(.surfaceProperties(id)) }
             }.disabled(!hasSurface)
+            RibbonButton("Quick Profile", system: "chart.line.uptrend.xyaxis", large: true) { commands.run("CREATEQUICKPROFILE") }.disabled(!hasSurface && !hasCloud)
+        }
+        RibbonPanel("Pipe Networks") {
+            RibbonButton("Pipe Catalog", system: "cylinder", large: true) { commands.present(.pipeCatalog) }
+            RibbonButton("Structure Catalog", system: "shippingbox", large: true) { commands.present(.structureCatalog) }
+            RibbonButton("Trench Template", system: "rectangle.split.1x2", large: true) { commands.run("TRENCHTEMPLATE") }.disabled(!hasNetwork)
+        }
+        RibbonPanel("Reports") {
+            RibbonButton("Reports Tab", system: "doc.text.magnifyingglass", large: true) { viewState.ribbonTab = .reports }
+        }
+    }
+
+    // MARK: Reports
+
+    /// Reports tab: every report in one place (the web version's Reports page).
+    @ViewBuilder private var reportsPanels: some View {
+        RibbonPanel("Pipe Networks") {
+            RibbonButton("Takeoff", system: "list.bullet.rectangle", large: true) { commands.present(.takeoff) }.disabled(!hasNetwork)
+            RibbonButton("Trench Materials", system: "rectangle.split.1x2", large: true) { commands.run("TRENCHMATERIALS") }.disabled(!hasNetwork)
         }
         RibbonPanel("Volumes and Materials") {
             RibbonButton("Volumes Dashboard", system: "cube.transparent", large: true) { commands.present(.volumes) }.disabled(document.allSurfaces.count < 2)
@@ -567,7 +607,13 @@ struct RibbonBar: View {
                 else if let pid = document.project.sites.flatMap(\.parcels).first?.id { commands.present(.parcelReport(pid)) }
             }.disabled(!document.project.sites.contains { !$0.parcels.isEmpty })
         }
+        RibbonPanel("Survey") {
+            RibbonButton("Stakeout Report", system: "scope", large: true) { commands.present(.stakeoutReport) }
+            RibbonButton("Stakeout", system: "plus.viewfinder", large: true) { commands.run("STAKEOUT") }
+        }
     }
+
+    // MARK: View
 
     @ViewBuilder private var viewPanels: some View {
         RibbonPanel("Display") {
@@ -596,8 +642,41 @@ struct RibbonBar: View {
                 Toggle("Wireframe", isOn: $viewState.wireframe3D)
             }.toggleStyle(.checkbox).font(.caption)
             VStack(alignment: .leading) {
-                Text("3D vertical exaggeration \(viewState.exaggeration3D, specifier: "%.1f")×").font(.caption)
-                Slider(value: $viewState.exaggeration3D, in: 1...10, step: 0.5).frame(width: 150)
+                Text("3D exaggeration \(viewState.exaggeration3D, specifier: "%.1f")×").font(.caption)
+                Slider(value: $viewState.exaggeration3D, in: 1...10, step: 0.5).frame(width: 120)
+            }
+        }
+        RibbonPanel("Navigation") {
+            RibbonButton("Zoom", system: "magnifyingglass", large: true) { commands.run("ZOOM") }
+            RibbonButton("Pan", system: "hand.raised", large: true) { commands.run("PAN") }
+            RibbonButton("Zoom Extents", system: "arrow.up.left.and.down.right.magnifyingglass", large: true) { commands.zoomExtents() }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Trackpad scroll").font(.caption)
+                Picker("", selection: Binding(get: { ThemeStore.shared.scrollWheel }, set: { ThemeStore.shared.scrollWheel = $0 })) {
+                    ForEach(ScrollWheelAction.allCases) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 130)
+                    .help("What a two-finger scroll does; the mouse wheel zooms, ⌘-scroll does the other, middle-drag pans, pinch zooms")
+            }
+        }
+        RibbonPanel("Visibility") {
+            RibbonButton("Isolate Objects", system: "eye", large: true) { commands.run("ISOLATEOBJECTS") }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Hide Objects", system: "eye.slash") { commands.run("HIDEOBJECTS") }
+                RibbonButton(viewState.hiddenRefs.isEmpty ? "End Isolation" : "End Isolation (\(viewState.hiddenRefs.count))", system: "lightbulb") { commands.run("UNISOLATEOBJECTS") }.disabled(viewState.hiddenRefs.isEmpty)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Bring to Front", system: "square.3.stack.3d.top.filled") { commands.run("BRINGTOFRONT") }
+                RibbonButton("Send to Back", system: "square.3.stack.3d.bottom.filled") { commands.run("SENDTOBACK") }
+                RibbonButton("Draw Order…", system: "square.3.stack.3d") { commands.run("DRAWORDER") }
+            }
+        }
+        RibbonPanel("Background Map") {
+            RibbonButton("Set Location", system: "mappin.and.ellipse", large: true) { commands.present(.setLocation) }
+            VStack(alignment: .leading, spacing: 4) {
+                Picker("Map", selection: Binding(get: { MapSource(rawValue: document.project.backgroundMap) ?? .none }, set: { commands.setBackgroundMap($0) })) {
+                    ForEach(MapSource.allCases) { Text($0.rawValue).tag($0) }
+                }.frame(width: 190)
+                HStack { Text("Opacity").font(.caption); Slider(value: Binding(get: { document.project.mapOpacity }, set: { commands.setMapOpacity($0) }), in: 0.1...1).frame(width: 110) }
             }
         }
         RibbonPanel("Appearance") {
@@ -610,31 +689,16 @@ struct RibbonBar: View {
                 }.frame(width: 200)
             }.font(.caption)
         }
-        RibbonPanel("Background Map") {
-            RibbonButton("Set Location", system: "mappin.and.ellipse", large: true) { commands.present(.setLocation) }
-            VStack(alignment: .leading, spacing: 4) {
-                Picker("Map", selection: Binding(get: { MapSource(rawValue: document.project.backgroundMap) ?? .none }, set: { commands.setBackgroundMap($0) })) {
-                    ForEach(MapSource.allCases) { Text($0.rawValue).tag($0) }
-                }.frame(width: 190)
-                HStack { Text("Opacity").font(.caption); Slider(value: Binding(get: { document.project.mapOpacity }, set: { commands.setMapOpacity($0) }), in: 0.1...1).frame(width: 110) }
-            }
-        }
-        RibbonPanel("Navigation") {
-            VStack(alignment: .leading, spacing: 4) {
-                Picker("Trackpad scroll", selection: Binding(get: { ThemeStore.shared.scrollWheel }, set: { ThemeStore.shared.scrollWheel = $0 })) {
-                    ForEach(ScrollWheelAction.allCases) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).frame(width: 170)
-                Text("Mouse wheel zooms, forward = in. ⌘-scroll does the other; middle-drag pans; pinch zooms.")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(width: 230, alignment: .leading)
-            }.font(.caption)
-        }
         RibbonPanel("Profile View") {
             VStack(alignment: .leading) {
-                Text("Vertical exaggeration \(viewState.profileExaggeration, specifier: "%.0f")×").font(.caption)
-                Slider(value: $viewState.profileExaggeration, in: 1...50, step: 1).frame(width: 160)
+                Toggle("Show profile view", isOn: $viewState.showProfileView).toggleStyle(.checkbox).font(.caption)
+                Text("Exaggeration \(viewState.profileExaggeration, specifier: "%.0f")×").font(.caption)
+                Slider(value: $viewState.profileExaggeration, in: 1...50, step: 1).frame(width: 140)
             }
         }
     }
+
+    // MARK: Output
 
     @ViewBuilder private var outputPanels: some View {
         RibbonPanel("Export") {
@@ -642,27 +706,135 @@ struct RibbonBar: View {
             RibbonButton("Export to DXF", system: "doc.richtext", large: true) { commands.exportDXF() }
             RibbonButton("Export to IFC", system: "cube.transparent", large: true) { commands.exportIFC() }.disabled(document.project.pipeNetworks.isEmpty)
             RibbonButton("Export Points", system: "list.number", large: true) { commands.exportPoints() }.disabled(!hasPoints)
+            RibbonButton("Export Point Cloud", system: "aqi.medium", large: true) { commands.run("POINTCLOUDEXPORT") }.disabled(!hasCloud)
         }
     }
 }
 
+// MARK: - Panels
+
+enum RibbonLayout {
+    /// Width of a collapsed panel: one large button plus the panel padding and divider.
+    static let collapsedPanelWidth: CGFloat = 64 + 20 + 1
+
+    /// Symbol shown on a collapsed panel's button.
+    static func icon(for title: String) -> String {
+        switch title {
+        case "Palettes": return "sidebar.left"
+        case "Create Ground Data", "Surfaces", "Ground", "Ground Data": return "mountain.2"
+        case "Create Design", "Design": return "pencil.and.ruler"
+        case "Profile & Section Views", "Profile View": return "chart.xyaxis.line"
+        case "Alignments & Profiles": return "point.topleft.down.to.point.bottomright.curvepath"
+        case "Corridors": return "road.lanes"
+        case "Sites": return "square.dashed"
+        case "Pipe Networks": return "pipe.and.drop"
+        case "Points": return "smallcircle.filled.circle"
+        case "COGO", "Inquiry": return "ruler"
+        case "Feature Codes": return "tag"
+        case "Draw": return "pencil"
+        case "Modify", "Edit Geometry": return "arrow.up.and.down.and.arrow.left.and.right"
+        case "Layers": return "square.3.layers.3d.down.right"
+        case "Drafting": return "gearshape"
+        case "Block": return "square.on.square"
+        case "Reference": return "doc.on.doc"
+        case "PDF": return "doc.richtext"
+        case "Import": return "square.and.arrow.down"
+        case "Location", "Background Map": return "mappin.and.ellipse"
+        case "Point Cloud": return "aqi.medium"
+        case "Display": return "eye"
+        case "Crop": return "crop"
+        case "Extract": return "line.diagonal"
+        case "Edit Elevations": return "tablecells"
+        case "Reports": return "doc.text.magnifyingglass"
+        case "Volumes and Materials": return "cube.transparent"
+        case "Survey": return "scope"
+        case "Model Viewports": return "cube"
+        case "Navigation": return "hand.raised"
+        case "Visibility": return "eye.slash"
+        case "Appearance": return "paintpalette"
+        case "Export": return "square.and.arrow.up"
+        default: return "square.grid.2x2"
+        }
+    }
+}
+
+/// Natural width of a panel and its position in the tab, measured while expanded.
+struct RibbonPanelMetric: Equatable {
+    var x: CGFloat
+    var width: CGFloat
+}
+
+struct RibbonPanelMetricKey: PreferenceKey {
+    static var defaultValue: [String: RibbonPanelMetric] = [:]
+    static func reduce(value: inout [String: RibbonPanelMetric], nextValue: () -> [String: RibbonPanelMetric]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+private struct RibbonCollapsedPanelsKey: EnvironmentKey {
+    static let defaultValue: Set<String> = []
+}
+
+extension EnvironmentValues {
+    /// Titles of the panels the ribbon has folded into buttons.
+    var ribbonCollapsedPanels: Set<String> {
+        get { self[RibbonCollapsedPanelsKey.self] }
+        set { self[RibbonCollapsedPanelsKey.self] = newValue }
+    }
+}
+
+/// A titled group of ribbon controls. Expanded it lays its content out in a
+/// row over the title and reports its width; collapsed (when the tab is too
+/// wide for the window) it is one large button that opens the content in a
+/// popover.
 struct RibbonPanel<Content: View>: View {
     let title: String
+    var collapsible = true
     @ViewBuilder let content: Content
+    @Environment(\.ribbonCollapsedPanels) private var collapsed
+    @State private var showPopover = false
 
-    init(_ title: String, @ViewBuilder content: () -> Content) {
+
+    init(_ title: String, collapsible: Bool = true, @ViewBuilder content: () -> Content) {
         self.title = title
+        self.collapsible = collapsible
         self.content = content()
     }
 
     var body: some View {
-        VStack(spacing: 2) {
-            HStack(alignment: .top, spacing: 6) { content }
-                .frame(minHeight: 52)
-            Text(title).font(.system(size: 10)).foregroundStyle(.secondary)
+        if collapsible && collapsed.contains(title) {
+            VStack(spacing: 2) {
+                Button { showPopover.toggle() } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: RibbonLayout.icon(for: title)).font(.system(size: 22)).frame(height: 28)
+                        Text(title).font(.system(size: 10)).multilineTextAlignment(.center).lineLimit(2).frame(width: 64)
+                    }.frame(height: 52)
+                }
+                .buttonStyle(.borderless)
+                .help("\(title) (click to open the panel)")
+                .popover(isPresented: $showPopover, arrowEdge: .bottom) {
+                    VStack(spacing: 4) {
+                        HStack(alignment: .top, spacing: 6) { content }
+                        Text(title).font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                    .padding(12)
+                }
+                Image(systemName: "chevron.down").font(.system(size: 9)).foregroundStyle(.secondary).frame(height: 12)
+            }
+            .padding(.horizontal, 10)
+            .overlay(alignment: .trailing) { Divider().padding(.vertical, 4) }
+        } else {
+            VStack(spacing: 2) {
+                HStack(alignment: .top, spacing: 6) { content }
+                    .frame(minHeight: 52)
+                Text(title).font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .overlay(alignment: .trailing) { Divider().padding(.vertical, 4) }
+            .background(GeometryReader { g in
+                Color.clear.preference(key: RibbonPanelMetricKey.self, value: collapsible ? [title: RibbonPanelMetric(x: g.frame(in: .named("ribbon")).minX, width: g.size.width)] : [:])
+            })
         }
-        .padding(.horizontal, 10)
-        .overlay(alignment: .trailing) { Divider().padding(.vertical, 4) }
     }
 }
 
@@ -681,12 +853,13 @@ struct RibbonButton: View {
             if large {
                 VStack(spacing: 3) {
                     Image(systemName: system).font(.system(size: 22)).frame(height: 28)
-                    Text(title).font(.system(size: 10)).multilineTextAlignment(.center).frame(width: 64)
+                    Text(title).font(.system(size: 10)).multilineTextAlignment(.center).lineLimit(2).frame(width: 64)
                 }.frame(height: 52)
             } else {
                 Label(title, systemImage: system).font(.system(size: 11)).labelStyle(.titleAndIcon)
             }
         }
         .buttonStyle(.borderless)
+        .help(title)
     }
 }

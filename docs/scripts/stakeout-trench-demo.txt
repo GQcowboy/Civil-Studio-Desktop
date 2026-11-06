@@ -1,0 +1,24 @@
+# Stakeout and trench demo (feet). Run on a drawing with a ground surface, e.g. one made by
+#   civilstudio import ground.txt --surface EG -o demo.civil --imperial
+# PIPERUN draws a storm run with three vertices, STRUCTURE places catch basins at both ends and a
+# manhole (type 2) at the bend; @stakeout stakes the run and structures every 25 ft with 5 ft offsets
+# both sides; @trench saves the stock trench template with 10 ft sections and builds the trench surfaces.
+PIPERUN
+120,150
+300,180
+460,330
+
+STRUCTURE
+120,150
+460,330
+T
+2
+300,180
+
+@wait
+@select all
+@stakeout 25,5,0
+@wait
+@trench 10
+@wait
+@zoom

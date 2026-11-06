@@ -267,6 +267,29 @@ enum SnapshotSupport {
                         } else { document.engine.log("script: @samplelines needs an alignment") }
                         continue
                     }
+                    if line.hasPrefix("@stakeout") {
+                        // @stakeout interval,offset[,vertical]: stakes the current selection (or the selected object) with the defaults.
+                        let nums = line.dropFirst("@stakeout".count).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                        var o = StakeoutOptions()
+                        o.interval = nums.count > 0 && nums[0] > 0 ? nums[0] : nil
+                        o.horizontalOffset = nums.count > 1 ? nums[1] : 0
+                        o.verticalOffset = nums.count > 2 ? nums[2] : 0
+                        var refs = document.viewState.selectedRefs
+                        if refs.isEmpty, let sel = document.viewState.selection, let r = EntityRef(sel) { refs = [r] }
+                        let sources = document.commands.stakeoutSources(for: refs)
+                        if sources.isEmpty { document.engine.log("script: @stakeout needs a selection") } else { document.commands.createStakeout(sources: sources, options: o, surfaceID: nil) }
+                        continue
+                    }
+                    if line.hasPrefix("@trench") {
+                        // @trench [interval]: saves the stock template (with that section interval) on the first network and builds its surfaces.
+                        if let n = document.project.pipeNetworks.first {
+                            var t = n.trenchTemplate ?? TrenchTemplate.stock(metric: document.project.linearUnit.isMetric)
+                            if let iv = Double(line.dropFirst("@trench".count).trimmingCharacters(in: .whitespaces)), iv > 0 { t.stationInterval = iv }
+                            document.commands.setTrenchTemplate(networkID: n.id, template: t)
+                            document.commands.buildTrenchSurfaces(networkID: n.id)
+                        } else { document.engine.log("script: @trench needs a pipe network") }
+                        continue
+                    }
                     if line.hasPrefix("@select ") {
                         if line.hasSuffix(" xref"), let x = document.project.xrefs.first { document.viewState.selectedRefs = [.xref(x.id)]; continue }
                         if line.hasSuffix(" pdf"), let u = document.project.pdfUnderlays.first { document.viewState.selectedRefs = [.pdf(u.id)]; continue }
@@ -335,6 +358,13 @@ enum SnapshotSupport {
             case "classifyPointCloud": document.commands.present(.classifyPointCloud(p.pointClouds.first?.id))
             case "pointCloudStyle": if let c = p.pointClouds.first { document.commands.present(.pointCloudStyle(c.id)) }
             case "attachPointCloud": if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_POINTCLOUD"]?.split(separator: ",").first { document.commands.present(.attachPointCloud(URL(fileURLWithPath: String(path)))) }
+            case "stakeout":
+                var refs = document.viewState.selectedRefs
+                if refs.isEmpty, let sel = document.viewState.selection, let r = EntityRef(sel) { refs = [r] }
+                document.commands.present(.stakeout(refs))
+            case "stakeoutReport": document.commands.present(.stakeoutReport)
+            case "trenchTemplate": document.commands.present(.trenchTemplate(p.pipeNetworks.first?.id))
+            case "trenchMaterials": document.commands.present(.trenchMaterials(p.pipeNetworks.first?.id))
             default: break
             }
             // CIVILSTUDIO_SNAPSHOT_SIZE=WxH resizes the document window first.

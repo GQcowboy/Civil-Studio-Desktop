@@ -20,6 +20,8 @@ enum SheetKind: Identifiable {
     case createSurfaceFromPointCloud(UUID?)
     case exportPointCloud(UUID?)
     case classifyPointCloud(UUID?)
+    case stakeout([EntityRef]), stakeoutReport
+    case trenchTemplate(UUID?), trenchMaterials(UUID?)
 
     var id: String {
         switch self {
@@ -64,6 +66,10 @@ enum SheetKind: Identifiable {
         case .createSurfaceFromPointCloud(let id): return "createSurfaceFromPointCloud:\(id?.uuidString ?? "")"
         case .exportPointCloud(let id): return "exportPointCloud:\(id?.uuidString ?? "")"
         case .classifyPointCloud(let id): return "classifyPointCloud:\(id?.uuidString ?? "")"
+        case .stakeout(let refs): return "stakeout:\(refs.count)"
+        case .stakeoutReport: return "stakeoutReport"
+        case .trenchTemplate(let id): return "trenchTemplate:\(id?.uuidString ?? "")"
+        case .trenchMaterials(let id): return "trenchMaterials:\(id?.uuidString ?? "")"
         }
     }
 }

@@ -1718,6 +1718,7 @@ final class PlanNSView: NSView {
                     menu.addItem(item); menu.setSubmenu(sub, for: item)
                 }
                 menu.addItem(withTitle: "Create Points from Objects", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = "POINTSFROMENTITIES"
+                menu.addItem(withTitle: "Stakeout…", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = "STAKEOUT"
                 menu.addItem(.separator())
             }
             menu.addItem(withTitle: "Deselect All", action: #selector(menuDeselect), keyEquivalent: "")

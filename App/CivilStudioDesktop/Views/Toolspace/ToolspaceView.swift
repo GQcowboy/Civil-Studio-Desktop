@@ -326,6 +326,8 @@ struct ToolspaceView: View {
                 .contextMenu {
                     Button("Draw Pipe Run") { commands.currentNetworkID = n.id; commands.run("PIPERUN") }
                     Button("Place Structure") { commands.currentNetworkID = n.id; commands.run("STRUCTURE") }
+                    Button("Trench Template…") { commands.present(.trenchTemplate(n.id)) }
+                    Button("Trench Materials…") { commands.present(.trenchMaterials(n.id)) }
                     Button("Takeoff Report…") { commands.present(.takeoff) }
                     Button("Delete", role: .destructive) { commands.delete(.pipeNetwork(n.id)) }
                 }

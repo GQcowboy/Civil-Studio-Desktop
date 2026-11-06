@@ -34,6 +34,7 @@ struct CivilStudioApp: App {
             }
             CommandMenu("Draw") { DrawMenu() }
             CommandMenu("Modify") { ModifyMenu() }
+            CommandMenu("Reports") { ReportsMenu() }
             CommandMenu("Civil") {
                 CivilMenu()
             }
@@ -74,6 +75,7 @@ struct CivilMenu: View {
         Button("Create COGO Point") { document?.commands.run("CREATEPOINT") }.disabled(document == nil)
         Button("Create Point by Bearing/Distance") { document?.commands.run("POINTBYBEARING") }.disabled(document == nil)
         Button("Create Points from Objects") { document?.commands.run("POINTSFROMENTITIES") }.disabled(document == nil)
+        Button("Stakeout…") { document?.commands.run("STAKEOUT") }.disabled(document == nil)
         Button("Create Point Group…") { document?.commands.present(.createPointGroup) }.disabled(document == nil)
         Button("Description Keys…") { document?.commands.present(.descriptionKeys) }.disabled(document == nil)
         Button("COGO Inverse") { document?.commands.run("COGOINVERSE") }.disabled(document == nil)
@@ -96,17 +98,38 @@ struct CivilMenu: View {
         Button("Place Structure") { document?.commands.run("STRUCTURE") }.disabled(document == nil)
         Button("Pipe Catalog…") { document?.commands.present(.pipeCatalog) }.disabled(document == nil)
         Button("Structure Catalog…") { document?.commands.present(.structureCatalog) }.disabled(document == nil)
-        Button("Pipe Network Takeoff…") { document?.commands.present(.takeoff) }.disabled(document == nil)
-        Divider()
-        Button("Volumes Dashboard…") { document?.commands.present(.volumes) }.disabled(document == nil)
-        Button("Compute Materials…") {
-            if let d = document, let id = d.viewState.selection?.corridorID ?? d.project.corridors.first?.id { d.commands.present(.corridorVolumes(id)) }
-        }.disabled(document == nil)
+        Button("Trench Template…") { document?.commands.run("TRENCHTEMPLATE") }.disabled(document == nil || (document?.project.pipeNetworks.isEmpty ?? true))
         Divider()
         Button("Zoom Extents") { document?.viewState.zoomExtentsRequested += 1 }.keyboardShortcut("e", modifiers: [.command, .shift]).disabled(document == nil)
         Picker("Model Viewports", selection: Binding(get: { document?.viewState.modelLayout ?? .plan }, set: { document?.viewState.modelLayout = $0 })) {
             ForEach(ModelLayout.allCases) { Text($0.rawValue).tag($0) }
         }.disabled(document == nil)
+    }
+}
+
+/// Reports menu: everything the Reports ribbon tab holds.
+struct ReportsMenu: View {
+    @FocusedObject private var document: ProjectDocument?
+
+    var body: some View {
+        Button("Pipe Network Takeoff…") { document?.commands.present(.takeoff) }.disabled(document == nil || (document?.project.pipeNetworks.isEmpty ?? true))
+        Button("Trench Materials…") { document?.commands.run("TRENCHMATERIALS") }.disabled(document == nil || (document?.project.pipeNetworks.isEmpty ?? true))
+        Divider()
+        Button("Volumes Dashboard…") { document?.commands.present(.volumes) }.disabled(document == nil)
+        Button("Compute Materials…") {
+            if let d = document, let id = d.viewState.selection?.corridorID ?? d.project.corridors.first?.id { d.commands.present(.corridorVolumes(id)) }
+        }.disabled(document == nil || (document?.project.corridors.isEmpty ?? true))
+        Divider()
+        Button("Alignment Report…") {
+            if let d = document, let id = d.contextAlignmentID ?? d.project.alignments.first?.id { d.commands.present(.alignmentProperties(id)) }
+        }.disabled(document == nil || (document?.project.alignments.isEmpty ?? true))
+        Button("Parcel Report…") {
+            guard let d = document else { return }
+            if case .parcel(_, let pid)? = d.viewState.selection { d.commands.present(.parcelReport(pid)) }
+            else if let pid = d.project.sites.flatMap(\.parcels).first?.id { d.commands.present(.parcelReport(pid)) }
+        }.disabled(document == nil || !(document?.project.sites.contains { !$0.parcels.isEmpty } ?? false))
+        Divider()
+        Button("Stakeout Report…") { document?.commands.present(.stakeoutReport) }.disabled(document == nil)
     }
 }
 

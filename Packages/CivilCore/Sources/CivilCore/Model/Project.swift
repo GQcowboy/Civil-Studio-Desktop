@@ -38,6 +38,8 @@ public struct Project: Codable, Hashable, Sendable {
     /// PDF plan sheets placed under the drawing.
     public var pdfUnderlays: [PdfUnderlay]
     public var pointClouds: [PointCloud]
+    /// Stakeouts that were run (what was staked, options, point numbers) for the Stakeout Report.
+    public var stakeoutSets: [StakeoutSet]
 
     public init(name: String = "Drawing1", linearUnit: LinearUnit = .meter) {
         self.formatVersion = Project.formatVersion
@@ -64,10 +66,11 @@ public struct Project: Codable, Hashable, Sendable {
         self.xrefs = []
         self.pdfUnderlays = []
         self.pointClouds = []
+        self.stakeoutSets = []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds
+        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -98,6 +101,7 @@ public struct Project: Codable, Hashable, Sendable {
         xrefs = try c.decodeIfPresent([ExternalReference].self, forKey: .xrefs) ?? []
         pdfUnderlays = try c.decodeIfPresent([PdfUnderlay].self, forKey: .pdfUnderlays) ?? []
         pointClouds = try c.decodeIfPresent([PointCloud].self, forKey: .pointClouds) ?? []
+        stakeoutSets = try c.decodeIfPresent([StakeoutSet].self, forKey: .stakeoutSets) ?? []
         formatVersion = Project.formatVersion
         // Format 3 networks arrive with the pipe types their pipes were drawn with.
         for i in pipeNetworks.indices { absorbPendingTypes(networkIndex: i) }
