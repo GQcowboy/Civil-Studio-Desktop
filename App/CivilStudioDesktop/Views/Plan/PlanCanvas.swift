@@ -106,6 +106,9 @@ final class PlanNSView: NSView {
     private var panStartCenter = Point2D.zero
     private var selectionDragStart: NSPoint?
     private var selectionDragCurrent: NSPoint?
+    /// A point cloud region being drawn for a region prompt: the window drag, or the polygon's corners so far.
+    private var regionDrag = false
+    private var regionPoints: [Point2D] = []
     private var hotGrip: Grip?
     /// The multifunctional mode of the hot grip (defaults to the grip's own kind).
     private var hotKind: Grip.Kind = .move
@@ -302,6 +305,7 @@ final class PlanNSView: NSView {
         drawCommandPreview(ctx, doc)
         drawGrips(ctx, doc)
         drawSelectionWindow(ctx)
+        drawRegionPolygon(ctx)
         drawSnapMarker(ctx)
         drawBlockEditorBanner(ctx, doc)
         drawDynamicInput(ctx, doc)
@@ -495,7 +499,8 @@ final class PlanNSView: NSView {
         }
         if !onScreen.isEmpty, let renderer = PointCloudRenderer.default {
             let share = PointCloudSettings.budget / 2 / max(onScreen.count, 1)
-            let specs = onScreen.map { PointCloudDrawSpec(cloud: $0.0, loaded: $0.1, drawingUnit: unit, budget: Int(Double(share) * max(0.01, $0.0.style.density))) }
+            let highlight = doc.viewState.cloudSelection.isEmpty ? nil : doc.viewState.cloudSelection
+            let specs = onScreen.map { PointCloudDrawSpec(cloud: project.displayed($0.0), loaded: $0.1, drawingUnit: unit, budget: Int(Double(share) * max(0.01, $0.0.style.density)), highlight: highlight) }
             var zlo = Double.infinity, zhi = -Double.infinity
             for (c, _) in onScreen { let r = c.elevationRange(drawingUnit: unit); zlo = min(zlo, r.lowerBound); zhi = max(zhi, r.upperBound) }
             let backing = window?.backingScaleFactor ?? 2
@@ -527,6 +532,7 @@ final class PlanNSView: NSView {
                 NSAttributedString(string: "\(c.name): \(st.text)", attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.systemRed]).draw(at: toView(corners[3]))
             }
         }
+        drawCloudSelection(ctx, doc)
     }
 
     /// External references under the host content: faded, clipped, read-only.
@@ -1026,13 +1032,51 @@ final class PlanNSView: NSView {
 
     private func drawSelectionWindow(_ ctx: CGContext) {
         guard let a = selectionDragStart, let b = selectionDragCurrent else { return }
-        let crossing = b.x < a.x
+        let crossing = b.x < a.x && !regionDrag
         let rect = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
-        ctx.setFillColor((crossing ? NSColor.systemGreen : NSColor.systemBlue).withAlphaComponent(0.15).cgColor)
+        let color: NSColor = regionDrag ? .systemOrange : (crossing ? .systemGreen : .systemBlue)
+        ctx.setFillColor(color.withAlphaComponent(0.15).cgColor)
         ctx.fill(rect)
-        ctx.setStrokeColor((crossing ? NSColor.systemGreen : NSColor.systemBlue).cgColor); ctx.setLineWidth(1)
-        if crossing { ctx.setLineDash(phase: 0, lengths: [4, 3]) }
+        ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(1)
+        if crossing || regionDrag { ctx.setLineDash(phase: 0, lengths: [4, 3]) }
         ctx.stroke(rect)
+        ctx.setLineDash(phase: 0, lengths: [])
+    }
+
+    /// The polygon of a region prompt so far, rubber-banded to the cursor.
+    private func drawRegionPolygon(_ ctx: CGContext) {
+        guard !regionPoints.isEmpty else { return }
+        var pts = regionPoints.map(toView)
+        if let m = mouseWorld { pts.append(toView(m)) }
+        ctx.setStrokeColor(NSColor.systemOrange.cgColor); ctx.setLineWidth(1.5); ctx.setLineDash(phase: 0, lengths: [5, 3])
+        ctx.move(to: pts[0]); for q in pts.dropFirst() { ctx.addLine(to: q) }
+        if pts.count > 2 { ctx.closePath() }
+        ctx.strokePath()
+        ctx.setLineDash(phase: 0, lengths: [])
+        if pts.count > 2 {
+            ctx.setFillColor(NSColor.systemOrange.withAlphaComponent(0.12).cgColor)
+            ctx.move(to: pts[0]); for q in pts.dropFirst() { ctx.addLine(to: q) }; ctx.closePath(); ctx.fillPath()
+        }
+    }
+
+    /// Return / double-click / right-click while a region polygon is being drawn: a prism over it (⇧ subtracts).
+    private func finishRegionPolygon(shift: Bool) {
+        var pts: [Point2D] = []
+        for p in regionPoints where pts.last.map({ $0.distance(to: p) > 1e-9 }) ?? true { pts.append(p) }
+        regionPoints = []
+        needsDisplay = true
+        guard pts.count >= 3 else { engine?.log("A polygon needs at least three corners."); return }
+        engine?.submitRegion(PointCloudVolume.prism(pts, subtract: shift))
+    }
+
+    /// The point cloud selection's plan outlines (3D pyramids have none; the tint shows them).
+    private func drawCloudSelection(_ ctx: CGContext, _ doc: ProjectDocument) {
+        let fps = doc.viewState.cloudSelection.footprints
+        guard !fps.isEmpty else { return }
+        ctx.setStrokeColor(NSColor.systemOrange.cgColor); ctx.setLineWidth(1.5); ctx.setLineDash(phase: 0, lengths: [6, 3])
+        for f in fps where f.count >= 3 {
+            ctx.move(to: toView(f[0])); for q in f.dropFirst() { ctx.addLine(to: toView(q)) }; ctx.closePath(); ctx.strokePath()
+        }
         ctx.setLineDash(phase: 0, lengths: [])
     }
 
@@ -1595,6 +1639,11 @@ final class PlanNSView: NSView {
                 case .selection:
                     if let hit = CommandSupport.hit(at: w, tolerance: pickTolerance, doc) { eng.clickObject(hit, at: w, shift: shift) }
                     else { selectionDragStart = v; selectionDragCurrent = v }
+                case .region(let polygon):
+                    if polygon {
+                        if event.clickCount == 2 { finishRegionPolygon(shift: shift) } else { regionPoints.append(inputPoint(for: w)) }
+                    } else { selectionDragStart = v; selectionDragCurrent = v; regionDrag = true }
+                    needsDisplay = true
                 default:
                     break
                 }
@@ -1648,6 +1697,7 @@ final class PlanNSView: NSView {
             NSMenu.popUpContextMenu(menu, with: event, for: self)
             return
         }
+        if let pr = eng.currentPrompt, case .region = pr.kind, regionPoints.count >= 3 { finishRegionPolygon(shift: false); return }
         if eng.isActive || !eng.inputText.isEmpty { eng.enter(); return }
         let v = convert(event.locationInWindow, from: nil)
         if let g = grip(at: v, doc) {
@@ -1701,6 +1751,17 @@ final class PlanNSView: NSView {
             }
             let pcItem = NSMenuItem(title: "Point Cloud", action: nil, keyEquivalent: "")
             menu.addItem(pcItem); menu.setSubmenu(pc, for: pcItem)
+        }
+        if !doc.project.pointClouds.isEmpty {
+            let it = menu.addItem(withTitle: "Select Points…", action: #selector(menuRun(_:)), keyEquivalent: ""); it.representedObject = "POINTCLOUDSELECT"; it.target = self
+            if !doc.viewState.cloudSelection.isEmpty {
+                let pts = NSMenu()
+                for (t, n) in [("Delete Points", "POINTCLOUDDELETEPOINTS"), ("Keep Only These Points", "POINTCLOUDKEEPPOINTS"), ("Points to Layer…", "POINTCLOUDPOINTSTOLAYER"), ("Split to New Cloud…", "POINTCLOUDSPLITPOINTS"), ("Classify Points…", "POINTCLOUDCLASSIFYSELECTION"), ("Deselect Points", "POINTCLOUDDESELECT")] {
+                    pts.addItem(withTitle: t, action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = n
+                }
+                let ptsItem = NSMenuItem(title: "Selected Points", action: nil, keyEquivalent: "")
+                menu.addItem(ptsItem); menu.setSubmenu(pts, for: ptsItem)
+            }
         }
         menu.addItem(.separator())
         if !doc.viewState.selectedRefs.isEmpty {
@@ -1823,6 +1884,16 @@ final class PlanNSView: NSView {
         if let start = selectionDragStart {
             selectionDragStart = nil; selectionDragCurrent = nil
             let shift = event.modifierFlags.contains(.shift)
+            if regionDrag {
+                // A window for a region prompt: a vertical prism over the rectangle (⇧ subtracts).
+                regionDrag = false
+                if hypot(v.x - start.x, v.y - start.y) >= 3 {
+                    let a = toWorld(start), b = toWorld(v)
+                    eng.submitRegion(PointCloudVolume.prism([a, Point2D(x: b.x, y: a.y), b, Point2D(x: a.x, y: b.y)], subtract: shift))
+                }
+                needsDisplay = true
+                return
+            }
             if hypot(v.x - start.x, v.y - start.y) < 3 {
                 // Plain click on empty space.
                 if eng.currentPrompt == nil {
@@ -1926,17 +1997,33 @@ final class PlanNSView: NSView {
             }
             return
         }
+        if let pr = eng.currentPrompt, case .region = pr.kind {
+            if !regionPoints.isEmpty {
+                // A region polygon in progress: Return finishes it, Escape drops it, Backspace undoes a corner.
+                switch event.keyCode {
+                case 36, 76: finishRegionPolygon(shift: event.modifierFlags.contains(.shift)); return
+                case 53: regionPoints = []; needsDisplay = true; return
+                case 51: regionPoints.removeLast(); needsDisplay = true; return
+                default: break
+                }
+            } else if event.keyCode == 117 || (event.keyCode == 51 && eng.inputText.isEmpty), !doc.viewState.cloudSelection.isEmpty {
+                // Delete / Backspace: delete the selected points and keep selecting.
+                eng.inputText = "X"; eng.submit(); return
+            }
+        }
         switch event.keyCode {
         case 36, 76:  // Return / Enter
             eng.enter()
         case 53:  // Escape
             if hotGrip != nil { hotGrip = nil; gripSticky = false; gripCurrent = nil; currentSnap = nil }
-            else if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.tool = .select }
+            else if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.cloudSelection = PointCloudVolume(); doc.viewState.tool = .select }
         case 51:  // Backspace
             if !eng.inputText.isEmpty { eng.inputText.removeLast() }
             else if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") }
+            else if !eng.isActive, !doc.viewState.cloudSelection.isEmpty { eng.run("POINTCLOUDDELETEPOINTS") }
         case 117:  // Forward delete
             if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") }
+            else if !eng.isActive, !doc.viewState.cloudSelection.isEmpty { eng.run("POINTCLOUDDELETEPOINTS") }
         case 99:  // F3
             eng.osnapEnabled.toggle(); eng.log("<Osnap \(eng.osnapEnabled ? "on" : "off")>")
         case 100:  // F8

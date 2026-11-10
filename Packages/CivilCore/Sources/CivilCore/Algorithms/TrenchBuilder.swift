@@ -99,8 +99,14 @@ public enum TrenchBuilder {
     public struct MaterialTotal: Identifiable, Sendable {
         public var id: String { layer.name }
         public var layer: TrenchLayer
+        /// Volume in drawing units cubed.
         public var volume: Double
-        public var cost: Double? { layer.unitCost.map { $0 * volume } }
+        /// Volume in the reporting unit (cubic yards or cubic metres).
+        public func reportVolume(_ u: QuantityUnits) -> Double { u.volume(volume) }
+        /// Tons from the layer's unit weight (per reporting volume unit).
+        public func tons(_ u: QuantityUnits) -> Double? { u.tons(volume, unitWeight: layer.unitWeight) }
+        /// Cost from the layer's unit cost (per reporting volume unit).
+        public func cost(_ u: QuantityUnits) -> Double? { layer.unitCost.map { $0 * u.volume(volume) } }
     }
 
     public struct Model: Sendable {
@@ -119,23 +125,30 @@ public enum TrenchBuilder {
             let t = totals
             return [MaterialTotal(layer: template.bedding, volume: t.bedding), MaterialTotal(layer: template.pipeZone, volume: t.pipeZone), MaterialTotal(layer: template.backfill, volume: t.backfill)]
         }
-        public var totalCost: Double? {
-            let costs = materials.compactMap(\.cost)
+        public func totalCost(_ u: QuantityUnits) -> Double? {
+            let costs = materials.compactMap { $0.cost(u) }
             return costs.isEmpty ? nil : costs.reduce(0, +)
+        }
+        public func totalTons(_ u: QuantityUnits) -> Double? {
+            let tons = materials.compactMap { $0.tons(u) }
+            return tons.isEmpty ? nil : tons.reduce(0, +)
         }
         public var surfaces: [TinSurface] { [bottom, beddingTop, pipeZoneTop].compactMap { $0 } }
 
-        /// Comma-separated text of the report.
+        /// Comma-separated text of the report, volumes in cubic yards (foot
+        /// drawings) or cubic metres, tonnage from the layers' unit weights.
         public func csv(unit: LinearUnit) -> String {
             let u = unit.abbreviation
+            let q = QuantityUnits(unit)
+            let v = q.volumeLabel
             var s = "Trench materials — \(networkName) (\(template.name))\n"
-            s += "\nRuns\nRun,Pipe type,Length (\(u)),Bedding (\(u)³),Pipe zone (\(u)³),Backfill (\(u)³),Excavation (\(u)³)\n"
-            for r in runs { s += "\"\(r.name)\",\"\(r.typeName)\",\(f(r.length)),\(f(r.volumes.bedding)),\(f(r.volumes.pipeZone)),\(f(r.volumes.backfill)),\(f(r.volumes.excavation))\n" }
-            s += "\nStructures\nStructure,Type,Box (\(u)²),Depth (\(u)),Bedding (\(u)³),Backfill (\(u)³),Excavation (\(u)³)\n"
-            for st in structures { s += "\"\(st.name)\",\"\(st.typeName)\",\(f(st.boxArea)),\(f(st.gradeZ - st.bottomZ)),\(f(st.volumes.bedding)),\(f(st.volumes.backfill)),\(f(st.volumes.excavation))\n" }
-            s += "\nMaterials\nLayer,Material,Grade,Volume (\(u)³),Cost\n"
-            for m in materials { s += "\(m.layer.name),\"\(m.layer.material)\",\"\(m.layer.grade)\",\(f(m.volume)),\(m.cost.map { f($0) } ?? "")\n" }
-            s += "Total excavation,,,\(f(totals.excavation)),\(totalCost.map { f($0) } ?? "")\n"
+            s += "\nRuns\nRun,Pipe type,Length (\(u)),Bedding (\(v)),Pipe zone (\(v)),Backfill (\(v)),Excavation (\(v))\n"
+            for r in runs { s += "\"\(r.name)\",\"\(r.typeName)\",\(f(r.length)),\(f(q.volume(r.volumes.bedding))),\(f(q.volume(r.volumes.pipeZone))),\(f(q.volume(r.volumes.backfill))),\(f(q.volume(r.volumes.excavation)))\n" }
+            s += "\nStructures\nStructure,Type,Box (\(u)²),Depth (\(u)),Bedding (\(v)),Backfill (\(v)),Excavation (\(v))\n"
+            for st in structures { s += "\"\(st.name)\",\"\(st.typeName)\",\(f(st.boxArea)),\(f(st.gradeZ - st.bottomZ)),\(f(q.volume(st.volumes.bedding))),\(f(q.volume(st.volumes.backfill))),\(f(q.volume(st.volumes.excavation)))\n" }
+            s += "\nMaterials\nLayer,Material,Grade,Volume (\(v)),Unit weight (\(q.densityLabel)),Weight (\(q.weightLabel)),Unit cost,Cost\n"
+            for m in materials { s += "\(m.layer.name),\"\(m.layer.material)\",\"\(m.layer.grade)\",\(f(m.reportVolume(q))),\(m.layer.unitWeight.map { f($0) } ?? ""),\(m.tons(q).map { f($0) } ?? ""),\(m.layer.unitCost.map { f($0) } ?? ""),\(m.cost(q).map { f($0) } ?? "")\n" }
+            s += "Total excavation,,,\(f(q.volume(totals.excavation))),,\(totalTons(q).map { f($0) } ?? ""),,\(totalCost(q).map { f($0) } ?? "")\n"
             return s
         }
         private func f(_ v: Double) -> String { String(format: "%.2f", v) }

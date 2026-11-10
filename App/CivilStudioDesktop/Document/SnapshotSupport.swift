@@ -169,8 +169,27 @@ enum SnapshotSupport {
                         }
                         continue
                     }
+                    // Where an object of the first kind named projects in the 3D view, for
+                    // @click3d and @wheel3d: pipe|structure|surface|point|entity|alignment|superline.
+                    func objectPoint3D(_ spec: String, in c: ModelSCNView) -> CGPoint? {
+                        let pr = document.project
+                        var at: Point3D?
+                        switch spec {
+                        case "pipe": if let n = pr.pipeNetworks.first, let r = n.runs.first, r.points.count >= 2, let t = pr.pipeCatalog.type(id: r.pipeTypeID) { let a = r.points[0], b = r.points[1]; at = Point3D(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 + t.insideRise / 2) }
+                        case "structure": if let n = pr.pipeNetworks.first, let st = n.structures.first { at = Point3D(x: st.location.x, y: st.location.y, z: st.rimElevation - 4) }
+                        case "surface": if let s = pr.surfaces.first, let b = s.bounds { let q = Point2D(x: b.center.x + b.width * 0.3, y: b.center.y + b.height * 0.3); at = Point3D(x: q.x, y: q.y, z: document.cache.query(for: s).elevation(at: q) ?? 0) }
+                        case "point": if let pt = pr.points.first { at = pt.location }
+                        case "entity": if let e = pr.entities.first, let q = e.polylinePoints(chordTolerance: 0.1).first { at = Point3D(x: q.x, y: q.y, z: e.elevation) }
+                        case "alignment": if let a = pr.alignments.first, let g = document.geometry(for: a.id), let (q, _) = g.point(at: (g.startingStation + g.endStation) / 2) { at = Point3D(x: q.x, y: q.y, z: (document.elevation(at: q)?.0 ?? 0) + 0.1) }
+                        case "superline": if let s = pr.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first, let q = fl.points.first { at = q }
+                        default: break
+                        }
+                        return at.flatMap { c.screenPoint(of: $0) }
+                    }
                     if line.hasPrefix("@wheel3d ") {
-                        // Same for the 3D model view; logs the camera distance.
+                        // Same for the 3D model view; logs the camera distance. "@wheel3d n,fx,fy" or
+                        // "@wheel3d n,point" dollies about that spot in the view (or object) instead of
+                        // the cursor, calling the view's zoom directly so the test is deterministic.
                         let parts = line.dropFirst(9).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
                         let precise = parts.count > 1 && parts[1] == "precise"
                         func view(in v: NSView?) -> ModelSCNView? {
@@ -181,12 +200,45 @@ enum SnapshotSupport {
                         }
                         if let dy = Double(parts.first ?? ""),
                            let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.first(where: { $0.isVisible }),
-                           let c = view(in: w.contentView),
-                           let cg = CGEvent(scrollWheelEvent2Source: nil, units: precise ? .pixel : .line, wheelCount: 1, wheel1: Int32(dy), wheel2: 0, wheel3: 0),
-                           let ev = NSEvent(cgEvent: cg) {
+                           let c = view(in: w.contentView) {
                             let before = c.distance
-                            c.scrollWheel(with: ev)
-                            document.engine.log(String(format: "script: wheel3d %@ %g: distance %.4g → %.4g", precise ? "precise" : "notched", dy, before, c.distance))
+                            var at: CGPoint?
+                            if parts.count >= 3, let fx = Double(parts[1]), let fy = Double(parts[2]) { at = CGPoint(x: c.bounds.width * fx, y: c.bounds.height * fy) }
+                            else if parts.count == 2, !precise { at = objectPoint3D(parts[1], in: c); if at == nil { document.engine.log("script: @wheel3d \(parts[1]): nothing to zoom at") } }
+                            if let at {
+                                c.zoom(by: pow(1.25, dy), at: at)
+                                document.engine.log(String(format: "script: wheel3d %g at %.0f,%.0f: distance %.4g → %.4g (%@)", dy, at.x, at.y, before, c.distance, c.lastZoomAnchor))
+                            } else if let cg = CGEvent(scrollWheelEvent2Source: nil, units: precise ? .pixel : .line, wheelCount: 1, wheel1: Int32(dy), wheel2: 0, wheel3: 0),
+                                      let ev = NSEvent(cgEvent: cg) {
+                                c.scrollWheel(with: ev)
+                                document.engine.log(String(format: "script: wheel3d %@ %g: distance %.4g → %.4g", precise ? "precise" : "notched", dy, before, c.distance))
+                            }
+                        }
+                        continue
+                    }
+                    if line.hasPrefix("@click3d ") {
+                        // @click3d fx,fy[,shift]: click the 3D view at a fraction of its width and height
+                        // (origin bottom-left) and log what was picked.
+                        let parts = line.dropFirst(9).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                        func view(in v: NSView?) -> ModelSCNView? {
+                            guard let v else { return nil }
+                            if let c = v as? ModelSCNView { return c }
+                            for s in v.subviews { if let c = view(in: s) { return c } }
+                            return nil
+                        }
+                        // "@click3d pipe|structure|surface|point|entity|alignment|superline[,shift]" clicks where that
+                        // object (the first one) projects, to check the pick end to end.
+                        guard let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.first(where: { $0.isVisible }), let c = view(in: w.contentView), let spec = parts.first else { document.engine.log("script: @click3d needs the 3D view"); continue }
+                        let shift = parts.contains("shift")
+                        var p: CGPoint?
+                        if parts.count >= 2, let fx = Double(parts[0]), let fy = Double(parts[1]) { p = CGPoint(x: c.bounds.width * fx, y: c.bounds.height * fy) }
+                        else {
+                            p = objectPoint3D(spec, in: c)
+                            if p == nil { document.engine.log("script: @click3d \(spec): nothing to click") }
+                        }
+                        if let p {
+                            let r = c.click(at: p, shift: shift)
+                            document.engine.log(String(format: "script: click3d %@ at %.0f,%.0f of %.0f×%.0f → %@", spec, p.x, p.y, c.bounds.width, c.bounds.height, r.isEmpty ? "(none)" : r.components(separatedBy: "\n")[0]))
                         }
                         continue
                     }
@@ -268,12 +320,15 @@ enum SnapshotSupport {
                         continue
                     }
                     if line.hasPrefix("@stakeout") {
-                        // @stakeout interval,offset[,vertical]: stakes the current selection (or the selected object) with the defaults.
-                        let nums = line.dropFirst("@stakeout".count).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                        // @stakeout interval,offset[,vertical[,NSEW]]: stakes the current selection (or the selected object) with the
+                        // defaults; the letters pick the grid directions structures get offset points in.
+                        let parts = line.dropFirst("@stakeout".count).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                        let nums = parts.compactMap { Double($0) }
                         var o = StakeoutOptions()
                         o.interval = nums.count > 0 && nums[0] > 0 ? nums[0] : nil
                         o.horizontalOffset = nums.count > 1 ? nums[1] : 0
                         o.verticalOffset = nums.count > 2 ? nums[2] : 0
+                        if let letters = parts.first(where: { Double($0) == nil }) { o.structureDirections = Set(letters.uppercased().compactMap { StakeoutOptions.Direction(rawValue: String($0)) }) }
                         var refs = document.viewState.selectedRefs
                         if refs.isEmpty, let sel = document.viewState.selection, let r = EntityRef(sel) { refs = [r] }
                         let sources = document.commands.stakeoutSources(for: refs)
@@ -288,6 +343,36 @@ enum SnapshotSupport {
                             document.commands.setTrenchTemplate(networkID: n.id, template: t)
                             document.commands.buildTrenchSurfaces(networkID: n.id)
                         } else { document.engine.log("script: @trench needs a pipe network") }
+                        continue
+                    }
+                    if line.hasPrefix("@pcselect3d ") {
+                        // @pcselect3d fx1,fy1,fx2,fy2[,remove]: a window in the 3D view (fractions of its size, origin
+                        // bottom-left) added to (or taken from) the point cloud selection, as a pyramid from the eye.
+                        let parts = line.dropFirst(12).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                        let nums = parts.compactMap { Double($0) }
+                        func view(in v: NSView?) -> ModelSCNView? {
+                            guard let v else { return nil }
+                            if let c = v as? ModelSCNView { return c }
+                            for s in v.subviews { if let c = view(in: s) { return c } }
+                            return nil
+                        }
+                        if nums.count >= 4, let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.first(where: { $0.isVisible }), let c = view(in: w.contentView) {
+                            let b = c.bounds
+                            let pts = [CGPoint(x: b.width * nums[0], y: b.height * nums[1]), CGPoint(x: b.width * nums[2], y: b.height * nums[1]), CGPoint(x: b.width * nums[2], y: b.height * nums[3]), CGPoint(x: b.width * nums[0], y: b.height * nums[3])]
+                            document.viewState.cloudSelection.append(c.regionVolume(screen: pts, subtract: false), subtracting: parts.contains("remove"))
+                            document.engine.log("script: pcselect3d → " + document.commands.describeCloudSelection())
+                        } else { document.engine.log("script: @pcselect3d needs the 3D view and four numbers") }
+                        continue
+                    }
+                    if line.hasPrefix("@pcselect ") {
+                        // @pcselect x1,y1,x2,y2[,remove]: a plan window (drawing coordinates) added to (or taken from) the point cloud selection.
+                        let parts = line.dropFirst(10).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                        let nums = parts.compactMap { Double($0) }
+                        if nums.count >= 4 {
+                            let a = Point2D(x: nums[0], y: nums[1]), b = Point2D(x: nums[2], y: nums[3])
+                            document.viewState.cloudSelection.append(PointCloudVolume.prism([a, Point2D(x: b.x, y: a.y), b, Point2D(x: a.x, y: b.y)]), subtracting: parts.contains("remove"))
+                            document.engine.log("script: pcselect → " + document.commands.describeCloudSelection())
+                        } else { document.engine.log("script: @pcselect needs four numbers") }
                         continue
                     }
                     if line.hasPrefix("@select ") {
@@ -327,6 +412,7 @@ enum SnapshotSupport {
             default: break
             }
             if let t = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_THEME"], let a = AppAppearance(rawValue: t.capitalized) {
+                ThemeStore.shared.persists = false   // a capture's theme is not the user's preference
                 ThemeStore.shared.appearance = a
                 ThemeStore.shared.modelBackground = a == .light ? .light : .dark
             }
@@ -377,6 +463,8 @@ enum SnapshotSupport {
             if ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_TOOLSPACE"] == "settings" { document.viewState.toolspaceTab = 1 }
             if let tab = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_TAB"], let t = RibbonTab.allCases.first(where: { $0.rawValue.lowercased() == tab.lowercased() }) { document.viewState.ribbonTab = t }
             document.viewState.zoomExtentsRequested += 1
+            // CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClasses opens the floating classes panel (composited into the capture).
+            if ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_PANEL"] == "pointCloudClasses" { document.commands.showPointCloudClassesPanel() }
         }
         // CIVILSTUDIO_SNAPSHOT_DELAY adds seconds before the capture (map tiles need to arrive).
         let extra = Double(ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_DELAY"] ?? "") ?? 0
@@ -397,12 +485,33 @@ enum SnapshotSupport {
             var scnViews: [SCNView] = []
             func collect(_ v: NSView) { if let s = v as? SCNView { scnViews.append(s) }; v.subviews.forEach(collect) }
             collect(view)
+            // Floating panels (child windows) are drawn where they sit over the document window.
+            var panels: [(NSBitmapImageRep, CGRect, String)] = []
+            let mainContent = window.contentRect(forFrameRect: window.frame)
+            for child in window.childWindows ?? [] where child.isVisible {
+                guard let cv = child.contentView else { continue }
+                cv.layoutSubtreeIfNeeded(); cv.displayIfNeeded()
+                guard let crep = cv.bitmapImageRepForCachingDisplay(in: cv.bounds) else { continue }
+                cv.cacheDisplay(in: cv.bounds, to: crep)
+                let cc = child.contentRect(forFrameRect: child.frame)
+                panels.append((crep, CGRect(x: cc.minX - mainContent.minX, y: cc.minY - mainContent.minY, width: cc.width, height: cc.height), child.title))
+            }
             let composed = NSImage(size: view.bounds.size, flipped: false) { rect in
                 image.draw(in: rect)
                 for s in scnViews {
                     var f = s.convert(s.bounds, to: view)
                     if view.isFlipped { f.origin.y = view.bounds.height - f.origin.y - f.height }
                     ((s as? ModelSCNView)?.offscreenSnapshot() ?? s.snapshot()).draw(in: f)
+                }
+                for (rep, r, title) in panels {
+                    let bar = CGRect(x: r.minX, y: r.maxY, width: r.width, height: 22)
+                    let whole = r.union(bar)
+                    NSColor.black.withAlphaComponent(0.18).setFill(); whole.offsetBy(dx: 2, dy: -3).fill()
+                    NSColor.windowBackgroundColor.setFill(); whole.fill()
+                    rep.draw(in: r)
+                    NSColor(calibratedWhite: 0.88, alpha: 1).setFill(); bar.fill()
+                    NSColor(calibratedWhite: 0.55, alpha: 1).setStroke(); NSBezierPath(rect: whole).stroke()
+                    (title as NSString).draw(at: CGPoint(x: bar.minX + 8, y: bar.minY + 4), withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor(calibratedWhite: 0.15, alpha: 1)])
                 }
                 return true
             }

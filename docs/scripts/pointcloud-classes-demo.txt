@@ -1,0 +1,21 @@
+# Point Cloud Classes panel (run with CIVILSTUDIO_SNAPSHOT_POINTCLOUD=aghs.copc.laz,-5791550,-2236470 and
+# CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClasses on an empty US-foot drawing): two plan windows become the
+# drawing's own classes Trees and Road (user codes 64 and 65) with POINTCLOUDNEWCLASS, the command-line filter
+# hides Road, and a third window is left selected; the floating panel lists every class with its eye, colour
+# and add-selection button, and the regions made.
+@zoom
+@wait
+@wait
+@wait
+@wait
+@wait
+@wait
+@pcselect -540,270,-200,410
+POINTCLOUDNEWCLASS
+Trees
+@pcselect -900,700,-720,1000
+POINTCLOUDNEWCLASS
+Road
+@wait
+@pcselect -400,560,-250,700
+@wait

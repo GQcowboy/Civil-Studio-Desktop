@@ -90,15 +90,28 @@ public enum StakeoutBuilder {
 
     // MARK: Structures
 
-    /// Stakes a structure at its centre: rim, sump or both.
-    public static func stake(structure s: NetworkStructure, network: PipeNetwork, catalog: StructureCatalog, options o: StakeoutOptions, unit: LinearUnit = .meter) -> [StakeoutPoint] {
+    /// Stakes a structure at its centre (rim, sump or both) and, when
+    /// `structureDirections` is set, offset points `horizontalOffset` away in
+    /// those grid directions (N, S, E, W) at the same elevations; with a
+    /// surface elevation source the offset points take the ground there.
+    public static func stake(structure s: NetworkStructure, network: PipeNetwork, catalog: StructureCatalog, options o: StakeoutOptions, surface: SurfaceQuery? = nil, unit: LinearUnit = .meter) -> [StakeoutPoint] {
         var out: [StakeoutPoint] = []
         let sump = network.sumpElevation(of: s, catalog: catalog)
-        if o.structureElevation != .sump {
-            out.append(StakeoutPoint(location: Point3D(x: s.location.x, y: s.location.y, z: s.rimElevation + o.verticalOffset), station: 0, offset: 0, kind: .rim, description: "\(o.description) \(s.name) RIM"))
-        }
-        if o.structureElevation != .rim {
-            out.append(StakeoutPoint(location: Point3D(x: s.location.x, y: s.location.y, z: sump + o.verticalOffset), station: 0, offset: 0, kind: .sump, description: "\(o.description) \(s.name) SUMP"))
+        var levels: [(Double, String)] = []
+        if o.structureElevation != .sump { levels.append((s.rimElevation, "RIM")) }
+        if o.structureElevation != .rim { levels.append((sump, "SUMP")) }
+        for (z, tag) in levels {
+            let kind: StakeoutPoint.Kind = tag == "RIM" ? .rim : .sump
+            let zc = resolve(objectZ: z, at: s.location, options: o, surface: surface) ?? z
+            if o.includeCentreline || !o.makesStructureOffsets {
+                out.append(StakeoutPoint(location: Point3D(x: s.location.x, y: s.location.y, z: zc + o.verticalOffset), station: 0, offset: 0, kind: kind, description: "\(o.description) \(s.name) \(tag)"))
+            }
+            guard o.makesStructureOffsets else { continue }
+            for d in StakeoutOptions.Direction.allCases where o.structureDirections.contains(d) {
+                let q = s.location + d.vector * o.horizontalOffset
+                let zq = resolve(objectZ: z, at: q, options: o, surface: surface) ?? z
+                out.append(StakeoutPoint(location: Point3D(x: q.x, y: q.y, z: zq + o.verticalOffset), station: 0, offset: o.horizontalOffset, kind: d.kind, description: String(format: "%@ %@ %@ %@%.2f", o.description, s.name, tag, d.rawValue, o.horizontalOffset)))
+            }
         }
         return out
     }

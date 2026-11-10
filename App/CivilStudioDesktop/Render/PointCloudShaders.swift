@@ -33,6 +33,29 @@ struct CloudUniforms {
     float2   cropZ;
     int      cropZEnabled;
     int      regionCount;   // manual classification regions in the table (0 = none)
+    int      volumeOpCount; // volume operations (volume crops, volume regions, selection tint)
+};
+
+// A volume operation: pieces [pieceStart, pieceStart + pieceCount); inside when the last
+// containing piece adds. kind 0 = crop (hide when inside == inverted), 1 = classify
+// (fromClass or any when -1 → toClass), 2 = highlight (the live point selection).
+struct VolumeOp {
+    int pieceStart;
+    int pieceCount;
+    int kind;
+    int inverted;
+    int fromClass;
+    int toClass;
+    int pad0;
+    int pad1;
+};
+// A convex piece: planes [planeStart, planeStart + planeCount), each (normal.xyz, offset)
+// relative to the crop origin; inside when normal · p ≤ offset for all of them.
+struct VolumePiece {
+    int planeStart;
+    int planeCount;
+    int subtract;
+    int pad;
 };
 
 // A manual classification region: points inside its mask index (and Z range),
@@ -83,6 +106,9 @@ vertex PointOut pointVertex(PointIn in [[stage_in]],
                             constant NodeUniforms &n [[buffer(3)]],
                             constant float4 *classColors [[buffer(4)]],
                             constant ClassRegion *regions [[buffer(5)]],
+                            constant VolumeOp *volumeOps [[buffer(6)]],
+                            constant VolumePiece *volumePieces [[buffer(7)]],
+                            constant float4 *volumePlanes [[buffer(8)]],
                             texture2d<uint> regionMask [[texture(0)]]) {
     PointOut out;
     int3 d = in.position - n.originInt;                 // exact integer offset within the node
@@ -97,6 +123,27 @@ vertex PointOut pointVertex(PointIn in [[stage_in]],
         if (ri > 0 && int(ri) <= u.regionCount) {
             ClassRegion r = regions[ri - 1];
             if (zDrawing >= r.z.x && zDrawing <= r.z.y && (r.fromClass < 0 || r.fromClass == int(in.cls))) cls = uint(r.toClass);
+        }
+    }
+    // Volume operations: selected pieces as crops, classifications and the live highlight.
+    bool volumeHidden = false, highlighted = false;
+    if (u.volumeOpCount > 0) {
+        float3 pd = float3(cropUV * u.cropSize, zDrawing);     // drawing space relative to the crop origin
+        for (int oi = 0; oi < u.volumeOpCount; oi++) {
+            VolumeOp op = volumeOps[oi];
+            bool inside = false;
+            for (int pi = 0; pi < op.pieceCount; pi++) {
+                VolumePiece pc = volumePieces[op.pieceStart + pi];
+                bool inPiece = pc.planeCount > 0;
+                for (int k = 0; k < pc.planeCount && inPiece; k++) {
+                    float4 pl = volumePlanes[pc.planeStart + k];
+                    if (dot(pl.xyz, pd) > pl.w) inPiece = false;
+                }
+                if (inPiece) inside = (pc.subtract == 0);
+            }
+            if (op.kind == 0) { if (inside == (op.inverted != 0)) volumeHidden = true; }
+            else if (op.kind == 1) { if (inside && (op.fromClass < 0 || op.fromClass == int(in.cls))) cls = uint(op.toClass); }
+            else if (inside) highlighted = true;
         }
     }
     float3 render = n.originRel + u.toRender * local;    // camera-relative render space
@@ -126,8 +173,9 @@ vertex PointOut pointVertex(PointIn in [[stage_in]],
         case 4: color = u.singleColor; break;
         default: color = float4(in.rgba) / 255.0; break;
     }
-    // Hidden classes carry alpha 0 in the class table.
-    if (classColors[cls].a == 0.0) { color.a = 0.0; out.size = 0.0; out.position = float4(2, 2, 2, 1); }
+    if (highlighted) color = float4(mix(color.rgb, float3(0.2, 0.55, 1.0), 0.75), 1.0);
+    // Hidden classes carry alpha 0 in the class table; volume crops hide the same way.
+    if (classColors[cls].a == 0.0 || volumeHidden) { color.a = 0.0; out.size = 0.0; out.position = float4(2, 2, 2, 1); }
     out.color = color;
     out.cropUV = cropUV;
     out.zDrawing = zDrawing;

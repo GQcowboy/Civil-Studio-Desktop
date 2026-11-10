@@ -194,7 +194,7 @@ struct DrawMenu: View {
             item("Extract Center Line", "POINTCLOUDEXTRACTCENTERLINE")
             Divider()
             Menu("Show") {
-                item("All Points", "POINTCLOUDSHOW A"); item("Ground Only", "POINTCLOUDSHOW G"); item("Non-ground Only", "POINTCLOUDSHOW N"); item("Filter…", "POINTCLOUDFILTER")
+                item("All Points", "-POINTCLOUDFILTER A"); item("Ground Only", "-POINTCLOUDFILTER G"); item("Non-ground Only", "-POINTCLOUDFILTER N"); item("Filter…", "POINTCLOUDFILTER")
             }
             item("Classify Region…", "POINTCLOUDCLASSIFY")
             item("Quick Profile", "CREATEQUICKPROFILE")

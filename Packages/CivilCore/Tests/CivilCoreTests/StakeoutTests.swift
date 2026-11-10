@@ -105,4 +105,44 @@ final class StakeoutTests: XCTestCase {
         let old = try JSONDecoder().decode(Project.self, from: Data("{\"name\":\"Old\"}".utf8))
         XCTAssertTrue(old.stakeoutSets.isEmpty)
     }
+
+    /// Structure offsets in grid directions: N/S, E/W or all four, at the rim and/or sump.
+    func testStructureDirectionOffsets() {
+        var p = Project(name: "S", linearUnit: .foot)
+        var n = PipeNetwork(name: "Storm")
+        let mh = NetworkStructure(name: "MH - (1)", structureTypeID: StructureCatalog.Stock.manhole, location: Point2D(x: 100, y: 200), rimElevation: 50, sumpOverride: 40)
+        n.structures = [mh]
+        p.pipeNetworks = [n]
+        var o = StakeoutOptions()
+        o.horizontalOffset = 5; o.structureDirections = StakeoutOptions.Direction.northSouth
+        let ns = StakeoutBuilder.stake(structure: mh, network: n, catalog: p.structureCatalog, options: o, unit: .foot)
+        XCTAssertEqual(ns.map(\.kind), [.rim, .north, .south])
+        XCTAssertEqual(ns[1].location.x, 100, accuracy: 1e-9); XCTAssertEqual(ns[1].location.y, 205, accuracy: 1e-9)
+        XCTAssertEqual(ns[2].location.y, 195, accuracy: 1e-9)
+        XCTAssertTrue(ns.allSatisfy { $0.location.z == 50 })
+        XCTAssertEqual(ns[1].description, "STK MH - (1) RIM N5.00")
+        XCTAssertEqual(ns[1].offset, 5)
+        o.structureDirections = StakeoutOptions.Direction.all; o.structureElevation = .both; o.includeCentreline = false
+        let all = StakeoutBuilder.stake(structure: mh, network: n, catalog: p.structureCatalog, options: o, unit: .foot)
+        XCTAssertEqual(all.count, 8)
+        XCTAssertEqual(all.filter { $0.kind == .east }.map(\.location.z), [50, 40])
+        XCTAssertEqual(all.first { $0.kind == .west }!.location.x, 95, accuracy: 1e-9)
+        // No offset distance → centre only, whatever the directions.
+        o.horizontalOffset = 0; o.includeCentreline = true
+        XCTAssertEqual(StakeoutBuilder.stake(structure: mh, network: n, catalog: p.structureCatalog, options: o, unit: .foot).map(\.kind), [.rim, .sump])
+        // Offset points take the ground when the elevation source is the surface.
+        let flat = TinSurface(name: "G", vertices: [Point3D(x: 0, y: 0, z: 52), Point3D(x: 300, y: 0, z: 52), Point3D(x: 300, y: 300, z: 52), Point3D(x: 0, y: 300, z: 52)], triangles: [TinTriangle(0, 1, 2), TinTriangle(0, 2, 3)])
+        o.horizontalOffset = 5; o.structureElevation = .rim; o.elevation = .surface; o.structureDirections = [.east]
+        let g = StakeoutBuilder.stake(structure: mh, network: n, catalog: p.structureCatalog, options: o, surface: SurfaceQuery(surface: flat), unit: .foot)
+        XCTAssertEqual(g.map(\.location.z), [52, 52])
+        XCTAssertTrue(StakeoutPoint.Kind.east.isStructure); XCTAssertFalse(StakeoutPoint.Kind.interval.isStructure)
+    }
+
+    func testDirectionsRoundTripInTheOptions() throws {
+        var o = StakeoutOptions(); o.structureDirections = [.west, .north]
+        let back = try JSONDecoder().decode(StakeoutOptions.self, from: JSONEncoder().encode(o))
+        XCTAssertEqual(back.structureDirections, [.north, .west])
+        let old = try JSONDecoder().decode(StakeoutOptions.self, from: Data("{\"horizontalOffset\":2}".utf8))
+        XCTAssertTrue(old.structureDirections.isEmpty)
+    }
 }

@@ -184,8 +184,8 @@ final class PointCloudStyleCommand: CadCommand {
 }
 
 final class PointCloudDensityCommand: CadCommand {
-    static let names = ["POINTCLOUDDENSITY", "PCDENSITY"]
-    static let title = "Point Cloud Density"
+    static let names = ["-POINTCLOUDDENSITY", "-PCDENSITY"]
+    static let title = "Point Cloud Density (command line)"
     static let help = "Percentage of the point budget each cloud may draw (POINTCLOUDDENSITY)"
     func begin(_ ctx: CommandContext) -> CommandStep {
         let current = ctx.project.pointClouds.first?.style.density ?? 1

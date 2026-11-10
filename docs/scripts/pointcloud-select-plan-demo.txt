@@ -1,0 +1,14 @@
+# Point selection in the plan view (run with CIVILSTUDIO_SNAPSHOT_POINTCLOUD=aghs.copc.laz,-5791550,-2236470 on an
+# empty US-foot drawing): two windows add pieces of the cloud to the point selection and a third takes a hole
+# out of the first; the selected points draw tinted, the plan shows the outlines and the log counts them.
+@zoom
+@wait
+@wait
+@wait
+@wait
+@wait
+@wait
+@pcselect -540,270,-200,410
+@pcselect -900,700,-720,1000
+@pcselect -420,320,-320,370,remove
+@wait

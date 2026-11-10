@@ -72,6 +72,11 @@ enum PromptKind: Equatable {
     case pick
     /// Keyword only (options).
     case keyword
+    /// A piece of the point clouds drawn in a view: a window dragged out, or
+    /// a polygon clicked corner by corner and finished with Return. The plan
+    /// view answers with a vertical prism, the 3D view with a pyramid from the
+    /// eye; ⇧ while drawing subtracts.
+    case region(polygon: Bool)
 }
 
 struct PromptOption: Equatable {
@@ -104,6 +109,7 @@ enum CommandInput {
     case enter
     case selection([EntityRef])
     case pick(EntityRef, Point2D)
+    case region(PointCloudVolume)
 }
 
 enum CommandStep {
@@ -392,7 +398,7 @@ final class CommandEngine: ObservableObject {
         BlockCommand.self, InsertCommand.self, BlockEditCommand.self, BlockSaveCommand.self, BlockCloseCommand.self, AttDefCommand.self, EditAttributesCommand.self, BlockAttributeManagerCommand.self, WriteBlockCommand.self, PurgeCommand.self,
         XAttachCommand.self, XrefPlaceCommand.self, XrefManagerCommand.self, XrefCLICommand.self, XOpenCommand.self, XClipCommand.self, XBindCommand.self, XFadeCommand.self,
         PdfAttachCommand.self, PdfPlaceCommand.self,
-        PointCloudAttachCommand.self, PointCloudManagerCommand.self, PointCloudCropCommand.self, PointCloudUncropCommand.self, PointCloudStyleCommand.self, PointCloudDensityCommand.self, PointCloudSurfaceCommand.self, PointCloudPointCommand.self, PointCloudExtractEdgeCommand.self, PointCloudExtractCornerCommand.self, PointCloudExtractCenterLineCommand.self, PointCloudExportCommand.self, PointCloudClassifyGroundCommand.self, PointCloudReloadCommand.self, PointCloudDetachCommand.self,
+        PointCloudAttachCommand.self, PointCloudManagerCommand.self, PointCloudCropCommand.self, PointCloudUncropCommand.self, PointCloudStyleCommand.self, PointCloudDensityCommand.self, PointCloudSurfaceCommand.self, PointCloudPointCommand.self, PointCloudExtractEdgeCommand.self, PointCloudExtractCornerCommand.self, PointCloudExtractCenterLineCommand.self, PointCloudExportCommand.self, PointCloudClassifyGroundCommand.self, PointCloudReloadCommand.self, PointCloudDetachCommand.self, PointCloudSelectCommand.self, PointCloudDeselectCommand.self, PointCloudDeletePointsCommand.self, PointCloudKeepPointsCommand.self, PointCloudPointsToLayerCommand.self, PointCloudSplitPointsCommand.self, PointCloudClassifySelectionCommand.self, PointCloudClassesCommand.self, PointCloudNewClassCommand.self,
     ]
 
     static func commandType(named raw: String) -> CadCommand.Type? {
@@ -416,6 +422,12 @@ final class CommandEngine: ObservableObject {
     /// Starts a command by name (ribbon buttons, menus and the command line).
     func run(_ name: String) {
         guard let type = CommandEngine.commandType(named: name) else { log("Unknown command \"\(name.uppercased())\". Press F1 for help."); return }
+        // While Select Cloud Points runs, its ribbon buttons, menu items and the
+        // action commands feed it as options so the tool stays active.
+        if active is PointCloudSelectCommand, case .region? = prompt?.kind {
+            if PointCloudSelectCommand.names.contains(name.uppercased()) { return }
+            if let k = PointCloudSelectCommand.actionKeywords[name.uppercased()] { inputText = k; submit(); return }
+        }
         if let cur = active {
             if type.isTransparent {
                 // 'ZOOM / 'PAN inside another command.
@@ -517,6 +529,12 @@ final class CommandEngine: ObservableObject {
         }
     }
 
+    /// A window or polygon drawn in a view while a region prompt is up.
+    func submitRegion(_ v: PointCloudVolume) {
+        guard let pr = prompt, case .region = pr.kind else { return }
+        deliver(.region(v))
+    }
+
     /// A click on an object (or empty space) while a selection or pick prompt is up.
     func clickObject(_ ref: EntityRef?, at p: Point2D, shift: Bool) {
         guard let pr = prompt else { return }
@@ -575,6 +593,10 @@ final class CommandEngine: ObservableObject {
             if let t = CommandEngine.commandType(named: name), t.isTransparent { run(name); return }
             log("Unknown transparent command '\(name).")
             return
+        }
+        if case .region = pr.kind, let k = PointCloudSelectCommand.actionKeywords[raw.uppercased()] {
+            // A typed action command (POINTCLOUDDELETEPOINTS…) inside Select Cloud Points is one of its options.
+            deliver(.keyword(k)); return
         }
         if case .selection = pr.kind {
             // A typed coordinate picks the object at that point, as in AutoCAD.
@@ -666,7 +688,7 @@ final class CommandEngine: ObservableObject {
             return .text(text)
         case .keyword:
             return .text(text)
-        case .selection, .pick:
+        case .selection, .pick, .region:
             return .text(text)
         }
     }

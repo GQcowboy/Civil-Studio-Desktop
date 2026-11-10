@@ -8,6 +8,14 @@ import CivilCore
 /// alignments draped on their profile, corridor superlines, parcels and
 /// superlines on the ground, and pipe networks as solids. SceneKit with
 /// turntable orbit; vertical exaggeration from the View tab.
+///
+/// Every object is selectable with a click, as in the plan view: solids
+/// (pipes, structures), surfaces and point clouds through SceneKit's hit
+/// test, lines (entities, alignments, superlines, parcels, corridor and
+/// grading lines) and COGO points through a screen-space pick within the
+/// pick aperture. The click feeds the running command's prompt (object
+/// selection, picks and points) or sets the selection; ⇧ adds and removes.
+/// Selected objects turn blue without rebuilding the scene.
 struct ModelView3D: NSViewRepresentable {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
@@ -22,6 +30,7 @@ struct ModelView3D: NSViewRepresentable {
     func updateNSView(_ nsView: ModelSCNView, context: Context) {
         nsView.document = document
         nsView.rebuildIfNeeded()
+        nsView.refreshCloudSelectionIfNeeded()
         if nsView.lastZoomRequest != viewState.zoomExtentsRequested {
             nsView.lastZoomRequest = viewState.zoomExtentsRequested
             nsView.frameAll()
@@ -61,6 +70,34 @@ final class ModelSCNView: SCNView {
     private var yaw = Double.pi / 4
     private var pitch = 0.55
     private var dragLast: CGPoint?
+    private var downPoint: CGPoint?
+    private var dragMoved = false
+    /// A point cloud region being drawn for a region prompt (window drag or polygon corners), shown by the overlay.
+    private let regionOverlay = RegionOverlayView()
+    private var regionPoints: [CGPoint] = []
+    private var regionDragStart: CGPoint?
+    private var cloudSelectionHash = 0
+
+    // MARK: Picking
+    // What each scene node stands for, so a click selects the object. Solids,
+    // surfaces and cloud boxes are found with SceneKit's hit test through the
+    // node name "pick:N"; lines and points keep their scene vertices and are
+    // picked in screen space.
+    struct PickItem {
+        enum Kind { case solid, surface, line, point, cloud }
+        var target: Selection
+        var kind: Kind
+        var node: SCNNode
+        var vertices: [SCNVector3]
+        var closed: Bool
+    }
+    private var picks: [PickItem] = []
+    /// Original diffuse colours of restyled materials, to restore on deselect.
+    private var baseColors: [ObjectIdentifier: Any] = [:]
+    private var selectionFingerprint = 0
+    private var pointHighlight: SCNNode?
+    /// Pick aperture in points (AutoCAD's PICKBOX, roughly).
+    static let pickTolerance: CGFloat = 8
 
     override init(frame: NSRect, options: [String: Any]? = nil) {
         super.init(frame: frame, options: options)
@@ -94,17 +131,61 @@ final class ModelSCNView: SCNView {
         pointOfView = cameraNode
         usesReverseZ = false
         delegate = self
+        regionOverlay.frame = bounds
+        regionOverlay.autoresizingMask = [.width, .height]
+        addSubview(regionOverlay)
         updateCamera()
     }
 
+    // MARK: Point cloud regions (POINTCLOUDSELECT in the 3D view)
+
+    /// The pyramid from the eye through a screen polygon (view points, origin
+    /// bottom-left), in drawing space: what the window or lasso sees.
+    func regionVolume(screen pts: [CGPoint], subtract: Bool) -> PointCloudVolume {
+        let apex = unmap(cameraNode.position)
+        let base = pts.map { unmap(unprojectPoint(SCNVector3($0.x, $0.y, 1))) }
+        return PointCloudVolume.pyramid(apex: apex, base: base, near: 0, subtract: subtract)
+    }
+
+    private func submitRegion(_ pts: [CGPoint], subtract: Bool) {
+        document?.engine.submitRegion(regionVolume(screen: pts, subtract: subtract))
+    }
+
+    private func finishRegionPolygon(shift: Bool) {
+        var pts: [CGPoint] = []
+        for p in regionPoints where pts.last.map({ hypot($0.x - p.x, $0.y - p.y) > 0.5 }) ?? true { pts.append(p) }
+        regionPoints = []; regionOverlay.points = []
+        guard pts.count >= 3 else { document?.engine.log("A polygon needs at least three corners."); return }
+        submitRegion(pts, subtract: shift)
+    }
+
+    /// Re-tints the clouds when the point selection changes, without rebuilding the scene.
+    func refreshCloudSelectionIfNeeded() {
+        guard let doc = document else { return }
+        let sel = doc.viewState.cloudSelection
+        let h = sel.hashValue
+        guard h != cloudSelectionHash else { return }
+        cloudSelectionHash = h
+        cloudLock.lock(); for i in cloudSpecs.indices { cloudSpecs[i].highlight = sel.isEmpty ? nil : sel }; cloudLock.unlock()
+        needsDisplay = true
+    }
+
+    /// The closest the camera gets to its target. Scene coordinates are
+    /// single-precision floats measured from the drawing's centre, so the
+    /// floor grows with the site (a thousandth of a unit on a small site,
+    /// a few hundredths on a 5 000-unit one) to keep the view from jittering.
+    var minimumDistance: Double { max(1e-3, extent * 1e-5) }
+
     private func updateCamera() {
         pitch = max(-Double.pi / 2 + 0.02, min(Double.pi / 2 - 0.02, pitch))
-        distance = max(0.5, min(1e6, distance))
+        distance = max(minimumDistance, min(1e6, distance))
         let dir = SCNVector3(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw))
         cameraNode.position = SCNVector3(target.x + dir.x * CGFloat(distance), target.y + dir.y * CGFloat(distance), target.z + dir.z * CGFloat(distance))
         cameraNode.look(at: target, up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
-        cameraNode.camera?.zNear = max(0.05, distance / 1000)
-        cameraNode.camera?.zFar = max(1000, distance * 50)
+        // Clip planes follow the dolly so a close-up never clips the object
+        // under the cursor and the rest of the site stays in view.
+        cameraNode.camera?.zNear = max(1e-6, distance / 1000)
+        cameraNode.camera?.zFar = max(1000, extent * 4, distance * 50)
     }
 
     // MARK: Navigation
@@ -138,15 +219,68 @@ final class ModelSCNView: SCNView {
     }
 
     /// Dolly toward (factor > 1) or away from whatever is under the cursor, so
-    /// the point under the cursor stays put as in AutoCAD.
+    /// the point under the cursor stays put as in AutoCAD. Points and lines
+    /// count as much as surfaces and solids (the pick registry finds them;
+    /// SceneKit's own hit test only sees triangles), and empty sky falls back
+    /// to the ground plane through the target, so a zoom always converges on
+    /// what the cursor is over, down to `minimumDistance`.
     func zoom(by factor: Double, at p: CGPoint) {
-        if factor > 1, let hit = hitTest(p, options: [.ignoreHiddenNodes: true]).first {
-            let h = hit.worldCoordinates
+        let h = zoomAnchor(at: p)
+        if let h, factor != 1 {
             let k = CGFloat(1 - 1 / factor)
             target = SCNVector3(target.x + (h.x - target.x) * k, target.y + (h.y - target.y) * k, target.z + (h.z - target.z) * k)
         }
         distance /= factor
         updateCamera()
+    }
+
+    /// What the last zoom dollied toward, for the headless log: "cloud point",
+    /// "object", "ground" or "none".
+    private(set) var lastZoomAnchor = "none"
+
+    /// Where the wheel dollies to: whichever is nearest the eye of the picked
+    /// CAD object under the cursor and an actual point of each visible point
+    /// cloud under it. A cloud's invisible extent box never counts (zooming
+    /// onto its face used to stall at the near side, then leap through the
+    /// cloud to the far face once the camera was inside). Empty sky falls back
+    /// to the ground plane through the target.
+    private func zoomAnchor(at p: CGPoint) -> SCNVector3? {
+        let eye = cameraNode.simdPosition
+        func depth(_ v: SCNVector3) -> Float { simd_length(SIMD3<Float>(Float(v.x), Float(v.y), Float(v.z)) - eye) }
+        var best: (SCNVector3, Float, String)?
+        func offer(_ v: SCNVector3, _ what: String) { let d = depth(v); if best == nil || d < best!.1 { best = (v, d, what) } }
+        if let (sel, w) = pick(at: p) {
+            if case .pointCloud = sel {} else { offer(w, "object") }
+        } else {
+            let hits = hitTest(p, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .ignoreHiddenNodes: true, .rootNode: root])
+            if let h = hits.first(where: { pickItem(for: $0.node)?.kind != .cloud }) { offer(h.worldCoordinates, "object") }
+        }
+        if let doc = document {
+            let hidden = doc.viewState.hiddenRefs
+            for (c, _) in doc.pointClouds.visible() where !hidden.contains(.pointCloud(c.id)) {
+                if let q = cloudPoint(under: p, cloud: c) { offer(q, "cloud point") }
+            }
+        }
+        if best == nil, let g = groundPoint(at: p) { best = (g, depth(g), "ground") }
+        lastZoomAnchor = best?.2 ?? "none"
+        return best?.0
+    }
+
+    /// The nearest visible point of a cloud within the pick aperture around
+    /// the cursor, in scene coordinates.
+    private func cloudPoint(under p: CGPoint, cloud c: PointCloud) -> SCNVector3? {
+        guard let doc = document else { return nil }
+        let near = unprojectPoint(SCNVector3(p.x, p.y, 0)), far = unprojectPoint(SCNVector3(p.x, p.y, 1))
+        var dir = SIMD3<Double>(Double(far.x - near.x), Double(far.y - near.y), Double(far.z - near.z))
+        guard simd_length(dir) > 0 else { return nil }
+        dir = simd_normalize(dir)
+        let eye = SIMD3<Double>(Double(cameraNode.position.x), Double(cameraNode.position.y), Double(cameraNode.position.z))
+        let fov = Double(cameraNode.camera?.fieldOfView ?? 50) * .pi / 180
+        let tanPerPixel = 2 * tan(fov / 2) / Double(max(bounds.height, 1))
+        let ex = doc.viewState.exaggeration3D, o = origin
+        guard let d = doc.pointClouds.nearestLoadedPoint(in: c, eye: eye, direction: dir, tanTolerance: Double(Self.pickTolerance) * tanPerPixel,
+                                                         toScene: { SIMD3($0.x - o.x, ($0.z - o.z) * ex, -($0.y - o.y)) }) else { return nil }
+        return map(d, exaggeration: ex)
     }
 
     private func pan(dx: CGFloat, dy: CGFloat) {
@@ -165,16 +299,131 @@ final class ModelSCNView: SCNView {
         updateCamera()
     }
 
-    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self); dragLast = convert(event.locationInWindow, from: nil) }
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let p = convert(event.locationInWindow, from: nil)
+        if let pr = document?.engine.currentPrompt, case .region(let polygon) = pr.kind {
+            if polygon {
+                if event.clickCount == 2 { finishRegionPolygon(shift: event.modifierFlags.contains(.shift)) }
+                else { regionPoints.append(p); regionOverlay.points = regionPoints }
+            } else { regionDragStart = p; regionOverlay.rect = CGRect(origin: p, size: .zero) }
+            return
+        }
+        dragLast = p; downPoint = p; dragMoved = false
+    }
     override func otherMouseDown(with event: NSEvent) { dragLast = convert(event.locationInWindow, from: nil) }
-    override func mouseUp(with event: NSEvent) { dragLast = nil }
+    override func mouseUp(with event: NSEvent) {
+        dragLast = nil
+        let p = convert(event.locationInWindow, from: nil)
+        if let s = regionDragStart {
+            regionDragStart = nil; regionOverlay.rect = nil
+            if abs(p.x - s.x) >= 3, abs(p.y - s.y) >= 3 {
+                submitRegion([s, CGPoint(x: p.x, y: s.y), p, CGPoint(x: s.x, y: p.y)], subtract: event.modifierFlags.contains(.shift))
+            }
+            return
+        }
+        if let d = downPoint, !dragMoved, hypot(p.x - d.x, p.y - d.y) < 3 {
+            _ = click(at: p, shift: event.modifierFlags.contains(.shift))
+        }
+        downPoint = nil
+    }
     override func otherMouseUp(with event: NSEvent) { dragLast = nil }
 
     override func mouseDragged(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
+        if let s = regionDragStart {
+            regionOverlay.rect = CGRect(x: min(s.x, p.x), y: min(s.y, p.y), width: abs(p.x - s.x), height: abs(p.y - s.y))
+            return
+        }
         defer { dragLast = p }
         guard let last = dragLast else { return }
+        if let d = downPoint, hypot(p.x - d.x, p.y - d.y) >= 3 { dragMoved = true }
         if event.modifierFlags.contains(.option) { pan(dx: p.x - last.x, dy: p.y - last.y) } else { orbit(dx: p.x - last.x, dy: p.y - last.y) }
+    }
+
+    /// Right-click: Return for a running command, else the object context menu.
+    override func rightMouseDown(with event: NSEvent) {
+        guard let doc = document else { return }
+        let eng = doc.engine
+        if let pr = eng.currentPrompt, case .region = pr.kind, regionPoints.count >= 3 { finishRegionPolygon(shift: false); return }
+        if eng.isActive || !eng.inputText.isEmpty { eng.enter(); return }
+        let p = convert(event.locationInWindow, from: nil)
+        // Right-clicking an unselected object selects it first, like AutoCAD.
+        if doc.viewState.selectedRefs.isEmpty, doc.viewState.selection == nil { _ = click(at: p, shift: false) }
+        let menu = NSMenu()
+        func add(_ title: String, _ command: String, to m: NSMenu = menu) {
+            let it = m.addItem(withTitle: title, action: #selector(menuRun(_:)), keyEquivalent: ""); it.representedObject = command; it.target = self
+        }
+        if let last = eng.recent.first { add("Repeat \(last)", last) }
+        let sel = doc.viewState.selectedRefs
+        menu.addItem(.separator())
+        let isolate = NSMenu()
+        if !sel.isEmpty { add("Isolate Objects", "ISOLATEOBJECTS", to: isolate); add("Hide Objects", "HIDEOBJECTS", to: isolate) }
+        let unhide = isolate.addItem(withTitle: doc.viewState.hiddenRefs.isEmpty ? "End Object Isolation" : "End Object Isolation (\(doc.viewState.hiddenRefs.count) hidden)", action: #selector(menuRun(_:)), keyEquivalent: "")
+        unhide.representedObject = "UNISOLATEOBJECTS"; unhide.target = self; unhide.isEnabled = !doc.viewState.hiddenRefs.isEmpty
+        let isoItem = NSMenuItem(title: "Isolate", action: nil, keyEquivalent: "")
+        menu.addItem(isoItem); menu.setSubmenu(isolate, for: isoItem)
+        menu.addItem(.separator())
+        if !sel.isEmpty {
+            for n in ["ERASE", "MOVE", "COPY", "ROTATE", "LIST"] { add(n.capitalized, n) }
+            if sel.contains(where: { r in if case .drawing = r { return true }; if case .featureLine = r { return true }; if case .alignment = r { return true }; return false }) { add("Quick Profile Along Object", "CREATEQUICKPROFILE") }
+            add("Stakeout…", "STAKEOUT")
+            menu.addItem(.separator())
+        }
+        if doc.viewState.selection?.networkID != nil { add("Trench Template…", "TRENCHTEMPLATE"); add("Trench Materials…", "TRENCHMATERIALS"); menu.addItem(.separator()) }
+        if !doc.project.pointClouds.isEmpty {
+            add("Select Points…", "POINTCLOUDSELECT")
+            if !doc.viewState.cloudSelection.isEmpty {
+                let pts = NSMenu()
+                for (t, n) in [("Delete Points", "POINTCLOUDDELETEPOINTS"), ("Keep Only These Points", "POINTCLOUDKEEPPOINTS"), ("Points to Layer…", "POINTCLOUDPOINTSTOLAYER"), ("Split to New Cloud…", "POINTCLOUDSPLITPOINTS"), ("Classify Points…", "POINTCLOUDCLASSIFYSELECTION"), ("Deselect Points", "POINTCLOUDDESELECT")] { add(t, n, to: pts) }
+                let it = NSMenuItem(title: "Selected Points", action: nil, keyEquivalent: ""); menu.addItem(it); menu.setSubmenu(pts, for: it)
+            }
+        }
+        let zoomSel = menu.addItem(withTitle: "Zoom to Selection", action: #selector(menuZoomSelection), keyEquivalent: ""); zoomSel.target = self; zoomSel.isEnabled = doc.viewState.selection != nil
+        let zoomAll = menu.addItem(withTitle: "Zoom Extents", action: #selector(menuZoomExtents), keyEquivalent: ""); zoomAll.target = self
+        let deselect = menu.addItem(withTitle: "Deselect All", action: #selector(menuDeselect), keyEquivalent: ""); deselect.target = self; deselect.isEnabled = !sel.isEmpty || doc.viewState.selection != nil
+        let props = menu.addItem(withTitle: "Properties", action: #selector(menuProperties), keyEquivalent: ""); props.target = self
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    @objc private func menuRun(_ sender: NSMenuItem) { if let n = sender.representedObject as? String { document?.engine.run(n) } }
+    @objc private func menuZoomSelection() { frameAll() }
+    @objc private func menuZoomExtents() { document?.viewState.selectedRefs = []; document?.viewState.selection = nil; frameAll() }
+    @objc private func menuDeselect() { document?.viewState.selectedRefs = []; document?.viewState.selection = nil }
+    @objc private func menuProperties() { document?.viewState.showInspector = true }
+
+    /// Keys as in the plan view: Return/Space enter, Escape cancels or clears
+    /// the selection, Delete erases the selection, other characters type on
+    /// the command line.
+    override func keyDown(with event: NSEvent) {
+        guard let doc = document else { super.keyDown(with: event); return }
+        let eng = doc.engine
+        if let pr = eng.currentPrompt, case .region = pr.kind {
+            if !regionPoints.isEmpty {
+                switch event.keyCode {
+                case 36, 76: finishRegionPolygon(shift: event.modifierFlags.contains(.shift)); return
+                case 53: regionPoints = []; regionOverlay.points = []; return
+                case 51: regionPoints.removeLast(); regionOverlay.points = regionPoints; return
+                default: break
+                }
+            } else if event.keyCode == 117 || (event.keyCode == 51 && eng.inputText.isEmpty), !doc.viewState.cloudSelection.isEmpty {
+                eng.inputText = "X"; eng.submit(); return
+            }
+        }
+        switch event.keyCode {
+        case 36, 76: eng.enter()
+        case 53:
+            if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.cloudSelection = PointCloudVolume() }
+        case 51:
+            if !eng.inputText.isEmpty { eng.inputText.removeLast() } else if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") } else if !eng.isActive, !doc.viewState.cloudSelection.isEmpty { eng.run("POINTCLOUDDELETEPOINTS") }
+        case 117:
+            if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") } else if !eng.isActive, !doc.viewState.cloudSelection.isEmpty { eng.run("POINTCLOUDDELETEPOINTS") }
+        case 49:
+            if case .text = eng.currentPrompt?.kind { eng.inputText += " " } else if eng.inputText.isEmpty { eng.enter() } else { eng.submit() }
+        default:
+            if let chars = event.characters, !chars.isEmpty, !event.modifierFlags.contains(.command), chars.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value != 127 }) { eng.inputText += chars }
+            else { super.keyDown(with: event) }
+        }
     }
 
     override func otherMouseDragged(with event: NSEvent) {
@@ -190,6 +439,20 @@ final class ModelSCNView: SCNView {
 
     private func map(_ p: Point3D, exaggeration: Double) -> SCNVector3 {
         SCNVector3(CGFloat(p.x - origin.x), CGFloat((p.z - origin.z) * exaggeration), CGFloat(-(p.y - origin.y)))
+    }
+
+    /// Where a drawing point lands in the view (points, origin bottom-left);
+    /// nil when it is behind the camera.
+    func screenPoint(of p: Point3D) -> CGPoint? {
+        let v = projectPoint(map(p, exaggeration: document?.viewState.exaggeration3D ?? 1))
+        guard v.z > 0, v.z < 1 else { return nil }
+        return CGPoint(x: v.x, y: v.y)
+    }
+
+    /// Scene coordinates back to drawing E, N, Z.
+    private func unmap(_ v: SCNVector3) -> Point3D {
+        let ex = max(document?.viewState.exaggeration3D ?? 1, 1e-9)
+        return Point3D(x: Double(v.x) + origin.x, y: -Double(v.z) + origin.y, z: Double(v.y) / ex + origin.z)
     }
 
     /// Frames the selected pipe network, run or structure when one is selected
@@ -243,16 +506,23 @@ final class ModelSCNView: SCNView {
         let vs = doc.viewState
         var h = Hasher()
         h.combine(doc.project)
-        h.combine(vs.exaggeration3D); h.combine(vs.shadeSurfaces3D); h.combine(vs.wireframe3D); h.combine(vs.selectedRefs)
+        h.combine(vs.exaggeration3D); h.combine(vs.shadeSurfaces3D); h.combine(vs.wireframe3D)
         h.combine(vs.hiddenRefs)
         h.combine(vs.showCorridors); h.combine(vs.showParcels); h.combine(vs.showFeatureLines); h.combine(vs.showPipeNetworks); h.combine(vs.showPoints)
         h.combine(doc.derivedSurfaces.count)
         h.combine(doc.xrefs.generation); h.combine(doc.project.xrefs); h.combine(ThemeStore.shared.xrefFade)
         h.combine(ThemeStore.shared.isModelDark)
         let fp = h.finalize()
-        guard fp != fingerprint else { return }
+        var sh = Hasher(); sh.combine(vs.selectedRefs); sh.combine(vs.selection)
+        let sfp = sh.finalize()
+        guard fp != fingerprint else {
+            if sfp != selectionFingerprint { selectionFingerprint = sfp; applyHighlights() }
+            return
+        }
         let firstBuild = fingerprint == 0
         fingerprint = fp
+        selectionFingerprint = sfp
+        picks.removeAll(); baseColors.removeAll(); pointHighlight = nil
         root.childNodes.forEach { $0.removeFromParentNode() }
         scene?.background.contents = ThemeStore.shared.canvas.profileBackground
         let project = doc.project
@@ -270,33 +540,272 @@ final class ModelSCNView: SCNView {
         let clouds = doc.pointClouds.visible().filter { !hiddenRefs.contains(.pointCloud($0.0.id)) }
         let share = PointCloudSettings.budget / max(clouds.count, 1)
         cloudLock.lock()
-        cloudSpecs = clouds.map { PointCloudDrawSpec(cloud: $0.0, loaded: $0.1, drawingUnit: project.linearUnit, budget: Int(Double(share) * max(0.01, $0.0.style.density))) }
+        cloudSpecs = clouds.map { PointCloudDrawSpec(cloud: project.displayed($0.0), loaded: $0.1, drawingUnit: project.linearUnit, budget: Int(Double(share) * max(0.01, $0.0.style.density)), highlight: vs.cloudSelection.isEmpty ? nil : vs.cloudSelection) }
+        cloudSelectionHash = vs.cloudSelection.hashValue
         cloudOrigin = origin; cloudExaggeration = ex
         cloudLock.unlock()
 
-        addContent(project, into: root, doc: doc, vs: vs, ex: ex, zlo: zlo, zhi: zhi, zmid: zmid, isReference: false)
+        addContent(project, into: root, doc: doc, vs: vs, ex: ex, zlo: zlo, zhi: zhi, zmid: zmid, reference: nil)
         for r in doc.xrefs.visible() where !hiddenRefs.contains(.xref(r.xref.id)) {
             let group = SCNNode()
             group.opacity = CGFloat(1 - ThemeStore.shared.xrefFade)
-            for p in r.allProjects { addContent(p, into: group, doc: doc, vs: vs, ex: ex, zlo: zlo, zhi: zhi, zmid: zmid, isReference: true) }
+            for p in r.allProjects { addContent(p, into: group, doc: doc, vs: vs, ex: ex, zlo: zlo, zhi: zhi, zmid: zmid, reference: .xref(r.xref.id)) }
             root.addChildNode(group)
+        }
+        // Point clouds draw in their own Metal pass; an unseen box over each
+        // cloud's extent makes it clickable (and outlines it when selected).
+        for (c, _) in clouds {
+            guard let cb = c.bounds(drawingUnit: project.linearUnit) else { continue }
+            let zr = c.elevationRange(drawingUnit: project.linearUnit)
+            root.addChildNode(cloudBox(cb, z: zr, exaggeration: ex, target: .pointCloud(c.id)))
         }
         // Ground reference grid at the lowest elevation.
         root.addChildNode(gridNode(bounds: b, z: zlo, exaggeration: ex))
+        applyHighlights()
         if firstBuild { frameAll() }
     }
 
+    // MARK: Picking and selection
 
-    /// Adds a drawing's content under `parent` (the host, or a faded external reference).
-    private func addContent(_ project: Project, into parent: SCNNode, doc: ProjectDocument, vs: ViewState, ex: Double, zlo: Double, zhi: Double, zmid: Double, isReference: Bool) {
+    /// Registers a node as a selectable object; `vertices` (scene coordinates)
+    /// are what lines and points are picked by.
+    private func register(_ node: SCNNode, _ target: Selection, _ kind: PickItem.Kind, vertices: [SCNVector3] = [], closed: Bool = false) {
+        node.name = "pick:\(picks.count)"
+        picks.append(PickItem(target: target, kind: kind, node: node, vertices: vertices, closed: closed))
+    }
+
+    private func pickItem(for node: SCNNode) -> PickItem? {
+        var n: SCNNode? = node
+        while let cur = n {
+            if let name = cur.name, name.hasPrefix("pick:"), let i = Int(name.dropFirst(5)), i < picks.count { return picks[i] }
+            n = cur.parent
+        }
+        return nil
+    }
+
+    /// The object under a view point and the scene point hit: solids
+    /// (pipes, structures) first, then lines and points within the aperture,
+    /// then surfaces, then point clouds — lines draped on the ground win over
+    /// the ground, as a CAD pick would.
+    func pick(at p: CGPoint) -> (Selection, SCNVector3)? {
+        let hidden = document?.viewState.hiddenRefs ?? []
+        func isHidden(_ s: Selection) -> Bool { EntityRef(s).map { hidden.contains($0) } ?? false }
+        var solid: (Selection, SCNVector3)?, surface: (Selection, SCNVector3)?, cloud: (Selection, SCNVector3)?
+        let hits = hitTest(p, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .ignoreHiddenNodes: true, .rootNode: root, .boundingBoxOnly: false])
+        for h in hits {
+            guard let item = pickItem(for: h.node), !isHidden(item.target) else { continue }
+            switch item.kind {
+            case .solid: if solid == nil { solid = (item.target, h.worldCoordinates) }
+            case .surface: if surface == nil { surface = (item.target, h.worldCoordinates) }
+            case .cloud: if cloud == nil { cloud = (item.target, h.worldCoordinates) }
+            default: break
+            }
+        }
+        // Lines and points in screen space.
+        let tol = Self.pickTolerance
+        var bestLine: (Selection, SCNVector3, CGFloat)?
+        for item in picks where (item.kind == .line || item.kind == .point) && !isHidden(item.target) {
+            let proj = item.vertices.map { projectPoint($0) }
+            if item.kind == .point {
+                guard let q = proj.first, q.z > 0, q.z < 1 else { continue }
+                let d = hypot(q.x - p.x, q.y - p.y)
+                if d <= tol, bestLine == nil || d < bestLine!.2 { bestLine = (item.target, item.vertices[0], d) }
+                continue
+            }
+            guard proj.count >= 2 else { continue }
+            let n = proj.count
+            for i in 0..<(item.closed ? n : n - 1) {
+                let a = proj[i], b = proj[(i + 1) % n]
+                guard a.z > 0, a.z < 1, b.z > 0, b.z < 1 else { continue }
+                let dx = b.x - a.x, dy = b.y - a.y
+                let len2 = dx * dx + dy * dy
+                let t = len2 > 1e-9 ? max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0
+                let d = hypot(a.x + dx * t - p.x, a.y + dy * t - p.y)
+                if d <= tol, bestLine == nil || d < bestLine!.2 {
+                    let va = item.vertices[i], vb = item.vertices[(i + 1) % n]
+                    bestLine = (item.target, SCNVector3(va.x + (vb.x - va.x) * t, va.y + (vb.y - va.y) * t, va.z + (vb.z - va.z) * t), d)
+                }
+            }
+        }
+        // A solid exactly under the cursor wins unless a line or point is right there too.
+        if let s = solid, bestLine == nil || bestLine!.2 > 1.5 { return s }
+        if let l = bestLine { return (l.0, l.1) }
+        if let s = surface { return s }
+        if let c = cloud { return c }
+        return nil
+    }
+
+    /// Where a click lands on the horizontal plane through the orbit target
+    /// (for point prompts over empty space).
+    private func groundPoint(at p: CGPoint) -> SCNVector3? {
+        let near = unprojectPoint(SCNVector3(p.x, p.y, 0)), far = unprojectPoint(SCNVector3(p.x, p.y, 1))
+        let dy = far.y - near.y
+        guard abs(dy) > 1e-9 else { return nil }
+        let t = (target.y - near.y) / dy
+        guard t >= 0 else { return nil }
+        return SCNVector3(near.x + (far.x - near.x) * t, target.y, near.z + (far.z - near.z) * t)
+    }
+
+    /// A click: feeds the running command's prompt (object selection, pick or
+    /// point) or sets the selection (⇧ toggles membership). Returns what
+    /// happened, for the log.
+    @discardableResult
+    func click(at p: CGPoint, shift: Bool) -> String {
+        guard let doc = document else { return "" }
+        let vs = doc.viewState
+        let eng = doc.engine
+        let hit = pick(at: p)
+        if let pr = eng.currentPrompt {
+            switch pr.kind {
+            case .point, .distance, .angle:
+                guard let v = hit?.1 ?? groundPoint(at: p) else { return "no point" }
+                let w = unmap(v)
+                eng.clickPoint(Point2D(x: w.x, y: w.y))
+                return String(format: "point %.3f,%.3f", w.x, w.y)
+            case .pick, .selection:
+                let ref = hit.flatMap { EntityRef($0.0) }
+                let w = hit.map { unmap($0.1) }.map { Point2D(x: $0.x, y: $0.y) } ?? .zero
+                if case .selection = pr.kind, ref == nil { return "nothing" }
+                eng.clickObject(ref, at: w, shift: shift)
+                return ref.map { CommandSupport.describe($0, doc) } ?? "nothing"
+            default:
+                return ""
+            }
+        }
+        guard let (sel, _) = hit else {
+            if !shift { vs.selectedRefs = []; vs.selection = nil }
+            return "nothing"
+        }
+        let text: String
+        if let r = EntityRef(sel) {
+            if shift {
+                if vs.selectedRefs.contains(r) { vs.selectedRefs.removeAll { $0 == r } } else { vs.selectedRefs.append(r) }
+            } else {
+                vs.selectedRefs = [r]
+            }
+            text = CommandSupport.describe(r, doc)
+        } else {
+            vs.selectedRefs = []
+            vs.selection = sel
+            text = describe(sel, in: doc)
+        }
+        vs.log(text)
+        return text
+    }
+
+    private func describe(_ sel: Selection, in doc: ProjectDocument) -> String {
+        switch sel {
+        case .surface(let id): return "Surface \(doc.allSurfaces.first { $0.id == id }?.name ?? "")"
+        case .corridor(let id): return "Corridor \(doc.corridor(id)?.name ?? "")"
+        case .gradingGroup(let sid, let gid): return "Grading group \(doc.site(sid)?.gradingGroups.first { $0.id == gid }?.name ?? "")"
+        case .pipeNetwork(let id): return "Pipe network \(doc.pipeNetwork(id)?.name ?? "")"
+        default: return ""
+        }
+    }
+
+    /// Colours the selected objects blue (and restores the rest) in place.
+    private func applyHighlights() {
+        guard let vs = document?.viewState else { return }
+        var targets = Set(vs.selectedRefs.map(\.selection))
+        if let s = vs.selection { targets.insert(s) }
+        pointHighlight?.removeFromParentNode(); pointHighlight = nil
+        var selectedPoints: [SCNVector3] = []
+        for item in picks {
+            var on = targets.contains(item.target)
+            if !on, let n = item.target.networkID, targets.contains(.pipeNetwork(n)) { on = true }
+            switch item.kind {
+            case .solid, .line: restyle(item.node, selected: on)
+            case .surface: tint(item.node, selected: on)
+            case .point: if on { selectedPoints.append(item.vertices[0]) }
+            case .cloud: item.node.childNodes.forEach { $0.isHidden = !on }
+            }
+        }
+        if !selectedPoints.isEmpty {
+            let n = pointsNode(selectedPoints, exaggeration: 1, mapped: true, color: .systemBlue, size: 7)
+            root.addChildNode(n); pointHighlight = n
+        }
+    }
+
+    private func restyle(_ node: SCNNode, selected: Bool) {
+        node.enumerateHierarchy { n, _ in
+            guard let g = n.geometry else { return }
+            for m in g.materials {
+                let key = ObjectIdentifier(m)
+                if selected {
+                    if baseColors[key] == nil { baseColors[key] = m.diffuse.contents ?? NSColor.white }
+                    m.diffuse.contents = NSColor.systemBlue
+                } else if let c = baseColors[key] {
+                    m.diffuse.contents = c
+                }
+            }
+        }
+    }
+
+    private func tint(_ node: SCNNode, selected: Bool) {
+        node.enumerateHierarchy { n, _ in
+            guard let g = n.geometry else { return }
+            for m in g.materials { m.emission.contents = selected ? NSColor.systemBlue.withAlphaComponent(0.5) : NSColor.black }
+        }
+    }
+
+    /// An invisible, hit-testable box over a point cloud with a blue outline
+    /// child shown while the cloud is selected.
+    private func cloudBox(_ b: Bounds2D, z: ClosedRange<Double>, exaggeration ex: Double, target: Selection) -> SCNNode {
+        let h = max((z.upperBound - z.lowerBound) * ex, 0.01)
+        let box = SCNBox(width: CGFloat(max(b.width, 0.01)), height: CGFloat(h), length: CGFloat(max(b.height, 0.01)), chamferRadius: 0)
+        let mat = SCNMaterial(); mat.colorBufferWriteMask = []; mat.writesToDepthBuffer = false; mat.isDoubleSided = true
+        box.materials = [mat]
+        let node = SCNNode(geometry: box)
+        node.position = map(Point3D(x: b.center.x, y: b.center.y, z: (z.lowerBound + z.upperBound) / 2), exaggeration: ex)
+        let hx = CGFloat(b.width / 2), hy = CGFloat(h / 2), hz = CGFloat(b.height / 2)
+        let c: [SCNVector3] = [SCNVector3(-hx, -hy, -hz), SCNVector3(hx, -hy, -hz), SCNVector3(hx, -hy, hz), SCNVector3(-hx, -hy, hz), SCNVector3(-hx, hy, -hz), SCNVector3(hx, hy, -hz), SCNVector3(hx, hy, hz), SCNVector3(-hx, hy, hz)]
+        let idx: [Int32] = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7]
+        let geo = SCNGeometry(sources: [SCNGeometrySource(vertices: c)], elements: [SCNGeometryElement(indices: idx, primitiveType: .line)])
+        let wm = SCNMaterial(); wm.lightingModel = .constant; wm.diffuse.contents = NSColor.systemBlue
+        geo.materials = [wm]
+        let wire = SCNNode(geometry: geo); wire.isHidden = true
+        node.addChildNode(wire)
+        register(node, target, .cloud)
+        return node
+    }
+
+
+    /// Adds a drawing's content under `parent` (the host, or a faded external
+    /// reference, whose every object picks as the reference itself).
+    private func addContent(_ project: Project, into parent: SCNNode, doc: ProjectDocument, vs: ViewState, ex: Double, zlo: Double, zhi: Double, zmid: Double, reference: Selection?) {
+        let isReference = reference != nil
+        func pick(_ node: SCNNode, _ target: Selection, _ kind: PickItem.Kind, vertices: [SCNVector3] = [], closed: Bool = false) {
+            register(node, reference ?? target, kind, vertices: vertices, closed: closed)
+        }
+        func line(_ pts: [Point3D], color: NSColor, closed: Bool, target: Selection) -> SCNNode {
+            let n = lineNode(pts, color: color, exaggeration: ex, closed: closed)
+            pick(n, target, .line, vertices: pts.map { map($0, exaggeration: ex) }, closed: closed)
+            return n
+        }
         for s in project.surfaces {
             // Ground goes see-through when there are pipes to look at underneath.
-            parent.addChildNode(surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: nil, translucent: vs.showPipeNetworks && project.pipeNetworks.contains { !$0.runs.isEmpty || !$0.structures.isEmpty }))
+            let n = surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: nil, translucent: vs.showPipeNetworks && project.pipeNetworks.contains { !$0.runs.isEmpty || !$0.structures.isEmpty })
+            pick(n, .surface(s.id), .surface)
+            parent.addChildNode(n)
         }
-        for s in (isReference ? [] : doc.derivedSurfaces) {
-            let color: NSColor = s.name.hasSuffix("Datum") ? NSColor(calibratedRed: 0.55, green: 0.4, blue: 0.25, alpha: 1) : (s.description.hasPrefix("Grading") ? NSColor(calibratedRed: 0.75, green: 0.65, blue: 0.4, alpha: 1) : NSColor(calibratedWhite: 0.45, alpha: 1))
-            if s.name.hasSuffix("Datum") && vs.shadeSurfaces3D { continue }  // hidden under the top surface
-            parent.addChildNode(surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: color))
+        if !isReference {
+            // Corridor and grading surfaces pick as their corridor / grading group.
+            var derived: [(TinSurface, Selection)] = []
+            for c in project.corridors {
+                let m = doc.cache.corridorModel(for: c, project: project)
+                if let t = m.topSurface { derived.append((t, .corridor(c.id))) }
+                if let d = m.datumSurface { derived.append((d, .corridor(c.id))) }
+            }
+            for site in project.sites {
+                for g in site.gradingGroups { if let s = doc.cache.gradingModel(for: g, site: site, project: project).surface { derived.append((s, .gradingGroup(site: site.id, group: g.id))) } }
+            }
+            for (s, target) in derived {
+                let color: NSColor = s.name.hasSuffix("Datum") ? NSColor(calibratedRed: 0.55, green: 0.4, blue: 0.25, alpha: 1) : (s.description.hasPrefix("Grading") ? NSColor(calibratedRed: 0.75, green: 0.65, blue: 0.4, alpha: 1) : NSColor(calibratedWhite: 0.45, alpha: 1))
+                if s.name.hasSuffix("Datum") && vs.shadeSurfaces3D { continue }  // hidden under the top surface
+                let n = surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: color)
+                pick(n, target, .surface)
+                parent.addChildNode(n)
+            }
         }
         // Plain AutoCAD entities at their elevation.
         let hidden = isReference ? [] : vs.hiddenRefs
@@ -306,7 +815,7 @@ final class ModelSCNView: SCNView {
                 let color = NSColor(calibratedRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: 1)
                 let pts = e.polylinePoints(chordTolerance: 0.1)
                 guard pts.count >= 2 else { continue }
-                parent.addChildNode(lineNode(pts.map { Point3D(x: $0.x, y: $0.y, z: e.elevation) }, color: color, exaggeration: ex, closed: e.isClosed && pts.count > 2))
+                parent.addChildNode(line(pts.map { Point3D(x: $0.x, y: $0.y, z: e.elevation) }, color: color, closed: e.isClosed && pts.count > 2, target: .entity(top.id)))
             }
         }
         // Alignments draped on their layout profile (else EG profile, else surface).
@@ -323,40 +832,43 @@ final class ModelSCNView: SCNView {
                 }
                 s += step
             }
-            parent.addChildNode(lineNode(pts, color: vs.selection?.alignmentID == a.id ? .systemBlue : NSColor(calibratedRed: 0.95, green: 0.3, blue: 0.25, alpha: 1), exaggeration: ex, closed: false))
+            parent.addChildNode(line(pts, color: NSColor(calibratedRed: 0.95, green: 0.3, blue: 0.25, alpha: 1), closed: false, target: .alignment(a.id)))
         }
         if vs.showCorridors, !isReference {
             for c in project.corridors {
                 let m = doc.cache.corridorModel(for: c, project: project)
-                for fl in m.featureLines { parent.addChildNode(lineNode(fl.points.map { Point3D(x: $0.x, y: $0.y, z: $0.z + 0.05) }, color: CodeColors.color(for: fl.code), exaggeration: ex, closed: false)) }
+                for fl in m.featureLines { parent.addChildNode(line(fl.points.map { Point3D(x: $0.x, y: $0.y, z: $0.z + 0.05) }, color: CodeColors.color(for: fl.code), closed: false, target: .corridor(c.id))) }
             }
         }
         if vs.showParcels {
             for site in project.sites {
                 for p in site.parcels where p.vertices.count >= 2 {
                     let pts = p.vertices.map { v in Point3D(x: v.x, y: v.y, z: (doc.elevation(at: v)?.0 ?? zmid) + 0.3) }
-                    parent.addChildNode(lineNode(pts, color: NSColor(calibratedRed: 0.95, green: 0.85, blue: 0.5, alpha: 1), exaggeration: ex, closed: p.vertices.count >= 3))
+                    parent.addChildNode(line(pts, color: NSColor(calibratedRed: 0.95, green: 0.85, blue: 0.5, alpha: 1), closed: p.vertices.count >= 3, target: .parcel(site: site.id, parcel: p.id)))
                 }
             }
         }
         if vs.showFeatureLines {
             for site in project.sites {
-                for fl in site.featureLines where fl.points.count >= 2 {
-                    parent.addChildNode(lineNode(fl.points, color: NSColor(calibratedRed: 0.3, green: 0.9, blue: 0.5, alpha: 1), exaggeration: ex, closed: fl.closed))
+                for fl in site.featureLines where fl.points.count >= 2 && !hidden.contains(.featureLine(site: site.id, line: fl.id)) {
+                    parent.addChildNode(line(fl.points, color: NSColor(calibratedRed: 0.3, green: 0.9, blue: 0.5, alpha: 1), closed: fl.closed, target: .featureLine(site: site.id, line: fl.id)))
                 }
                 for g in (isReference ? [] : site.gradingGroups) {
                     let m = doc.cache.gradingModel(for: g, site: site, project: project)
                     for gm in m.gradings where gm.daylight.count >= 2 {
-                        parent.addChildNode(lineNode(gm.daylight, color: .systemCyan, exaggeration: ex, closed: gm.closed))
+                        parent.addChildNode(line(gm.daylight, color: .systemCyan, closed: gm.closed, target: .gradingGroup(site: site.id, group: g.id)))
                     }
                 }
             }
         }
         if vs.showPipeNetworks {
-            for n in project.pipeNetworks { parent.addChildNode(networkNode(n, exaggeration: ex, selection: vs.selection, project: project)) }
+            for n in project.pipeNetworks { parent.addChildNode(networkNode(n, exaggeration: ex, project: project, reference: reference, hidden: hidden)) }
         }
         if vs.showPoints, !project.points.isEmpty, project.points.count <= 50_000 {
-            parent.addChildNode(pointsNode(project.points.filter { !hidden.contains(.cogoPoint($0.id)) }.map(\.location), exaggeration: ex))
+            let shown = project.points.filter { !hidden.contains(.cogoPoint($0.id)) }
+            parent.addChildNode(pointsNode(shown.map(\.location), exaggeration: ex))
+            // One pick item per point, so a click selects the point itself.
+            for pt in shown { picks.append(PickItem(target: reference ?? .point(pt.id), kind: .point, node: parent, vertices: [map(pt.location, exaggeration: ex)], closed: false)) }
         }
     }
 
@@ -456,15 +968,21 @@ final class ModelSCNView: SCNView {
     }
 
     private func pointsNode(_ pts: [Point3D], exaggeration: Double) -> SCNNode {
-        let verts = pts.map { map($0, exaggeration: exaggeration) }
+        pointsNode(pts.map { map($0, exaggeration: exaggeration) }, exaggeration: exaggeration, mapped: true, color: NSColor(calibratedRed: 1, green: 0.85, blue: 0.3, alpha: 1), size: 3)
+    }
+
+    private func pointsNode(_ verts: [SCNVector3], exaggeration: Double, mapped: Bool, color: NSColor, size: CGFloat) -> SCNNode {
         let element = SCNGeometryElement(indices: (0..<Int32(verts.count)).map { $0 }, primitiveType: .point)
-        element.pointSize = 3
-        element.minimumPointScreenSpaceRadius = 1.5
-        element.maximumPointScreenSpaceRadius = 3
+        element.pointSize = size
+        element.minimumPointScreenSpaceRadius = size / 2
+        element.maximumPointScreenSpaceRadius = size
         let geo = SCNGeometry(sources: [SCNGeometrySource(vertices: verts)], elements: [element])
-        let mat = SCNMaterial(); mat.lightingModel = .constant; mat.diffuse.contents = NSColor(calibratedRed: 1, green: 0.85, blue: 0.3, alpha: 1)
+        let mat = SCNMaterial(); mat.lightingModel = .constant; mat.diffuse.contents = color
+        if size > 3 { mat.readsFromDepthBuffer = false }
         geo.materials = [mat]
-        return SCNNode(geometry: geo)
+        let n = SCNNode(geometry: geo)
+        if size > 3 { n.renderingOrder = 20 }
+        return n
     }
 
     private func gridNode(bounds b: Bounds2D, z: Double, exaggeration: Double) -> SCNNode {
@@ -491,14 +1009,10 @@ final class ModelSCNView: SCNView {
 
     /// Pipe runs as true-size cylinders (boxes for box sections) along each
     /// segment and structures as their catalog parts stacked from the rim.
-    private func networkNode(_ n: PipeNetwork, exaggeration: Double, selection: Selection?, project: Project) -> SCNNode {
+    private func networkNode(_ n: PipeNetwork, exaggeration: Double, project: Project, reference: Selection?, hidden: Set<EntityRef>) -> SCNNode {
         let node = SCNNode()
-        let refs = document?.viewState.selectedRefs ?? []
-        let selectedRuns = Set(refs.compactMap { r -> UUID? in if case .pipeRun(_, let id) = r { return id } else { return nil } })
-        let selectedStructs = Set(refs.compactMap { r -> UUID? in if case .structure(_, let id) = r { return id } else { return nil } })
-        for s in n.structures {
+        for s in n.structures where !hidden.contains(.structure(network: n.id, structure: s.id)) {
             guard let t = project.structureCatalog.type(id: s.structureTypeID) else { continue }
-            let sel = selectedStructs.contains(s.id) || { if case .structure(_, let sid) = selection { return sid == s.id } else { return false } }()
             let sump = n.sumpElevation(of: s, catalog: project.structureCatalog)
             let sNode = SCNNode()
             for placed in project.structureCatalog.stack(t, rim: s.rimElevation, sump: sump) {
@@ -511,7 +1025,7 @@ final class ModelSCNView: SCNView {
                 case .cone: geo = SCNCone(topRadius: CGFloat(p.topDiameter / 2), bottomRadius: CGFloat(p.length / 2), height: h)
                 }
                 let mat = SCNMaterial()
-                mat.diffuse.contents = sel ? NSColor.systemBlue : partColor(p)
+                mat.diffuse.contents = partColor(p)
                 geo.materials = [mat]
                 let pn = SCNNode(geometry: geo)
                 let mid = (placed.top + placed.bottom) / 2
@@ -521,13 +1035,16 @@ final class ModelSCNView: SCNView {
             }
             sNode.position = SCNVector3(CGFloat(s.location.x - origin.x), 0, CGFloat(-(s.location.y - origin.y)))
             sNode.eulerAngles.y = CGFloat(s.rotation * .pi / 180)
+            register(sNode, reference ?? .structure(network: n.id, structure: s.id), .solid)
             node.addChildNode(sNode)
         }
-        for r in n.runs where r.points.count >= 2 {
+        for r in n.runs where r.points.count >= 2 && !hidden.contains(.pipeRun(network: n.id, run: r.id)) {
             guard let t = project.pipeCatalog.type(id: r.pipeTypeID) else { continue }
-            let sel = selectedRuns.contains(r.id) || { if case .pipe(_, let pid) = selection { return pid == r.id } else { return false } }()
-            let color = sel ? NSColor.systemBlue : CodeColors.aci(t.color)
+            let color = CodeColors.aci(t.color)
             let centre = t.insideRise / 2
+            let rNode = SCNNode()
+            register(rNode, reference ?? .pipe(network: n.id, pipe: r.id), .solid)
+            node.addChildNode(rNode)
             for i in 1..<r.points.count {
                 let a = r.points[i - 1], b = r.points[i]
                 let pa = map(Point3D(x: a.x, y: a.y, z: a.z + centre), exaggeration: exaggeration)
@@ -550,7 +1067,7 @@ final class ModelSCNView: SCNView {
                 } else if dot < 0 {
                     pn.eulerAngles = SCNVector3(Double.pi, 0, 0)
                 }
-                node.addChildNode(pn)
+                rNode.addChildNode(pn)
             }
             if t.shape == .circular, r.points.count > 2 {
                 for v in r.points.dropFirst().dropLast() {
@@ -558,10 +1075,29 @@ final class ModelSCNView: SCNView {
                     sph.firstMaterial?.diffuse.contents = color
                     let jn = SCNNode(geometry: sph)
                     jn.position = map(Point3D(x: v.x, y: v.y, z: v.z + centre), exaggeration: exaggeration)
-                    node.addChildNode(jn)
+                    rNode.addChildNode(jn)
                 }
             }
         }
         return node
+    }
+}
+
+/// The window or polygon being drawn for a region prompt over the 3D view
+/// (orange, like the plan view's); clicks pass through to the view.
+final class RegionOverlayView: NSView {
+    var rect: CGRect? { didSet { needsDisplay = true } }
+    var points: [CGPoint] = [] { didSet { needsDisplay = true } }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.setStrokeColor(NSColor.systemOrange.cgColor); ctx.setFillColor(NSColor.systemOrange.withAlphaComponent(0.12).cgColor); ctx.setLineWidth(1.5)
+        ctx.setLineDash(phase: 0, lengths: [5, 3])
+        if let r = rect { ctx.fill(r); ctx.stroke(r) }
+        if points.count >= 2 {
+            ctx.move(to: points[0]); for q in points.dropFirst() { ctx.addLine(to: q) }
+            if points.count > 2 { ctx.closePath() }
+            ctx.strokePath()
+        } else if let p = points.first { ctx.fillEllipse(in: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)) }
     }
 }

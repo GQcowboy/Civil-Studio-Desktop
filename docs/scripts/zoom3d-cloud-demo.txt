@@ -1,0 +1,51 @@
+# 3D zoom onto a point cloud (run with CIVILSTUDIO_SNAPSHOT_POINTCLOUD=<file.copc.laz>[,x,y] on a US-foot drawing):
+# zoom to extents, let the octree stream in, then roll the wheel at the view centre until the camera parks on
+# an actual cloud point (the log names the anchor of every notch: cloud point, object, ground or none).
+@zoom
+@wait
+@wait
+@wait
+@wait
+@wait
+@wait
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wait
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wait
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wait
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wait
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wait
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wait
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wait
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wait
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wait
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wheel3d 4,0.5,0.5
+@wait
+@wheel3d 4,0.5,0.5

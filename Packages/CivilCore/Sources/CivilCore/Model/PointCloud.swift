@@ -98,20 +98,28 @@ public struct PointCloudClassRegion: Identifiable, Codable, Hashable, Sendable {
     /// The class assigned.
     public var toClass: Int
     public var isEnabled: Bool
+    /// A selected piece of the cloud (plan prism or 3D view pyramid) in place
+    /// of the polygon and elevation range.
+    public var volume: PointCloudVolume?
 
-    public init(id: UUID = UUID(), name: String = "", vertices: [Point2D], minZ: Double? = nil, maxZ: Double? = nil, fromClass: Int? = nil, toClass: Int, isEnabled: Bool = true) {
+    public init(id: UUID = UUID(), name: String = "", vertices: [Point2D], minZ: Double? = nil, maxZ: Double? = nil, fromClass: Int? = nil, toClass: Int, isEnabled: Bool = true, volume: PointCloudVolume? = nil) {
         self.id = id
         self.name = name.isEmpty ? (PointCloudStyle.classificationNames[toClass] ?? "Class \(toClass)") : name
         self.vertices = vertices; self.minZ = minZ; self.maxZ = maxZ
         self.fromClass = fromClass; self.toClass = toClass; self.isEnabled = isEnabled
+        self.volume = volume
     }
 
-    public var bounds: Bounds2D? { Bounds2D(points: vertices) }
+    public var bounds: Bounds2D? { volume?.bounds ?? Bounds2D(points: vertices) }
+
+    /// A region with a shape to apply (a polygon of three or more corners, or a volume).
+    public var isUsable: Bool { isEnabled && (volume != nil || vertices.count >= 3) }
 
     /// Whether the region applies to a drawing-space point of class `c`.
     public func applies(to p: Point3D, class c: Int) -> Bool {
-        guard isEnabled, vertices.count >= 3 else { return false }
+        guard isUsable else { return false }
         if let f = fromClass, f != c { return false }
+        if let v = volume { return v.contains(p) }
         if let z = minZ, p.z < z { return false }
         if let z = maxZ, p.z > z { return false }
         return PolygonGeometry.contains(vertices, p.plan)
@@ -130,12 +138,28 @@ public struct PointCloudCrop: Identifiable, Codable, Hashable, Sendable {
     /// Optional elevation limits (drawing units) for a 3D crop box.
     public var minZ: Double?
     public var maxZ: Double?
+    /// A selected piece of the cloud (plan prism or 3D view pyramid) in place
+    /// of the polygon: kept (or, inverted, removed) exactly as selected.
+    public var volume: PointCloudVolume?
 
-    public init(id: UUID = UUID(), name: String = "Crop", vertices: [Point2D], inverted: Bool = false, isEnabled: Bool = true, minZ: Double? = nil, maxZ: Double? = nil) {
+    public init(id: UUID = UUID(), name: String = "Crop", vertices: [Point2D], inverted: Bool = false, isEnabled: Bool = true, minZ: Double? = nil, maxZ: Double? = nil, volume: PointCloudVolume? = nil) {
         self.id = id; self.name = name; self.vertices = vertices; self.inverted = inverted; self.isEnabled = isEnabled; self.minZ = minZ; self.maxZ = maxZ
+        self.volume = volume
     }
 
-    public var bounds: Bounds2D? { Bounds2D(points: vertices) }
+    public var bounds: Bounds2D? { volume?.bounds ?? Bounds2D(points: vertices) }
+
+    /// A crop with a shape to apply (a polygon of three or more corners, or a volume).
+    public var isUsable: Bool { isEnabled && (volume != nil || vertices.count >= 3) }
+
+    /// Whether a drawing-space point is inside the crop's shape (before `inverted`).
+    public func shapeContains(_ p: Point3D) -> Bool {
+        if let v = volume { return v.contains(p) }
+        guard vertices.count >= 3 else { return false }
+        if let z = minZ, p.z < z { return false }
+        if let z = maxZ, p.z > z { return false }
+        return PolygonGeometry.contains(vertices, p.plan)
+    }
 }
 
 /// A point cloud attached to the drawing (Civil 3D's `AeccDbPointCloud` over a
@@ -271,11 +295,14 @@ public struct PointCloud: Identifiable, Codable, Hashable, Sendable {
         passesCrops(p) && style.shows(class: classification(of: p, original: original))
     }
 
-    public var hasClassRegions: Bool { classRegions.contains { $0.isEnabled && $0.vertices.count >= 3 } }
+    public var hasClassRegions: Bool { classRegions.contains(where: \.isUsable) }
 
     /// True when the drawing-space point passes every enabled crop.
     public func passesCrops(_ p: Point3D) -> Bool {
-        for crop in crops where crop.isEnabled && crop.vertices.count >= 3 {
+        for crop in crops where crop.isEnabled && crop.volume != nil {
+            if crop.shapeContains(p) == crop.inverted { return false }
+        }
+        for crop in crops where crop.isEnabled && crop.volume == nil && crop.vertices.count >= 3 {
             let inside = PolygonGeometry.contains(crop.vertices, p.plan)
             if inside == crop.inverted { return false }
             if let z = crop.minZ, p.z < z { return false }

@@ -33,18 +33,22 @@ enum ScrollWheelAction: String, CaseIterable, Identifiable {
 final class ThemeStore: ObservableObject {
     static let shared = ThemeStore()
 
+    /// False while a headless capture overrides the theme, so a capture never
+    /// rewrites the preferences the installed app reads.
+    var persists = true
+
     @Published var appearance: AppAppearance {
-        didSet { UserDefaults.standard.set(appearance.rawValue, forKey: "appearance"); apply() }
+        didSet { if persists { UserDefaults.standard.set(appearance.rawValue, forKey: "appearance") }; apply() }
     }
     @Published var modelBackground: ModelBackground {
-        didSet { UserDefaults.standard.set(modelBackground.rawValue, forKey: "modelBackground") }
+        didSet { if persists { UserDefaults.standard.set(modelBackground.rawValue, forKey: "modelBackground") } }
     }
     @Published var scrollWheel: ScrollWheelAction {
-        didSet { UserDefaults.standard.set(scrollWheel.rawValue, forKey: "trackpadScroll") }
+        didSet { if persists { UserDefaults.standard.set(scrollWheel.rawValue, forKey: "trackpadScroll") } }
     }
     /// How much external references are faded toward the background (XDWGFADECTL, 0–0.9).
     @Published var xrefFade: Double {
-        didSet { UserDefaults.standard.set(xrefFade, forKey: "xrefFade") }
+        didSet { if persists { UserDefaults.standard.set(xrefFade, forKey: "xrefFade") } }
     }
 
     private init() {
@@ -52,9 +56,13 @@ final class ThemeStore: ObservableObject {
         modelBackground = ModelBackground(rawValue: UserDefaults.standard.string(forKey: "modelBackground") ?? "") ?? .dark
         scrollWheel = ScrollWheelAction(rawValue: UserDefaults.standard.string(forKey: "trackpadScroll") ?? "") ?? .pan
         xrefFade = UserDefaults.standard.object(forKey: "xrefFade") as? Double ?? 0.5
+        // The saved theme has to be applied at launch too, not only when it changes:
+        // property observers do not run in init, and NSApp does not exist yet.
+        NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { [weak self] _ in self?.apply() }
+        DispatchQueue.main.async { [weak self] in self?.apply() }
     }
 
-    func apply() { NSApp.appearance = appearance.nsAppearance }
+    func apply() { NSApp?.appearance = appearance.nsAppearance }
 
     /// Whether model space is drawn on a dark background right now.
     var isModelDark: Bool {

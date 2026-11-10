@@ -329,7 +329,7 @@ struct PointCloudStyleSheet: View {
                     HStack {
                         Toggle("", isOn: Binding(get: { !s.hiddenClasses.contains(code) }, set: { on in set(c) { if on { $0.hiddenClasses.remove(code) } else { $0.hiddenClasses.insert(code) } } })).labelsHidden()
                         Text("\(code)").frame(width: 28, alignment: .trailing).monospacedDigit()
-                        Text(PointCloudStyle.classificationNames[code] ?? "User defined").frame(maxWidth: .infinity, alignment: .leading)
+                        Text(p.pointCloudClassName(code)).frame(maxWidth: .infinity, alignment: .leading)
                         Circle().fill(Color(nsColor: ThemeStore.shared.canvas.aci(s.color(forClass: code)))).frame(width: 12, height: 12)
                         TextField("ACI", value: Binding(get: { s.color(forClass: code) }, set: { v in set(c) { $0.classificationColors[code] = max(1, min(255, v)) } }), format: .number).frame(width: 50)
                     }
@@ -409,8 +409,8 @@ struct PointCloudEditor: View {
                 ForEach(c.classRegions) { r in
                     HStack {
                         Toggle(r.name + " (\(r.vertices.count) vertices" + (r.fromClass.map { ", from \($0)" } ?? "") + (r.minZ != nil || r.maxZ != nil ? String(format: ", Z %@–%@", r.minZ.map { String(format: "%.2f", $0) } ?? "−∞", r.maxZ.map { String(format: "%.2f", $0) } ?? "∞") : "") + ")", isOn: Binding(get: { r.isEnabled }, set: { v in var n = r; n.isEnabled = v; commands.updatePointCloudClassRegion(c.id, n) }))
-                        Picker("", selection: Binding(get: { r.toClass }, set: { v in var n = r; n.toClass = v; n.name = PointCloudStyle.classificationNames[v] ?? "Class \(v)"; commands.updatePointCloudClassRegion(c.id, n) })) {
-                            ForEach(Array(PointCloudStyle.classificationNames.keys.sorted()) + ([r.toClass].filter { PointCloudStyle.classificationNames[$0] == nil }), id: \.self) { k in Text("\(k) \(PointCloudStyle.classificationNames[k] ?? "")").tag(k) }
+                        Picker("", selection: Binding(get: { r.toClass }, set: { v in var n = r; n.toClass = v; n.name = document.project.pointCloudClassName(v); commands.updatePointCloudClassRegion(c.id, n) })) {
+                            ForEach(document.project.pointCloudClassCodes(for: c), id: \.self) { k in Text("\(k) \(document.project.pointCloudClassName(k))").tag(k) }
                         }.labelsHidden().frame(width: 150)
                         Button(role: .destructive) { commands.removePointCloudClassRegion(c.id, r.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
                     }
@@ -424,7 +424,7 @@ struct PointCloudEditor: View {
                 if c.crops.isEmpty { Text("No crops — POINTCLOUDCROP adds a rectangular, polygonal or circular boundary.").font(.caption).foregroundStyle(.secondary) }
                 ForEach(c.crops) { crop in
                     HStack {
-                        Toggle(crop.name + " (\(crop.vertices.count) vertices)", isOn: Binding(get: { crop.isEnabled }, set: { v in var n = crop; n.isEnabled = v; commands.updatePointCloudCrop(c.id, n) }))
+                        Toggle(crop.name + (crop.volume.map { " (selected piece, \($0.pieces.count) shape\($0.pieces.count == 1 ? "" : "s"))" } ?? " (\(crop.vertices.count) vertices)"), isOn: Binding(get: { crop.isEnabled }, set: { v in var n = crop; n.isEnabled = v; commands.updatePointCloudCrop(c.id, n) }))
                         Toggle("Invert", isOn: Binding(get: { crop.inverted }, set: { v in var n = crop; n.inverted = v; commands.updatePointCloudCrop(c.id, n) }))
                         Button(role: .destructive) { commands.removePointCloudCrop(c.id, crop.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
                     }

@@ -460,13 +460,30 @@ struct RibbonBar: View {
                 RibbonButton("Non-ground", system: "circle.tophalf.filled") { cloudFilter(.nonGround) }.disabled(!hasCloud)
             }
             VStack(alignment: .leading, spacing: 2) {
-                RibbonButton("Filter…", system: "line.3.horizontal.decrease.circle") { commands.run("POINTCLOUDFILTER") }.disabled(!hasCloud)
+                RibbonButton("Classes…", system: "line.3.horizontal.decrease.circle") { commands.run("POINTCLOUDCLASSES") }.disabled(!hasCloud)
                 RibbonButton("Density", system: "circle.dotted") { commands.run("POINTCLOUDDENSITY") }.disabled(!hasCloud)
             }
         }
         RibbonPanel("Crop") {
             RibbonButton("Crop", system: "crop", large: true) { commands.run("POINTCLOUDCROP") }.disabled(!hasCloud)
             RibbonButton("Uncrop", system: "crop.rotate", large: true) { commands.run("POINTCLOUDUNCROP") }.disabled(!hasCloud)
+        }
+        RibbonPanel("Select Points") {
+            RibbonButton("Select Points", system: "lasso", large: true) { commands.run("POINTCLOUDSELECT") }.disabled(!hasCloud)
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Window", system: "rectangle.dashed") { runPointSelect("W") }.disabled(!hasCloud)
+                RibbonButton("Polygon", system: "pentagon") { runPointSelect("P") }.disabled(!hasCloud)
+                RibbonButton("Deselect", system: "xmark.rectangle") { commands.run("POINTCLOUDDESELECT") }.disabled(!hasPointSelection)
+            }
+        }
+        RibbonPanel("Selected Points") {
+            RibbonButton("Delete Points", system: "trash", large: true) { commands.run("POINTCLOUDDELETEPOINTS") }.disabled(!hasPointSelection)
+            RibbonButton("To Layer", system: "square.3.layers.3d", large: true) { commands.run("POINTCLOUDPOINTSTOLAYER") }.disabled(!hasPointSelection)
+            VStack(alignment: .leading, spacing: 2) {
+                RibbonButton("Keep Only", system: "crop") { commands.run("POINTCLOUDKEEPPOINTS") }.disabled(!hasPointSelection)
+                RibbonButton("Split to Cloud", system: "square.split.2x1") { commands.run("POINTCLOUDSPLITPOINTS") }.disabled(!hasPointSelection)
+                RibbonButton("Classify", system: "tag") { commands.run("POINTCLOUDCLASSIFYSELECTION") }.disabled(!hasPointSelection)
+            }
         }
         RibbonPanel("Extract") {
             RibbonButton("Points from Cloud", system: "smallcircle.filled.circle", large: true) { commands.run("POINTCLOUDCREATEPOINT") }.disabled(!hasCloud)
@@ -484,6 +501,15 @@ struct RibbonBar: View {
                 RibbonButton("Quick Profile", system: "chart.line.uptrend.xyaxis") { commands.run("CREATEQUICKPROFILE") }.disabled(!hasCloud && !hasSurface)
             }
         }
+    }
+
+    private var hasPointSelection: Bool { !viewState.cloudSelection.isEmpty }
+
+    /// Select Points straight into window or polygon mode.
+    private func runPointSelect(_ keyword: String) {
+        commands.run("POINTCLOUDSELECT")
+        document.engine.inputText = keyword
+        document.engine.submit()
     }
 
     /// The selected cloud, else every cloud, takes the class filter.
@@ -609,7 +635,6 @@ struct RibbonBar: View {
         }
         RibbonPanel("Survey") {
             RibbonButton("Stakeout Report", system: "scope", large: true) { commands.present(.stakeoutReport) }
-            RibbonButton("Stakeout", system: "plus.viewfinder", large: true) { commands.run("STAKEOUT") }
         }
     }
 
@@ -634,9 +659,23 @@ struct RibbonBar: View {
             }.toggleStyle(.checkbox).font(.caption)
         }
         RibbonPanel("Model Viewports") {
-            Picker("", selection: $viewState.modelLayout) {
-                ForEach(ModelLayout.allCases) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).frame(width: 220)
+            // Plan / Plan + 3D / 3D Model as three small stacked buttons, the current one tinted.
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(ModelLayout.allCases) { layout in
+                    Button { viewState.modelLayout = layout } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: layout == .plan ? "map" : (layout == .model ? "cube" : "rectangle.split.2x1")).font(.system(size: 11)).frame(width: 14)
+                            Text(layout.rawValue).font(.system(size: 11))
+                        }
+                        .padding(.horizontal, 5).padding(.vertical, 1.5)
+                        .frame(minWidth: 78, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(viewState.modelLayout == layout ? Color.accentColor.opacity(0.25) : Color.clear))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show the \(layout.rawValue.lowercased()) view")
+                }
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Toggle("Shaded surfaces", isOn: $viewState.shadeSurfaces3D)
                 Toggle("Wireframe", isOn: $viewState.wireframe3D)

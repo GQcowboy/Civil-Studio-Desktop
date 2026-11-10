@@ -1,0 +1,20 @@
+# Point selection in the 3D view (same setup): a window dragged in the 3D model view selects everything the eye
+# sees through it (a pyramid), tinted; Delete Points crops those points away (Uncrop restores them); a plan
+# window around the trees then goes to a new cloud on layer Trees with Points to Layer.
+@zoom
+@wait
+@wait
+@wait
+@wait
+@wait
+@wait
+@pcselect3d 0.40,0.30,0.55,0.50
+@wait
+@wait
+POINTCLOUDDELETEPOINTS
+@wait
+@wait
+@pcselect -540,270,-200,410
+POINTCLOUDPOINTSTOLAYER
+Trees
+@wait

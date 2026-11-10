@@ -3,11 +3,11 @@
 # synthetic survey is classified against its ground surface first): show the
 # non-ground points only (trees and buildings), then list the filter.
 @select pointcloud
-POINTCLOUDFILTER
+-POINTCLOUDFILTER
 N
 @wait
 @zoom
 @wait
 @select pointcloud
-POINTCLOUDFILTER
+-POINTCLOUDFILTER
 L

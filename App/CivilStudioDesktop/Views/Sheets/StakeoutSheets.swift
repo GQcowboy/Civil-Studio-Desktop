@@ -23,6 +23,7 @@ struct StakeoutSheet: View {
     @State private var surfaceID: UUID?
     @State private var fixedElevation = 0.0
     @State private var structureElevation: StakeoutOptions.StructureElevation = .rim
+    @State private var directions: Set<StakeoutOptions.Direction> = []
     @State private var description = "STK"
     @State private var pointGroup = "Stakeout"
 
@@ -38,6 +39,7 @@ struct StakeoutSheet: View {
         o.verticalOffset = verticalOffset
         o.elevation = elevation == 0 ? .object : (elevation == 1 ? .surface : .fixed(fixedElevation))
         o.structureElevation = structureElevation
+        o.structureDirections = directions
         o.description = description.trimmingCharacters(in: .whitespaces)
         o.pointGroup = pointGroup.trimmingCharacters(in: .whitespaces)
         return o
@@ -63,8 +65,26 @@ struct StakeoutSheet: View {
                 Section("Offsets") {
                     NumberField(label: "Horizontal offset (\(unit))", value: $offset, format: "%.3f")
                     if offset > 0 {
-                        Picker("Side", selection: $side) { ForEach(StakeoutOptions.Side.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
-                        Toggle("Also stake the centreline", isOn: $includeCentreline)
+                        if src.contains(where: { !$0.isStructure }) {
+                            Picker("Side", selection: $side) { ForEach(StakeoutOptions.Side.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
+                        }
+                        Toggle(src.allSatisfy(\.isStructure) ? "Also stake the centre" : "Also stake the centreline", isOn: $includeCentreline)
+                    }
+                    if src.contains(where: \.isStructure) {
+                        LabeledContent("Structures") {
+                            HStack(spacing: 6) {
+                                ForEach(StakeoutOptions.Direction.allCases, id: \.self) { d in
+                                    Toggle(d.rawValue, isOn: Binding(get: { directions.contains(d) }, set: { on in if on { directions.insert(d) } else { directions.remove(d) } }))
+                                        .toggleStyle(.button).help(directionName(d))
+                                }
+                                Divider().frame(height: 16)
+                                Button("N–S") { directions = StakeoutOptions.Direction.northSouth }.help("North and south of each structure")
+                                Button("E–W") { directions = StakeoutOptions.Direction.eastWest }.help("East and west of each structure")
+                                Button("All") { directions = StakeoutOptions.Direction.all }.help("All four directions")
+                                Button("None") { directions = [] }.help("Centre only")
+                            }.controlSize(.small)
+                        }.disabled(offset <= 0).help("Offset points at the horizontal offset north, south, east and west of each structure (grid directions)")
+                        if offset <= 0 { Text("Set a horizontal offset to stake points around the structures.").font(.caption).foregroundStyle(.secondary) }
                     }
                     NumberField(label: "Vertical offset (\(unit))", value: $verticalOffset, format: "%.3f")
                 }
@@ -97,7 +117,7 @@ struct StakeoutSheet: View {
                 let sample = pv.first { !$0.points.isEmpty }!.points.prefix(3).map { "\($0.description) (\(f.string(for: $0.station)), Z \(String(format: "%.3f", $0.location.z)))" }
                 Text("e.g. " + sample.joined(separator: "; ")).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
-            Text("Centreline points go at the vertices and every interval with the object's elevation (a pipe run's invert) plus the vertical offset; offset points sit perpendicular at the same stations. The command-line equivalent is STAKEOUT (STK); the Stakeout Report lists what was created.").font(.caption).foregroundStyle(.secondary)
+            Text("Centreline points go at the vertices and every interval with the object's elevation (a pipe run's invert) plus the vertical offset; offset points sit perpendicular at the same stations. Structures stake their centre and, with an offset, points north/south/east/west of it (grid directions). The command-line equivalent is STAKEOUT (STK); the Stakeout Report lists what was created.").font(.caption).foregroundStyle(.secondary)
         }
         .frame(minWidth: 520)
         .onAppear {
@@ -105,6 +125,10 @@ struct StakeoutSheet: View {
             interval = document.project.linearUnit.isMetric ? 10 : 25
             if document.project.surfaces.isEmpty, elevation == 1 { elevation = 0 }
         }
+    }
+
+    private func directionName(_ d: StakeoutOptions.Direction) -> String {
+        switch d { case .north: return "North"; case .south: return "South"; case .east: return "East"; case .west: return "West" }
     }
 
     private func summary(_ src: [StakeoutSource]) -> String {
@@ -154,12 +178,12 @@ struct StakeoutReportSheet: View {
             }
             if let s = set {
                 let o = s.options
-                Text("\(s.created.formatted(date: .abbreviated, time: .shortened)) · interval \(o.interval.map { String(format: "%.2f", $0) } ?? "vertices only") · offset \(String(format: "%.2f", o.horizontalOffset)) \(o.makesOffsets ? o.side.rawValue.lowercased() : "") · vertical \(String(format: "%+.3f", o.verticalOffset)) · \(r.count) points" + (o.pointGroup.isEmpty ? "" : " · group \(o.pointGroup)")).font(.caption).foregroundStyle(.secondary)
+                Text("\(s.created.formatted(date: .abbreviated, time: .shortened)) · interval \(o.interval.map { String(format: "%.2f", $0) } ?? "vertices only") · offset \(String(format: "%.2f", o.horizontalOffset)) \(o.makesOffsets ? o.side.rawValue.lowercased() : "")\(o.makesStructureOffsets ? " · structures " + StakeoutOptions.Direction.allCases.filter { o.structureDirections.contains($0) }.map(\.rawValue).joined() : "") · vertical \(String(format: "%+.3f", o.verticalOffset)) · \(r.count) points" + (o.pointGroup.isEmpty ? "" : " · group \(o.pointGroup)")).font(.caption).foregroundStyle(.secondary)
             }
             Table(r) {
                 TableColumn("Point") { Text("\($0.number)").monospacedDigit() }.width(60)
-                TableColumn("Station") { row in Text(row.kind == .rim || row.kind == .sump ? "—" : f.string(for: row.station)).monospacedDigit() }.width(90)
-                TableColumn("Offset") { row in Text(row.offset == 0 ? "0.00" : String(format: "%@%.2f", row.offset < 0 ? "L" : "R", abs(row.offset))).monospacedDigit() }.width(70)
+                TableColumn("Station") { row in Text(row.kind.isStructure ? "—" : f.string(for: row.station)).monospacedDigit() }.width(90)
+                TableColumn("Offset") { row in Text(offsetText(row)).monospacedDigit() }.width(70)
                 TableColumn("Kind") { Text($0.kind.rawValue) }.width(60)
                 TableColumn("Northing") { Text($0.point.map { String(format: "%.3f", $0.northing) } ?? "deleted").monospacedDigit() }.width(110)
                 TableColumn("Easting") { Text($0.point.map { String(format: "%.3f", $0.easting) } ?? "").monospacedDigit() }.width(110)
@@ -180,10 +204,16 @@ struct StakeoutReportSheet: View {
         .frame(width: 900, height: 520)
     }
 
+    /// "L5.00" / "R5.00" along objects, "N5.00" etc. around structures.
+    private func offsetText(_ row: Row) -> String {
+        if let d = row.kind.direction { return String(format: "%@%.2f", d.rawValue, abs(row.offset)) }
+        return row.offset == 0 ? "0.00" : String(format: "%@%.2f", row.offset < 0 ? "L" : "R", abs(row.offset))
+    }
+
     private func csv(_ rows: [Row], f: StationFormatter, unit: String) -> String {
         var s = "Point,Station,Offset,Kind,Northing,Easting,Elevation (\(unit)),Description\n"
         for r in rows {
-            s += "\(r.number),\(f.string(for: r.station)),\(String(format: "%.3f", r.offset)),\(r.kind.rawValue),\(r.point.map { String(format: "%.3f", $0.northing) } ?? ""),\(r.point.map { String(format: "%.3f", $0.easting) } ?? ""),\(r.point.map { String(format: "%.3f", $0.elevation) } ?? ""),\"\(r.point?.displayDescription ?? "")\"\n"
+            s += "\(r.number),\(r.kind.isStructure ? "" : f.string(for: r.station)),\(offsetText(r)),\(r.kind.rawValue),\(r.point.map { String(format: "%.3f", $0.northing) } ?? ""),\(r.point.map { String(format: "%.3f", $0.easting) } ?? ""),\(r.point.map { String(format: "%.3f", $0.elevation) } ?? ""),\"\(r.point?.displayDescription ?? "")\"\n"
         }
         return s
     }

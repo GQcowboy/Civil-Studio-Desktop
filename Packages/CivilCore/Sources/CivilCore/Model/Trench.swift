@@ -13,18 +13,24 @@ public struct TrenchLayer: Hashable, Codable, Sendable {
     /// Side slope of the trench wall through this layer, horizontal per 1
     /// vertical; 0 = vertical walls.
     public var sideSlope: Double
-    /// Cost per unit volume (drawing units cubed), for the materials report.
+    /// Cost per reporting volume unit (cubic yard in foot drawings, cubic
+    /// metre in metric ones), for the materials report.
     public var unitCost: Double?
+    /// Unit weight in tons per reporting volume unit (short tons per cubic
+    /// yard in foot drawings, tonnes per cubic metre in metric ones), for the
+    /// tonnage in the materials report; nil = not reported.
+    public var unitWeight: Double?
 
-    public init(name: String, material: String, grade: String = "", sideSlope: Double = 0, unitCost: Double? = nil) {
+    public init(name: String, material: String, grade: String = "", sideSlope: Double = 0, unitCost: Double? = nil, unitWeight: Double? = nil) {
         self.name = name
         self.material = material
         self.grade = grade
         self.sideSlope = sideSlope
         self.unitCost = unitCost
+        self.unitWeight = unitWeight
     }
 
-    private enum CodingKeys: String, CodingKey { case name, material, grade, sideSlope, unitCost }
+    private enum CodingKeys: String, CodingKey { case name, material, grade, sideSlope, unitCost, unitWeight }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -33,6 +39,7 @@ public struct TrenchLayer: Hashable, Codable, Sendable {
         grade = try c.decodeIfPresent(String.self, forKey: .grade) ?? ""
         sideSlope = try c.decodeIfPresent(Double.self, forKey: .sideSlope) ?? 0
         unitCost = try c.decodeIfPresent(Double.self, forKey: .unitCost)
+        unitWeight = try c.decodeIfPresent(Double.self, forKey: .unitWeight)
     }
 
     /// "Crushed stone #57" / "Sand".
@@ -83,10 +90,10 @@ public struct TrenchTemplate: Hashable, Codable, Sendable {
             name: "Trench",
             clearance: metric ? 0.3 : 1,
             beddingDepth: metric ? 0.15 : 0.5,
-            bedding: TrenchLayer(name: "Bedding", material: "Crushed stone", grade: "#57"),
+            bedding: TrenchLayer(name: "Bedding", material: "Crushed stone", grade: "#57", unitWeight: MaterialWeight.stock(metric: metric)[0].weight),
             pipeZoneCover: metric ? 0.3 : 1,
-            pipeZone: TrenchLayer(name: "Pipe zone", material: "Sand", grade: "Class I"),
-            backfill: TrenchLayer(name: "Backfill", material: "Native backfill", grade: "95% compaction"),
+            pipeZone: TrenchLayer(name: "Pipe zone", material: "Sand", grade: "Class I", unitWeight: MaterialWeight.stock(metric: metric)[1].weight),
+            backfill: TrenchLayer(name: "Backfill", material: "Native backfill", grade: "95% compaction", unitWeight: MaterialWeight.stock(metric: metric)[2].weight),
             structureClearance: metric ? 0.3 : 1,
             stationInterval: metric ? 5 : 10
         )
@@ -108,5 +115,43 @@ public struct TrenchTemplate: Hashable, Codable, Sendable {
         backfill = try c.decodeIfPresent(TrenchLayer.self, forKey: .backfill) ?? stock.backfill
         structureClearance = try c.decodeIfPresent(Double.self, forKey: .structureClearance) ?? stock.structureClearance
         stationInterval = try c.decodeIfPresent(Double.self, forKey: .stationInterval) ?? stock.stationInterval
+    }
+}
+
+// MARK: - Material weights
+
+/// A common material unit weight (tons per cubic yard in foot drawings,
+/// tonnes per cubic metre in metric ones) a user can pick for a trench layer
+/// instead of typing it. The app keeps the user's own list; `stock` is the
+/// starting set.
+public struct MaterialWeight: Identifiable, Hashable, Codable, Sendable {
+    public var id: UUID
+    public var name: String
+    /// Tons per cubic yard (`metric == false`) or tonnes per cubic metre.
+    public var weight: Double
+
+    public init(id: UUID = UUID(), name: String, weight: Double) {
+        self.id = id
+        self.name = name
+        self.weight = weight
+    }
+
+    /// Typical in-place unit weights; the first three match the stock
+    /// template's bedding, pipe zone and backfill.
+    public static func stock(metric: Bool) -> [MaterialWeight] {
+        let pairs: [(String, Double, Double)] = [   // (name, t/yd³, t/m³)
+            ("Crushed stone #57", 1.40, 1.66),
+            ("Sand", 1.35, 1.60),
+            ("Native soil, compacted", 1.50, 1.78),
+            ("Gravel", 1.40, 1.66),
+            ("Pea gravel", 1.35, 1.60),
+            ("Topsoil", 1.10, 1.30),
+            ("Clay, compacted", 1.55, 1.84),
+            ("Rip rap", 1.35, 1.60),
+            ("Flowable fill", 1.85, 2.20),
+            ("Asphalt", 1.95, 2.32),
+            ("Concrete", 2.00, 2.40),
+        ]
+        return pairs.map { MaterialWeight(id: PipeNetwork.stableID("material-weight|\($0.0)"), name: $0.0, weight: metric ? $0.2 : $0.1) }
     }
 }

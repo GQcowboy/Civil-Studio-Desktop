@@ -1,0 +1,41 @@
+# 3D zoom demo (feet): zoom to extents, then roll the wheel 4 notches at a time onto the first COGO point
+# until the camera reaches its floor; the log shows the distance falling from hundreds of feet to thousandths.
+@zoom
+@wait
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@wheel3d 4,point
+@click3d point

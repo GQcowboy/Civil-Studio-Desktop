@@ -12,8 +12,8 @@ private func pickedCloudID(_ ctx: CommandContext) -> UUID? {
 
 /// POINTCLOUDFILTER: All / Ground / Nonground / Show classes / Hide classes / List.
 final class PointCloudFilterCommand: CadCommand {
-    static let names = ["POINTCLOUDFILTER", "PCFILTER", "POINTCLOUDSHOW"]
-    static let title = "Point Cloud Filter"
+    static let names = ["-POINTCLOUDFILTER", "-PCFILTER", "-POINTCLOUDSHOW"]
+    static let title = "Point Cloud Filter (command line)"
     static let help = "Shows all points, ground only, non-ground only, or a chosen set of classification codes"
     private enum Stage { case select, option, show, hide }
     private var stage = Stage.select

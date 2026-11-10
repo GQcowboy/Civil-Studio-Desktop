@@ -1,0 +1,24 @@
+# Staying in Select Points (same setup as the other point-selection demos): the command runs once; a 3D window
+# selects, X (what the Delete key sends) deletes, a plan window selects, L moves the points to layer Trees, and the
+# prompt comes back every time until Return or Escape leaves.
+@zoom
+@wait
+@wait
+@wait
+@wait
+@wait
+@wait
+POINTCLOUDSELECT
+@pcselect3d 0.40,0.30,0.55,0.50
+@wait
+@wait
+X
+@wait
+@wait
+@pcselect -900,700,-720,1000
+L
+Trees
+@wait
+@pcselect3d 0.30,0.55,0.45,0.75
+POINTCLOUDDELETEPOINTS
+@wait

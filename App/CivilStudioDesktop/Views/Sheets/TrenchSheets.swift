@@ -18,7 +18,11 @@ struct TrenchTemplateSheet: View {
     @State private var beddingCost = 0.0
     @State private var pipeZoneCost = 0.0
     @State private var backfillCost = 0.0
+    @State private var beddingWeight = 0.0
+    @State private var pipeZoneWeight = 0.0
+    @State private var backfillWeight = 0.0
     @State private var loaded = false
+    @ObservedObject private var weights = MaterialWeightLibrary.shared
 
     private var network: PipeNetwork? { document.pipeNetwork(networkID) }
     private var pipeType: PipeType? {
@@ -28,6 +32,7 @@ struct TrenchTemplateSheet: View {
 
     var body: some View {
         let unit = document.project.linearUnit.abbreviation
+        let q = QuantityUnits(document.project.linearUnit)
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Trench Template").font(.headline)
@@ -44,13 +49,13 @@ struct TrenchTemplateSheet: View {
                         NumberField(label: "Structure clearance (\(unit))", value: $template.structureClearance, format: "%.3f")
                         NumberField(label: "Section interval (\(unit))", value: $template.stationInterval, format: "%.2f")
                     } header: { Text("Trench").fontWeight(.semibold).padding(.top, 6) }
-                    layerSection("Bedding (below the pipe)", layer: $template.bedding, cost: $beddingCost, unit: unit) {
+                    layerSection("Bedding (below the pipe)", layer: $template.bedding, cost: $beddingCost, weight: $beddingWeight, unit: unit, q: q) {
                         NumberField(label: "Depth below pipe (\(unit))", value: $template.beddingDepth, format: "%.3f")
                     }
-                    layerSection("Pipe zone (around the pipe)", layer: $template.pipeZone, cost: $pipeZoneCost, unit: unit) {
+                    layerSection("Pipe zone (around the pipe)", layer: $template.pipeZone, cost: $pipeZoneCost, weight: $pipeZoneWeight, unit: unit, q: q) {
                         NumberField(label: "Cover above crown (\(unit))", value: $template.pipeZoneCover, format: "%.3f")
                     }
-                    layerSection("Backfill (to the surface)", layer: $template.backfill, cost: $backfillCost, unit: unit) { EmptyView() }
+                    layerSection("Backfill (to the surface)", layer: $template.backfill, cost: $backfillCost, weight: $backfillWeight, unit: unit, q: q) { EmptyView() }
                 }
                 .formStyle(.columns)
                 .frame(width: 450)
@@ -65,11 +70,11 @@ struct TrenchTemplateSheet: View {
                         let ground = commands.trenchGround(for: n)
                         Text("Ground: \(ground?.name ?? "no surface — backfill is not computed"). Surfaces: \(TrenchBuilder.surfaceNames(network: n.name).bottom), Bedding Top, Pipe Zone Top (rebuilt in place).").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
-                    Text("Width = pipe outside diameter + clearance each side; each layer's walls follow its side slope (0 = vertical). Structures get a box of their footprint + clearance from the sump − bedding depth up to grade. Quantities use the section at every vertex and interval, average end area against the ground (pipe volume subtracted from the pipe zone).").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text("Width = pipe outside diameter + clearance each side; each layer's walls follow its side slope (0 = vertical). Structures get a box of their footprint + clearance from the sump − bedding depth up to grade. Quantities use the section at every vertex and interval, average end area against the ground (pipe volume subtracted from the pipe zone), reported in \(q.volumeLabel) and \(q.weightLabel) from each layer's unit weight.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             HStack {
-                Button("Reset to Stock") { template = .stock(metric: document.project.linearUnit.isMetric); beddingCost = 0; pipeZoneCost = 0; backfillCost = 0 }
+                Button("Reset to Stock") { template = .stock(metric: document.project.linearUnit.isMetric); beddingCost = 0; pipeZoneCost = 0; backfillCost = 0; beddingWeight = template.bedding.unitWeight ?? 0; pipeZoneWeight = template.pipeZone.unitWeight ?? 0; backfillWeight = template.backfill.unitWeight ?? 0 }
                 Button("Materials Report…") { save(); let id = networkID; dismiss(); DispatchQueue.main.async { commands.present(.trenchMaterials(id)) } }.disabled(networkID == nil)
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -87,14 +92,40 @@ struct TrenchTemplateSheet: View {
         }
     }
 
-    @ViewBuilder private func layerSection<Extra: View>(_ title: String, layer: Binding<TrenchLayer>, cost: Binding<Double>, unit: String, @ViewBuilder extra: () -> Extra) -> some View {
+    @ViewBuilder private func layerSection<Extra: View>(_ title: String, layer: Binding<TrenchLayer>, cost: Binding<Double>, weight: Binding<Double>, unit: String, q: QuantityUnits, @ViewBuilder extra: () -> Extra) -> some View {
         Section {
             extra()
             TextField("Material", text: layer.material)
             TextField("Grade / spec", text: layer.grade, prompt: Text("e.g. #57, Class I, 95% compaction"))
             NumberField(label: "Side slope (H per 1 V, 0 = vertical)", value: layer.sideSlope, format: "%.2f")
-            NumberField(label: "Unit cost per \(unit)³ (0 = none)", value: cost, format: "%.2f")
+            HStack(spacing: 6) {
+                NumberField(label: "Unit weight (\(q.densityLabel), 0 = no tonnage)", value: weight, format: "%.2f")
+                weightMenu(layer: layer, weight: weight, q: q)
+            }
+            NumberField(label: "Unit cost per \(q.volumeLabel) (0 = none)", value: cost, format: "%.2f")
         } header: { Text(title).fontWeight(.semibold).padding(.top, 6) }
+    }
+
+    /// The user's common material weights: pick one to fill the field, save the
+    /// current value under the layer's material, or remove entries.
+    private func weightMenu(layer: Binding<TrenchLayer>, weight: Binding<Double>, q: QuantityUnits) -> some View {
+        let metric = document.project.linearUnit.isMetric
+        let list = weights.weights(metric: metric)
+        let label = layer.wrappedValue.label.trimmingCharacters(in: .whitespaces)
+        return Menu {
+            ForEach(list) { w in
+                Button(String(format: "%@ — %.2f %@", w.name, w.weight, q.densityLabel)) { weight.wrappedValue = w.weight }
+            }
+            Divider()
+            Button(String(format: "Save %.2f %@ as “%@”", weight.wrappedValue, q.densityLabel, label.isEmpty ? "Material" : label)) {
+                weights.save(name: label.isEmpty ? "Material" : label, weight: weight.wrappedValue, metric: metric)
+            }.disabled(weight.wrappedValue <= 0)
+            if !list.isEmpty {
+                Menu("Remove") { ForEach(list) { w in Button(w.name) { weights.remove(w.id, metric: metric) } } }
+            }
+            Button("Reset List to Stock") { weights.resetToStock(metric: metric) }
+        } label: { Text("Common") }
+        .menuStyle(.borderlessButton).fixedSize().help("Common material unit weights (saved across drawings)")
     }
 
     private func load() {
@@ -103,6 +134,9 @@ struct TrenchTemplateSheet: View {
         beddingCost = template.bedding.unitCost ?? 0
         pipeZoneCost = template.pipeZone.unitCost ?? 0
         backfillCost = template.backfill.unitCost ?? 0
+        beddingWeight = template.bedding.unitWeight ?? 0
+        pipeZoneWeight = template.pipeZone.unitWeight ?? 0
+        backfillWeight = template.backfill.unitWeight ?? 0
     }
 
     private func save() {
@@ -111,6 +145,9 @@ struct TrenchTemplateSheet: View {
         t.bedding.unitCost = beddingCost > 0 ? beddingCost : nil
         t.pipeZone.unitCost = pipeZoneCost > 0 ? pipeZoneCost : nil
         t.backfill.unitCost = backfillCost > 0 ? backfillCost : nil
+        t.bedding.unitWeight = beddingWeight > 0 ? beddingWeight : nil
+        t.pipeZone.unitWeight = pipeZoneWeight > 0 ? pipeZoneWeight : nil
+        t.backfill.unitWeight = backfillWeight > 0 ? backfillWeight : nil
         t.clearance = max(t.clearance, 0); t.beddingDepth = max(t.beddingDepth, 0); t.pipeZoneCover = max(t.pipeZoneCover, 0)
         t.bedding.sideSlope = max(t.bedding.sideSlope, 0); t.pipeZone.sideSlope = max(t.pipeZone.sideSlope, 0); t.backfill.sideSlope = max(t.backfill.sideSlope, 0)
         commands.setTrenchTemplate(networkID: id, template: t)
@@ -193,6 +230,8 @@ struct TrenchMaterialsSheet: View {
 
     var body: some View {
         let unit = document.project.linearUnit.abbreviation
+        let q = QuantityUnits(document.project.linearUnit)
+        let v = q.volumeLabel
         let m = model
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -213,10 +252,10 @@ struct TrenchMaterialsSheet: View {
                     TableColumn("Pipe type") { Text($0.typeName) }.width(150)
                     TableColumn("Length (\(unit))") { Text(fmt($0.length)).monospacedDigit() }.width(80)
                     TableColumn("Sections") { Text("\($0.sections.count)").monospacedDigit() }.width(56)
-                    TableColumn("Bedding (\(unit)³)") { Text(fmt($0.volumes.bedding)).monospacedDigit() }.width(90)
-                    TableColumn("Pipe zone (\(unit)³)") { Text(fmt($0.volumes.pipeZone)).monospacedDigit() }.width(95)
-                    TableColumn("Backfill (\(unit)³)") { Text(fmt($0.volumes.backfill)).monospacedDigit() }.width(90)
-                    TableColumn("Excavation (\(unit)³)") { Text(fmt($0.volumes.excavation)).monospacedDigit() }.width(100)
+                    TableColumn("Bedding (\(v))") { Text(fmt(q.volume($0.volumes.bedding))).monospacedDigit() }.width(90)
+                    TableColumn("Pipe zone (\(v))") { Text(fmt(q.volume($0.volumes.pipeZone))).monospacedDigit() }.width(95)
+                    TableColumn("Backfill (\(v))") { Text(fmt(q.volume($0.volumes.backfill))).monospacedDigit() }.width(90)
+                    TableColumn("Excavation (\(v))") { Text(fmt(q.volume($0.volumes.excavation))).monospacedDigit() }.width(100)
                 }.frame(height: 130)
                 Text("Structures").font(.subheadline).fontWeight(.semibold)
                 Table(m.structures) {
@@ -224,18 +263,35 @@ struct TrenchMaterialsSheet: View {
                     TableColumn("Type") { Text($0.typeName) }.width(170)
                     TableColumn("Box (\(unit)²)") { Text(fmt($0.boxArea)).monospacedDigit() }.width(90)
                     TableColumn("Depth (\(unit))") { Text(fmt($0.gradeZ - $0.bottomZ)).monospacedDigit() }.width(80)
-                    TableColumn("Bedding (\(unit)³)") { Text(fmt($0.volumes.bedding)).monospacedDigit() }.width(100)
-                    TableColumn("Backfill (\(unit)³)") { Text(fmt($0.volumes.backfill)).monospacedDigit() }.width(100)
-                    TableColumn("Excavation (\(unit)³)") { Text(fmt($0.volumes.excavation)).monospacedDigit() }.width(110)
+                    TableColumn("Bedding (\(v))") { Text(fmt(q.volume($0.volumes.bedding))).monospacedDigit() }.width(100)
+                    TableColumn("Backfill (\(v))") { Text(fmt(q.volume($0.volumes.backfill))).monospacedDigit() }.width(100)
+                    TableColumn("Excavation (\(v))") { Text(fmt(q.volume($0.volumes.excavation))).monospacedDigit() }.width(110)
                 }.frame(height: 100)
                 Text("Materials").font(.subheadline).fontWeight(.semibold)
                 Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 3) {
-                    GridRow { Text("Layer"); Text("Material"); Text("Grade"); Text("Volume (\(unit)³)"); Text("Cost") }.font(.caption).foregroundStyle(.secondary)
+                    GridRow { Text("Layer"); Text("Material"); Text("Grade"); Text("Volume (\(v))"); Text("Unit weight (\(q.densityLabel))"); Text("Weight (\(q.weightLabel))"); Text("Unit cost"); Text("Cost") }.font(.caption).foregroundStyle(.secondary)
                     ForEach(m.materials) { mt in
-                        GridRow { Text(mt.layer.name); Text(mt.layer.material); Text(mt.layer.grade); Text(fmt(mt.volume)).monospacedDigit(); Text(mt.cost.map { fmt($0) } ?? "—").monospacedDigit() }
+                        GridRow {
+                            Text(mt.layer.name); Text(mt.layer.material); Text(mt.layer.grade)
+                            Text(fmt(mt.reportVolume(q))).monospacedDigit()
+                            Text(mt.layer.unitWeight.map { fmt($0) } ?? "—").monospacedDigit()
+                            Text(mt.tons(q).map { fmt($0) } ?? "—").monospacedDigit()
+                            Text(mt.layer.unitCost.map { fmt($0) } ?? "—").monospacedDigit()
+                            Text(mt.cost(q).map { fmt($0) } ?? "—").monospacedDigit()
+                        }
                     }
-                    GridRow { Text("Total excavation").fontWeight(.semibold); Text(""); Text(""); Text(fmt(m.totals.excavation)).monospacedDigit().fontWeight(.semibold); Text(m.totalCost.map { fmt($0) } ?? "—").monospacedDigit() }
+                    GridRow {
+                        Text("Total excavation").fontWeight(.semibold); Text(""); Text("")
+                        Text(fmt(q.volume(m.totals.excavation))).monospacedDigit().fontWeight(.semibold)
+                        Text("")
+                        Text(m.totalTons(q).map { fmt($0) } ?? "—").monospacedDigit().fontWeight(.semibold)
+                        Text("")
+                        Text(m.totalCost(q).map { fmt($0) } ?? "—").monospacedDigit().fontWeight(.semibold)
+                    }
                 }.font(.system(size: 11, design: .monospaced))
+                if m.materials.contains(where: { $0.layer.unitWeight == nil }) {
+                    Text("Weights need a unit weight per layer (Trench Template ▸ Unit weight, or pick a common material).").font(.caption).foregroundStyle(.secondary)
+                }
                 ForEach(m.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
             } else {
                 Text("No pipe networks.").foregroundStyle(.secondary)

@@ -69,8 +69,26 @@ forward = in whatever the system's natural-scrolling setting; a two-finger
 trackpad (or Magic Mouse) scroll pans, pinch zooms, and ⌘-scroll zooms for
 one gesture (View ▸ Navigation ▸ Trackpad scroll can make the swipe zoom
 instead). The 3D model view follows the same rules and zooms toward the point
-under the cursor; middle-drag pans,
-Shift+middle-drag (or a plain drag) orbits, ⌥-drag pans. The OSNAP button in the status bar opens the running
+under the cursor, whether that is a surface, a pipe, a line or a single COGO
+point, right down to a thousandth of a unit (the clip planes follow the
+camera, so nothing vanishes close up); middle-drag pans,
+Shift+middle-drag (or a plain drag) orbits, ⌥-drag pans. **Selection works in
+3D for every object**: a click picks pipes, structures, surfaces (ground,
+corridor, grading and trench surfaces), lines, polylines, alignments,
+superlines, parcels, corridor and grading lines, COGO points, external
+references and point clouds, ⇧-click adds and removes, a click on nothing
+clears; the pick feeds a running command's object or point prompt the same
+way, Return/Space/Escape/Delete and typed input go to the command line, and
+right-click gives Repeat, Isolate, Erase/Move/Copy/Rotate/List, Stakeout,
+Trench Template, Zoom to Selection and Zoom Extents. Solids and surfaces are
+found with SceneKit's hit test, lines and points in screen space within the
+pick aperture (lines draped on the ground win over the ground, a solid under
+the cursor wins unless a line or point is right there), and selected objects
+turn blue without rebuilding the scene (`docs/screenshots/select3d-model.png`,
+`docs/scripts/select3d-demo.txt`; `zoom3d-model.png` is the wheel parked a few
+thousandths of a foot from a COGO point, `zoom3d-cloud-model.png` the same inside a
+point cloud, where the wheel dollies onto the nearest actual point under the
+cursor rather than the cloud's extent box). The OSNAP button in the status bar opens the running
 snap-mode menu, and Shift+right-click in the drawing pops up the object snap
 override menu for a one-shot snap on the next point. Measure (MEASUREGEOM,
 alias MEA; Analyze ▸ Inquiry) measures distances along a
@@ -100,7 +118,8 @@ View ▸ Appearance (or the View menu) switches the window chrome between
 System, Light and Dark, and the model-space background between Dark, Light
 and Follow appearance. On a light background ACI colour 7 draws black and
 the pure yellow/cyan are darkened, as AutoCAD does. The choice is remembered
-in user defaults.
+in user defaults and applied again when the app launches; the theme a
+headless capture forces with `CIVILSTUDIO_SNAPSHOT_THEME` is never saved.
 
 ## Installer
 
@@ -362,7 +381,8 @@ Point Cloud Manager (`POINTCLOUDMANAGER`) lists clouds with status, unload/
 reload, detach and the budget; **Style** (`POINTCLOUDSTYLE`) colours by scan
 colour, intensity, elevation ramp, classification (ASPRS codes with Civil
 3D-like colours, classes can be hidden) or a single colour, sets point size,
-lighting and density (`POINTCLOUDDENSITY`); **Crop** (`POINTCLOUDCROP`)
+lighting and density (the Point Cloud Classes panel, or `-POINTCLOUDDENSITY`
+on the command line); **Crop** (`POINTCLOUDCROP`)
 applies rectangular, polygonal or circular boundaries (invert, on/off) and
 **Uncrop** removes them. A cloud is one selectable object: it selects by its
 nearest point, MOVE/ROTATE/SCALE change its placement, Node/Nearest snaps
@@ -421,8 +441,9 @@ without classification can be coloured and surfaced by class afterwards.
 **Filtering by class** (Civil 3D filters a cloud by classification): the
 Point Cloud ▸ Display panel's **Show All / Ground Only / Non-ground** buttons,
 the right-click Point Cloud submenu, the Toolspace node, the properties
-panel's *Show* picker and `POINTCLOUDFILTER` (All / Ground / Nonground / Show
-classes / Hide classes / List) set which classes a cloud draws; the style
+panel's *Show* picker, the Point Cloud Classes panel and, on the command
+line, `-POINTCLOUDFILTER` (All / Ground / Nonground / Show classes / Hide
+classes / List) set which classes a cloud draws; the style
 sheet's class table is the custom set. Ground is ASPRS class 2, so after
 Classify Ground the three buttons show everything, the terrain or the
 left-overs (trees, buildings, cars). The filter is honoured everywhere the
@@ -440,6 +461,59 @@ file is never rewritten; later regions win where they overlap, and the
 properties panel lists them with their class, an enable toggle and delete.
 Export and Classify Ground bake the regions into the new file (Classify
 Ground then clears them, since the file now carries the classes).
+
+**Selecting pieces of a cloud** (`POINTCLOUDSELECT` / `PCSELECT`, Point
+Cloud ▸ Select Points, the right-click Select Points…; ReCap's window and
+fence selection, which Civil 3D lacks). In the plan view drag a window or
+click the corners of a polygon (Return, double-click or right-click finishes,
+Backspace undoes a corner); in the 3D model view do the same on screen, and
+the selection is everything the eye sees through the shape, a pyramid that
+reaches through the cloud. Each shape adds to the selection, ⇧ (or the
+Remove option) takes away, Clear starts over, and the selected points draw
+tinted blue in both views with their plan outlines dashed orange. The tool
+stays running after every action, so you can keep windowing and deleting
+(the Delete key deletes the selected points while it runs; Delete, Keep,
+Layer, Split and classiFy are its options too) until Return or Escape leaves
+it. The selection is a `PointCloudVolume`: convex pieces of half-spaces (vertical
+prisms, optionally between two elevations, or view pyramids; concave shapes
+are split into triangles) that the Metal pass tests per point, so even a
+70-million-point cloud answers at once. The Selected Points panel then acts
+on it: **Delete Points** (`POINTCLOUDDELETEPOINTS`, also the Delete key when
+nothing else is selected) and **Keep Only** (`POINTCLOUDKEEPPOINTS`) add a
+volume crop to each touched cloud, so Uncrop or the properties panel brings
+the points back; **To Layer** (`POINTCLOUDPOINTSTOLAYER`) and **Split to
+Cloud** (`POINTCLOUDSPLITPOINTS`) make a new point cloud over the same file
+that keeps only the piece, on the layer you name or with the name you give,
+while the original loses it, so the piece can be styled, hidden by layer,
+exported or detached on its own; **Classify** (`POINTCLOUDCLASSIFYSELECTION`)
+adds a volume classification region. The log counts the loaded points inside
+the selection as it grows (`docs/screenshots/pointcloud-select-plan.png`,
+`pointcloud-select-3d.png`, `pointcloud-select-actions.png`;
+`docs/scripts/pointcloud-select-plan-demo.txt`, `pointcloud-select-3d-demo.txt`,
+`pointcloud-select-stay-demo.txt`).
+
+**Point Cloud Classes panel** (`POINTCLOUDCLASSES`; Point Cloud ▸ Display ▸
+Classes… and Density, `POINTCLOUDFILTER` and `POINTCLOUDDENSITY` open it too;
+the classification layers of Trimble RealWorks). A floating panel that stays
+over the drawing and can be dragged anywhere, so you select points in the
+plan or 3D view while it is open; it only takes the keyboard when you click
+one of its text fields, so Delete, Return and Escape keep reaching the
+selection tool. It sets, for one cloud or all of them, the colour mode, the
+density and the point size, and lists the classes in use (the drawing's own
+first, then those found in the file or given points; *All classes* lists
+every standard class). Each row has an eye to show or hide the class
+(⌥-click shows only that class), a colour chip, and a ⊕ button that adds the
+selected points to the class. **New class** creates a class of your own (a LAS
+user code from 64 with a name and colour, stored in the drawing and shared by
+every cloud; `POINTCLOUDNEWCLASS` on the command line), and *From Selection*
+creates it and puts the selected points in it in one step. User classes
+filter, colour, section and export exactly like the ASPRS ones; right-click
+renames or deletes them. The Selected Points box starts a window or polygon
+selection, clears it or deletes the points, and Regions lists every region
+made, with an enable toggle and a delete button
+(`docs/screenshots/pointcloud-classes-panel.png`,
+`pointcloud-classes-panel-3d.png`; `docs/scripts/pointcloud-classes-demo.txt`
+with `CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClasses`).
 
 **Draw order** (`DRAWORDER` / `DR`, Modify ▸ Bring to Front / Send to Back,
 the right-click Draw Order submenu): Front, Back, Above objects and Under
@@ -534,8 +608,8 @@ BIM tools arrive as runs, pipe types and structure parts in the catalogs.
 
 ## Stakeout, trench templates and the Reports tab
 
-**Stakeout** (Survey ▸ Points ▸ Stakeout, Reports ▸ Survey, the Civil menu,
-the plan context menu, `STAKEOUT` / `STK`) is Points from Objects with the
+**Stakeout** (Survey ▸ Points ▸ Stakeout, the Civil menu, the plan and 3D
+context menus, `STAKEOUT` / `STK`) is Points from Objects with the
 stakeout modal of the web version: select lines, polylines, superlines,
 alignments, pipe runs and structures, then choose the station **interval**
 (points also at vertices and alignment geometry points), a **horizontal
@@ -544,8 +618,12 @@ staked too, a **vertical offset**, the **elevation source** (the object's own
 elevation — a pipe run's invert, a superline's vertex elevation — or a surface,
 or a fixed value), the description prefix and the point group. Centreline
 points get `STK 1+25.00`, offset points `STK 1+25.00 L5.00` / `R5.00`;
-structures stake their **rim**, **sump** or both (`STK MH - (1) RIM`). The
-sheet shows a live count and sample descriptions. Every stakeout is recorded
+structures stake their **rim**, **sump** or both (`STK MH - (1) RIM`) and,
+with a horizontal offset, points **north, south, east and west** of the
+centre in grid directions — the N/S/E/W toggles with N–S, E–W, All and None
+shortcuts, so a manhole can be staked on both contrary sides or all around
+(`STK MH - (1) RIM N5.00`). The sheet shows a live count and sample
+descriptions. Every stakeout is recorded
 (`Project.stakeoutSets`) so the **Stakeout Report** (Reports ▸ Survey,
 `STAKEOUTREPORT`) lists its points with station, offset, kind, N/E/Z and
 description, with CSV copy/save.
@@ -555,7 +633,12 @@ menu, `TRENCHTEMPLATE` / `TRENCH`) is the trench cross-section applied along
 every run of a pipe network: **bedding** below the pipe (depth), the **pipe
 zone** around and over it (cover above the crown) and **backfill** up to the
 existing surface, each with a material, a grade/spec, a side slope (0 =
-vertical) and an optional unit cost; the trench is the pipe's outside
+vertical), a **unit weight** (short tons per cubic yard in foot drawings,
+tonnes per cubic metre in metric ones — typed, or picked from the **Common**
+menu of material weights, which starts with crushed stone, sand, native soil,
+gravel, topsoil, rip rap, flowable fill, asphalt and concrete and keeps the
+weights you save under a material's name across drawings) and an optional
+unit cost per cubic yard / cubic metre; the trench is the pipe's outside
 diameter plus a clearance each side, structures get an excavation box
 (footprint plus clearance, from the sump minus the bedding depth up to grade).
 A live cross-section preview draws the layers around the network's pipe.
@@ -571,14 +654,15 @@ quantities from the template: at every run vertex and section interval the
 template section is cut against the ground surface (the network's reference
 surface, else the first surface) and the end areas are integrated by average
 end area between stations, skipping the structure boxes; the pipe's own
-volume is subtracted from the pipe zone. Per run (bedding, pipe zone,
+volume is subtracted from the pipe zone. Volumes are reported in **cubic
+yards** (foot drawings) or cubic metres: per run (bedding, pipe zone,
 backfill, excavation), per structure (box area, depth, bedding, backfill,
-excavation) and totals by material with cost, with CSV copy/save and a Build
-Surfaces button.
+excavation) and totals by material with the unit weight, the **weight in
+tons** and the cost, with CSV copy/save and a Build Surfaces button.
 
 The **Reports** ribbon tab now holds every report: Takeoff and Trench
 Materials, Volumes Dashboard and Compute Materials, Alignment Report and
-Parcel Report, Stakeout Report and Stakeout. They left the Analyze and Design
+Parcel Report, Stakeout Report (Stakeout itself lives on the Survey tab). They left the Analyze and Design
 tabs (Analyze keeps the catalogs, inquiry and surface properties) and the
 Reports menu lists the same items. Verified headlessly with
 `docs/scripts/stakeout-trench-demo.txt` (`docs/screenshots/stakeout-plan.png`,
@@ -592,7 +676,7 @@ Data, Create Design, Profile & Section Views), **Design** (Surfaces,
 Alignments & Profiles, Corridors, Sites, Pipe Networks), **Survey** (Points
 with Stakeout, COGO, Feature Codes, Surfaces), **CAD** (Draw, Modify, Layers,
 Drafting), **Insert** (Block, Reference, PDF, Import, Location), **Point
-Cloud** (Point Cloud, Display, Crop, Extract, Ground), **Modify** (Edit
+Cloud** (Point Cloud, Display, Crop, Select Points, Selected Points, Extract, Ground), **Modify** (Edit
 Elevations, Edit Geometry, Ground Data, Design), **Analyze** (Inquiry,
 Surfaces, Pipe Networks), **Reports** (Pipe Networks, Volumes and Materials,
 Design, Survey), **View** (Display, Model Viewports, Navigation, Visibility,
@@ -613,9 +697,9 @@ document path; it renders the window (compositing the SceneKit view) to the
 PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
 first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@zoom` zooms to the drawing's extents with nothing selected; `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
-`@wheel3d` does the same in the 3D model view; `@surface name` creates a surface from the
+`@wheel3d` does the same in the 3D model view (`@wheel3d n,fx,fy` or `@wheel3d n,point` dollies about that spot or object and logs what it anchored on, as in `docs/scripts/zoom3d-demo.txt` and `zoom3d-cloud-demo.txt`); `@surface name` creates a surface from the
 selection; `@cs CODE` ties the drawing to a catalog coordinate system (e.g. `CO83-C`), `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
-(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`, `exportPointCloud`, `classifyPointCloud`; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud, `CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=tolerance` then classifies the cloud's ground against it, and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment; `@stakeout interval,offset[,vertical]` stakes the selection and `@trench [interval]` saves the stock trench template on the first network and builds its surfaces); `@wait` lets the UI render before the
+(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`, `exportPointCloud`, `classifyPointCloud`; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud, `CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=tolerance` then classifies the cloud's ground against it, and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment; `@stakeout interval,offset[,vertical[,NSEW]]` stakes the selection (the letters are the structure offset directions) and `@trench [interval]` saves the stock trench template on the first network and builds its surfaces; `@click3d fx,fy[,shift]` clicks the 3D view at a fraction of its size and `@click3d pipe|structure|surface|point|entity|alignment|superline[,shift]` clicks where that object projects, logging what was picked; `@pcselect x1,y1,x2,y2[,remove]` adds a plan window to the point cloud selection (`CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClasses` opens the floating classes panel, which the capture draws over the window) and `@pcselect3d fx1,fy1,fx2,fy2[,remove]` a window of the 3D view, logging the loaded points inside); `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a
 value, `@describe` logs the selected object)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so

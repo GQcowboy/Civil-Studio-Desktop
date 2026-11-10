@@ -48,6 +48,8 @@ struct PointCloudDrawSpec {
     var loaded: PointCloudCache.Loaded
     var drawingUnit: LinearUnit
     var budget: Int
+    /// The live point selection, drawn tinted.
+    var highlight: PointCloudVolume? = nil
 }
 
 struct PointCloudRenderStats {
@@ -81,6 +83,19 @@ final class PointCloudRenderer {
         var cropZEnabled: Int32 = 0
         /// Classification regions in the region table (0 = none).
         var regionCount: Int32 = 0
+        /// Volume operations (volume crops, volume classification regions, the selection highlight).
+        var volumeOpCount: Int32 = 0
+    }
+
+    /// One volume operation on the GPU: a range of pieces, and what being
+    /// inside means (kind 0 crop with `inverted`, 1 classify from→to, 2 highlight).
+    struct VolumeOpGPU {
+        var pieceStart: Int32 = 0, pieceCount: Int32 = 0, kind: Int32 = 0, inverted: Int32 = 0
+        var fromClass: Int32 = -1, toClass: Int32 = 0, pad0: Int32 = 0, pad1: Int32 = 0
+    }
+    /// A convex piece: a range of half-space planes (xyz normal, w offset, relative to the crop origin).
+    struct VolumePieceGPU {
+        var planeStart: Int32 = 0, planeCount: Int32 = 0, subtract: Int32 = 0, pad: Int32 = 0
     }
 
     /// One manual classification region on the GPU (see `PointCloudClassRegion`).
@@ -204,6 +219,13 @@ final class PointCloudRenderer {
         linearDepthTex = make(.r32Float, shared: false)
         depthTex = make(.depth32Float, shared: false)
         outTex = make(.bgra8Unorm, shared: true)
+    }
+
+    /// Binds a small array inline, or through a buffer past Metal's 4 KB inline limit.
+    private func bindVertexArray<T>(_ enc: MTLRenderCommandEncoder, _ a: [T], index: Int) {
+        let length = MemoryLayout<T>.stride * a.count
+        if length <= 4000 { a.withUnsafeBytes { enc.setVertexBytes($0.baseAddress!, length: length, index: index) } }
+        else if let buf = a.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: length, options: .storageModeShared) }) { enc.setVertexBuffer(buf, offset: 0, index: index) }
     }
 
     // MARK: Crop masks
@@ -341,6 +363,35 @@ final class PointCloudRenderer {
                 regionTex = tex; regionTable = table; u.regionCount = Int32(table.count)
                 u.cropOrigin = SIMD2(Float(b.minX), Float(b.minY)); u.cropSize = SIMD2(Float(b.width), Float(b.height))
             }
+            // Volume operations: crops and classification regions made from a
+            // selected piece, plus the live selection tint. Planes are moved to
+            // the crop origin so single precision holds on state-plane coordinates.
+            let volumeCrops = c.crops.filter { $0.isEnabled && $0.volume != nil }
+            let volumeRegions = c.classRegions.filter { $0.isEnabled && $0.volume != nil }
+            var ops: [VolumeOpGPU] = [], opPieces: [VolumePieceGPU] = [], opPlanes: [SIMD4<Float>] = []
+            if !volumeCrops.isEmpty || !volumeRegions.isEmpty || spec.highlight != nil, let b = maskFrame(for: c, unit: unit) {
+                u.cropOrigin = SIMD2(Float(b.minX), Float(b.minY)); u.cropSize = SIMD2(Float(b.width), Float(b.height))
+                func addOp(_ v: PointCloudVolume, kind: Int32, inverted: Bool = false, fromClass: Int32 = -1, toClass: Int32 = 0) {
+                    guard !v.isEmpty else { return }
+                    var op = VolumeOpGPU(); op.pieceStart = Int32(opPieces.count); op.pieceCount = Int32(v.pieces.count)
+                    op.kind = kind; op.inverted = inverted ? 1 : 0; op.fromClass = fromClass; op.toClass = toClass
+                    for piece in v.pieces {
+                        opPieces.append(VolumePieceGPU(planeStart: Int32(opPlanes.count), planeCount: Int32(piece.planes.count), subtract: piece.subtract ? 1 : 0, pad: 0))
+                        for pl in piece.planes {
+                            opPlanes.append(SIMD4(Float(pl.normal.x), Float(pl.normal.y), Float(pl.normal.z), Float(pl.offset - pl.normal.x * b.minX - pl.normal.y * b.minY)))
+                        }
+                    }
+                    ops.append(op)
+                }
+                for crop in volumeCrops { addOp(crop.volume!, kind: 0, inverted: crop.inverted) }
+                for r in volumeRegions { addOp(r.volume!, kind: 1, fromClass: Int32(r.fromClass ?? -1), toClass: Int32(r.toClass)) }
+                if let hl = spec.highlight { addOp(hl, kind: 2) }
+            }
+            u.volumeOpCount = Int32(ops.count)
+            if ops.isEmpty { ops = [VolumeOpGPU()] }
+            if opPieces.isEmpty { opPieces = [VolumePieceGPU()] }
+            if opPlanes.isEmpty { opPlanes = [SIMD4<Float>(0, 0, 0, 0)] }
+            bindVertexArray(enc, ops, index: 6); bindVertexArray(enc, opPieces, index: 7); bindVertexArray(enc, opPlanes, index: 8)
             let cropOrigin = Point2D(x: Double(u.cropOrigin.x), y: Double(u.cropOrigin.y))
             var colors = (0..<256).map { k -> SIMD4<Float> in style.hiddenClasses.contains(k) ? SIMD4(0, 0, 0, 0) : classColor(style.color(forClass: k)) }
             if style.colorMode != .classification { for k in 0..<256 where !style.hiddenClasses.contains(k) { colors[k].w = 1 } }

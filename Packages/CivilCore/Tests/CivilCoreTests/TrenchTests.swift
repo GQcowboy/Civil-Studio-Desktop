@@ -49,7 +49,7 @@ final class TrenchTests: XCTestCase {
         XCTAssertEqual(r.volumes.backfill, w * 3.6 * 100, accuracy: 1e-4)
         XCTAssertEqual(r.volumes.excavation, w * (100 - 94.7) * 100, accuracy: 1e-4)
         XCTAssertEqual(m.materials.count, 3)
-        XCTAssertEqual(m.materials[0].cost!, 10 * w * 0.2 * 100, accuracy: 1e-6)
+        XCTAssertEqual(m.materials[0].cost(QuantityUnits(.meter))!, 10 * w * 0.2 * 100, accuracy: 1e-6)
         XCTAssertTrue(m.csv(unit: .meter).contains("Crushed stone"))
         XCTAssertTrue(m.warnings.isEmpty, m.warnings.joined())
     }
@@ -159,5 +159,44 @@ final class TrenchTests: XCTestCase {
         XCTAssertEqual(TrenchTemplate.stock(metric: false).beddingDepth, 0.5)
         XCTAssertEqual(TrenchTemplate.stock(metric: true).stationInterval, 5)
         XCTAssertEqual(TrenchTemplate.stock(metric: true).bedding.label, "Crushed stone #57")
+    }
+}
+
+extension TrenchTests {
+    /// Foot drawings report cubic yards and short tons from the layers' unit weights; metric ones m³ and tonnes.
+    func testReportingUnitsAndTonnage() {
+        let (p, n, t, _) = project()
+        let m = TrenchBuilder.build(network: n, template: t, project: p, ground: flatGround())
+        let metric = QuantityUnits(.meter), feet = QuantityUnits(.foot)
+        XCTAssertEqual(metric.volumeLabel, "m³"); XCTAssertEqual(feet.volumeLabel, "yd³")
+        XCTAssertEqual(feet.volume(27), 1, accuracy: 1e-12)
+        XCTAssertEqual(metric.volume(27), 27, accuracy: 1e-12)
+        // Stock metric bedding weighs 1.66 t/m³.
+        let bedding = m.materials[0]
+        XCTAssertEqual(bedding.layer.unitWeight!, 1.66, accuracy: 1e-9)
+        XCTAssertEqual(bedding.tons(metric)!, bedding.volume * 1.66, accuracy: 1e-6)
+        XCTAssertEqual(bedding.tons(feet)!, bedding.volume / 27 * 1.66, accuracy: 1e-6)
+        XCTAssertEqual(m.totalTons(metric)!, m.materials.reduce(0) { $0 + $1.tons(metric)! }, accuracy: 1e-6)
+        var noWeight = t; noWeight.bedding.unitWeight = nil; noWeight.pipeZone.unitWeight = nil; noWeight.backfill.unitWeight = nil
+        let m2 = TrenchBuilder.build(network: n, template: noWeight, project: p, ground: flatGround())
+        XCTAssertNil(m2.materials[0].tons(metric)); XCTAssertNil(m2.totalTons(metric))
+        let csv = m.csv(unit: .foot)
+        XCTAssertTrue(csv.contains("Volume (yd³)")); XCTAssertTrue(csv.contains("Weight (tons)")); XCTAssertTrue(csv.contains("t/yd³"))
+        XCTAssertTrue(m.csv(unit: .meter).contains("Volume (m³)"))
+        // The stock weight library has the three template materials first, in each unit system.
+        XCTAssertEqual(MaterialWeight.stock(metric: false).prefix(3).map(\.weight), [1.40, 1.35, 1.50])
+        XCTAssertEqual(TrenchTemplate.stock(metric: false).backfill.unitWeight!, 1.50, accuracy: 1e-9)
+        XCTAssertEqual(MaterialWeight.stock(metric: true)[0].id, MaterialWeight.stock(metric: false)[0].id)
+    }
+
+    func testLayerUnitWeightRoundTrips() throws {
+        var t = TrenchTemplate.stock(metric: false)
+        t.backfill.unitWeight = 1.62
+        let data = try JSONEncoder().encode(t)
+        let back = try JSONDecoder().decode(TrenchTemplate.self, from: data)
+        XCTAssertEqual(back.backfill.unitWeight!, 1.62, accuracy: 1e-12)
+        // Older templates without the key decode with no weight.
+        let stripped = try JSONDecoder().decode(TrenchLayer.self, from: Data("{\"name\":\"Bedding\",\"material\":\"Stone\"}".utf8))
+        XCTAssertNil(stripped.unitWeight)
     }
 }

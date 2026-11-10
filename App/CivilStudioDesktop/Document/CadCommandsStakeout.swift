@@ -135,7 +135,7 @@ extension AppCommands {
             switch src {
             case .path(_, _, let pts, let closed): return (src, StakeoutBuilder.stake(path: pts, closed: closed, options: options, surface: query, unit: unit))
             case .alignment(_, let g): return (src, StakeoutBuilder.stake(alignment: g, options: options, surface: query, unit: unit))
-            case .structure(_, let n, let s): return (src, StakeoutBuilder.stake(structure: s, network: n, catalog: document.project.structureCatalog, options: options, unit: unit))
+            case .structure(_, let n, let s): return (src, StakeoutBuilder.stake(structure: s, network: n, catalog: document.project.structureCatalog, options: options, surface: query, unit: unit))
             }
         }
     }
@@ -204,9 +204,10 @@ extension AppCommands {
         }
         if let b = m.bottom { document.viewState.selection = .surface(b.id) }
         document.viewState.showTinEdges = true
-        let unit = document.project.linearUnit.abbreviation
+        let q = QuantityUnits(document.project.linearUnit)
         let t = m.totals
-        let msg = String(format: "Built %d trench surface(s) for %@: bedding %.1f, pipe zone %.1f, backfill %.1f, excavation %.1f %@³.%@", m.surfaces.count, m.networkName, t.bedding, t.pipeZone, t.backfill, t.excavation, unit, m.warnings.isEmpty ? "" : " " + m.warnings.joined(separator: " "))
+        let tons = m.totalTons(q).map { String(format: ", %.1f %@", $0, q.weightLabel) } ?? ""
+        let msg = String(format: "Built %d trench surface(s) for %@: bedding %.1f, pipe zone %.1f, backfill %.1f, excavation %.1f %@%@.%@", m.surfaces.count, m.networkName, q.volume(t.bedding), q.volume(t.pipeZone), q.volume(t.backfill), q.volume(t.excavation), q.volumeLabel, tons, m.warnings.isEmpty ? "" : " " + m.warnings.joined(separator: " "))
         document.viewState.log(msg); document.engine.log(msg)
         return m
     }

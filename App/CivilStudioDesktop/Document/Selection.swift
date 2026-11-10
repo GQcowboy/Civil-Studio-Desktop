@@ -193,6 +193,12 @@ final class ViewState: ObservableObject {
     /// isolation): not drawn, not selectable, until UNISOLATEOBJECTS. Kept for
     /// the session, like OBJECTISOLATIONMODE 0.
     @Published var hiddenRefs: Set<EntityRef> = []
+    /// The selected piece of the point clouds (POINTCLOUDSELECT): windows and
+    /// polygons from the plan view, pyramids from the 3D view, drawn tinted;
+    /// what Delete Points, Keep Only, To Layer, Split and Classify act on.
+    @Published var cloudSelection = PointCloudVolume() { didSet { if cloudSelection.isEmpty, !cloudSelectionSummary.isEmpty { cloudSelectionSummary = "" } } }
+    /// How many loaded points the selection holds, in words, for the classes panel.
+    @Published var cloudSelectionSummary = ""
     /// The temporary quick profile (CreateQuickProfile) shown in the profile view.
     @Published var quickProfile: QuickProfile?
     @Published var lastMessage: String = "Ready"

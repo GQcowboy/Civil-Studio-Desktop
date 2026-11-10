@@ -55,3 +55,25 @@ public struct StationFormatter: Sendable {
         return (negative ? "-" : "") + "\(Int(whole))+\(remString)"
     }
 }
+
+/// How earthwork quantities are reported: cubic yards and short tons in foot
+/// drawings, cubic metres and tonnes in metric ones (what Civil 3D's
+/// quantity takeoff and volume reports show).
+public struct QuantityUnits: Hashable, Sendable {
+    public var linear: LinearUnit
+    public init(_ linear: LinearUnit) { self.linear = linear }
+
+    /// Multiplies a volume in drawing units cubed into the reporting unit.
+    public var volumeFactor: Double { linear.isMetric ? 1 : 1.0 / 27 }
+    /// "yd³" / "m³".
+    public var volumeLabel: String { linear.isMetric ? "m³" : "yd³" }
+    /// "tons" (short tons) / "t" (tonnes).
+    public var weightLabel: String { linear.isMetric ? "t" : "tons" }
+    /// "t/yd³" / "t/m³".
+    public var densityLabel: String { linear.isMetric ? "t/m³" : "t/yd³" }
+
+    /// A volume in drawing units cubed, in the reporting unit.
+    public func volume(_ v: Double) -> Double { v * volumeFactor }
+    /// Tons of a volume (drawing units cubed) at a unit weight per reporting unit.
+    public func tons(_ v: Double, unitWeight: Double?) -> Double? { unitWeight.map { volume(v) * $0 } }
+}

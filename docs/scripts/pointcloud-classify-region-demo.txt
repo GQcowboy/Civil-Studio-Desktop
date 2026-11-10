@@ -22,7 +22,7 @@ P
 
 @wait
 @select pointcloud
-POINTCLOUDFILTER
+-POINTCLOUDFILTER
 L
 
 @zoom

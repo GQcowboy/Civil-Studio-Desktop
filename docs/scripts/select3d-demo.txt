@@ -1,0 +1,32 @@
+# 3D selection demo (feet). Draws the stakeout/trench demo network, stakes the structures N/S/E/W,
+# builds the trench surfaces, then clicks objects in the 3D model view (@click3d) to check that the
+# ground, COGO points, structures and pipes all pick (the log names each hit) and highlight.
+PIPERUN
+120,150
+300,180
+460,330
+
+STRUCTURE
+120,150
+460,330
+T
+2
+300,180
+
+@wait
+@select all
+@stakeout 25,5,0,NSEW
+@wait
+@trench 10
+@wait
+@zoom
+@wait
+@click3d surface
+@wait
+@click3d point
+@wait
+@click3d 0.02,0.98
+@wait
+@click3d structure
+@wait
+@click3d pipe,shift

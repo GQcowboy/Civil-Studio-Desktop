@@ -86,6 +86,8 @@ final class AppCommands: ObservableObject {
     @Published var currentNetworkID: UUID?
     @Published var currentPipeTypeID: UUID?
     @Published var currentStructureTypeID: UUID?
+    /// The floating Point Cloud Classes palette (density, class filter, user classes).
+    let cloudClassesPanel = PointCloudClassesPanelController()
 
     init(document: ProjectDocument) {
         self.document = document

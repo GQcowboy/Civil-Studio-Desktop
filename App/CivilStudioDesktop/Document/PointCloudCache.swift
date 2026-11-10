@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import Combine
 import Metal
+import simd
 import CivilCore
 
 /// Opens the COPC files behind the drawing's point clouds, decodes octree
@@ -71,6 +72,8 @@ final class PointCloudCache: ObservableObject {
         private var nodes: [VoxelKey: NodeData] = [:]
         private var pending: Set<VoxelKey> = []
         private(set) var bytesLoaded = 0
+        /// Classification codes found in the root node (a sample of the whole file), for the classes panel.
+        private(set) var sampleClasses: Set<Int> = []
 
         init(url: URL) throws {
             self.url = url
@@ -87,6 +90,7 @@ final class PointCloudCache: ObservableObject {
                     let lo = Double(sorted[sorted.count * 2 / 100]), hi = Double(sorted[min(sorted.count - 1, sorted.count * 98 / 100)])
                     if hi > lo { range = (lo, hi) }
                 }
+                sampleClasses = Set(block.classification.map { Int($0) })
                 let data = NodeData(key: root.key, block: block, rgbScale: scale)
                 nodes[root.key] = data
                 bytesLoaded = data.byteCount
@@ -362,6 +366,66 @@ final class PointCloudCache: ObservableObject {
         let data = NodeData(key: key, block: l.file.decode(records), rgbScale: l.rgbScale)
         l.store(data, for: key)
         return data
+    }
+
+    /// The loaded, visible point of a cloud that a view ray passes closest to
+    /// the eye: among the points within `tanTolerance` × depth of the ray
+    /// (`eye` and the unit `direction` are in the caller's space, reached
+    /// from drawing coordinates through `toScene`), the nearest one along it.
+    /// Nodes are pruned by bounding sphere first, so clouds off the ray cost
+    /// almost nothing. Nil when no point is under the cursor.
+    func nearestLoadedPoint(in c: PointCloud, eye: SIMD3<Double>, direction: SIMD3<Double>, tanTolerance: Double, toScene: (Point3D) -> SIMD3<Double>) -> Point3D? {
+        guard let l = loaded(c) else { return nil }
+        let unit = document.project.linearUnit
+        let h = l.file.header
+        let hier = l.hierarchy
+        let everything = (Point3D(x: -.infinity, y: -.infinity, z: -.infinity), Point3D(x: .infinity, y: .infinity, z: .infinity))
+        var best: (depth: Double, point: Point3D)? = nil
+        for n in l.loadedNodes(intersecting: everything.0, everything.1) {
+            let b = hier.bounds(of: n.key)
+            var corners: [SIMD3<Double>] = []
+            for x in [b.min.x, b.max.x] { for y in [b.min.y, b.max.y] { for z in [b.min.z, b.max.z] { corners.append(toScene(c.toDrawing(Point3D(x: x, y: y, z: z), drawingUnit: unit))) } } }
+            let centre = corners.reduce(SIMD3<Double>(repeating: 0), +) / Double(corners.count)
+            let radius = corners.map { simd_length($0 - centre) }.max() ?? 0
+            let rel = centre - eye
+            let t = simd_dot(rel, direction)
+            guard t + radius > 0 else { continue }                                   // wholly behind the eye
+            if let best, t - radius >= best.depth { continue }                      // wholly beyond the best point
+            guard simd_length(rel - direction * t) <= radius + tanTolerance * (t + radius) else { continue }
+            for i in 0..<n.count {
+                let fp = h.coordinate(x: n.positions[3 * i], y: n.positions[3 * i + 1], z: n.positions[3 * i + 2])
+                let d = c.toDrawing(fp, drawingUnit: unit)
+                let r = toScene(d) - eye
+                let depth = simd_dot(r, direction)
+                guard depth > 0, best == nil || depth < best!.depth else { continue }
+                guard simd_length(r - direction * depth) <= tanTolerance * depth, c.shows(d, class: Int(n.attributes[8 * i + 6])) else { continue }
+                best = (depth, d)
+            }
+        }
+        return best?.point
+    }
+
+    /// Loaded, visible points of a cloud inside a volume: the drawn subset,
+    /// so an estimate that grows as finer nodes stream in.
+    func loadedPointCount(in v: PointCloudVolume, cloud c: PointCloud) -> Int {
+        guard !v.isEmpty, let l = loaded(c) else { return 0 }
+        let unit = document.project.linearUnit
+        let h = l.file.header
+        var lo = Point3D(x: -.infinity, y: -.infinity, z: -.infinity), hi = Point3D(x: .infinity, y: .infinity, z: .infinity)
+        if let b = v.bounds {
+            let corners = [Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)].map { c.toFile(Point3D(x: $0.x, y: $0.y, z: 0), drawingUnit: unit) }
+            lo = Point3D(x: corners.map(\.x).min()!, y: corners.map(\.y).min()!, z: -.infinity)
+            hi = Point3D(x: corners.map(\.x).max()!, y: corners.map(\.y).max()!, z: .infinity)
+        }
+        var n = 0
+        for node in l.loadedNodes(intersecting: lo, hi) {
+            for i in 0..<node.count {
+                let d = c.toDrawing(h.coordinate(x: node.positions[3 * i], y: node.positions[3 * i + 1], z: node.positions[3 * i + 2]), drawingUnit: unit)
+                guard v.contains(d), c.shows(d, class: Int(node.attributes[8 * i + 6])) else { continue }
+                n += 1
+            }
+        }
+        return n
     }
 
     /// Plan distance to the nearest loaded point (infinite when none is near).
