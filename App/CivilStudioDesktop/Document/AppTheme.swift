@@ -75,7 +75,10 @@ final class ThemeStore: ObservableObject {
         }
     }
 
-    var canvas: CanvasTheme { isModelDark ? .dark : .light }
+    /// Paper colours while a plan sheet is drawn for PDF, whatever the model-space background.
+    var plotCanvas: CanvasTheme?
+
+    var canvas: CanvasTheme { plotCanvas ?? (isModelDark ? .dark : .light) }
 }
 
 /// Colours the AppKit canvases use, so entities and annotation stay legible

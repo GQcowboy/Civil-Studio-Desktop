@@ -203,6 +203,8 @@ struct SheetRouter: View {
         case .corridorVolumes(let id): CorridorVolumesSheet(corridorID: id, document: document)
         case .parcelReport(let id): ParcelReportSheet(parcelID: id, document: document)
         case .layerProperties: LayerPropertiesSheet(document: document, commands: commands)
+        case .customizeRibbon: RibbonCustomizeSheet()
+        case .planSheets: PlanSheetsSheet(document: document, viewState: viewState, commands: commands)
         case .draftingSettings: DraftingSettingsSheet(engine: document.engine)
         case .elevationEditor(let sid, let lid): SuperlineElevationEditorSheet(document: document, viewState: viewState, target: .superline(site: sid, line: lid))
         case .pipeRunElevations(let nid, let rid): SuperlineElevationEditorSheet(document: document, viewState: viewState, target: .pipeRun(network: nid, run: rid))

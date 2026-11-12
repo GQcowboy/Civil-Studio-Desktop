@@ -212,6 +212,11 @@ struct DrawMenu: View {
             item("Open Reference", "XOPEN")
             item("Reference Fade…", "XFADECTL")
         }
+        item("Customize Ribbon…", "CUI")
+        Divider()
+        item("Plan Sheets…", "SHEETS")
+        item("Create Sheet…", "CREATESHEET")
+        item("Export Sheets to PDF…", "EXPORTPDF")
         Divider()
         item("Divide", "DIVIDE")
         item("Measure", "MEASURE")

@@ -94,6 +94,25 @@ final class PlanNSView: NSView {
     weak var document: ProjectDocument? { didSet { subscribe() } }
     private var theme: CanvasTheme { ThemeStore.shared.canvas }
     weak var commands: AppCommands?
+
+    /// Set while the view draws a plan sheet viewport for PDF: no background
+    /// fill, grid, selection, grips or screen furniture, and rasters (point
+    /// clouds, PDF underlays, map tiles) at `rasterScale` pixels per point.
+    struct PlotSettings {
+        var rasterScale: CGFloat = 4
+        var showMap = true
+    }
+    private(set) var plot: PlotSettings?
+
+    /// Places the view for a sheet viewport: `size` in points, `pointsPerUnit`
+    /// of the plan scale, centred on a model point.
+    func configureForPlot(center c: Point2D, pointsPerUnit: CGFloat, size: NSSize, settings: PlotSettings) {
+        setFrameSize(size)
+        center = c
+        scale = pointsPerUnit
+        didInitialZoom = true
+        plot = settings
+    }
     var lastZoomRequest = 0
     var lastZoomSerial = 0
 
@@ -241,12 +260,16 @@ final class PlanNSView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext, let doc = document else { return }
         let vs = doc.viewState
         let project = doc.project
-        ctx.setFillColor(theme.background.cgColor)
-        ctx.fill(bounds)
+        // On paper nothing is selected and the page shows through.
+        let selection: Selection? = plot == nil ? vs.selection : nil
+        if plot == nil {
+            ctx.setFillColor(theme.background.cgColor)
+            ctx.fill(bounds)
+        }
         if !didInitialZoom, doc.xrefs.bounds != nil { zoomExtents() }
 
-        drawBackgroundMap(ctx, project)
-        drawGrid(ctx)
+        if plot?.showMap ?? true { drawBackgroundMap(ctx, project) }
+        if plot == nil { drawGrid(ctx) }
         // Underlays (PDF sheets, point clouds, references) in draw order: lower
         // values first, so DRAWORDER Front/Back works across the three kinds.
         let hidden = vs.hiddenRefs
@@ -258,13 +281,13 @@ final class PlanNSView: NSView {
         }
 
         for s in project.surfaces {
-            let selected = vs.selection?.surfaceID == s.id
+            let selected = selection?.surfaceID == s.id
             if vs.showTinEdges { drawTin(ctx, s, selected: selected) }
             if vs.showContours { drawContours(ctx, doc.cache.contours(for: s), selected: selected) }
             if selected { drawSurfaceBoundary(ctx, s) }
         }
         // Derived (corridor / grading) surfaces draw only when selected.
-        if let sid = vs.selection?.surfaceID, let s = doc.derivedSurfaces.first(where: { $0.id == sid }) {
+        if let sid = selection?.surfaceID, let s = doc.derivedSurfaces.first(where: { $0.id == sid }) {
             drawTin(ctx, s, selected: true)
             drawContours(ctx, doc.cache.contours(for: s), selected: true)
             drawSurfaceBoundary(ctx, s)
@@ -278,27 +301,31 @@ final class PlanNSView: NSView {
             s.featureLines.removeAll { hidden.contains(.featureLine(site: site.id, line: $0.id)) }
             return s
         }
-        if vs.showParcels { for site in sites { drawParcels(ctx, site, selection: vs.selection) } }
-        if vs.showFeatureLines { for site in sites { drawFeatureLinesAndGrading(ctx, site, doc: doc, selection: vs.selection) } }
-        if vs.showPoints { drawPoints(ctx, hidden.isEmpty ? project.points : project.points.filter { !hidden.contains(.cogoPoint($0.id)) }, selection: vs.selection, labels: vs.showPointLabels) }
+        if vs.showParcels { for site in sites { drawParcels(ctx, site, selection: selection) } }
+        if vs.showFeatureLines { for site in sites { drawFeatureLinesAndGrading(ctx, site, doc: doc, selection: selection) } }
+        if vs.showPoints { drawPoints(ctx, hidden.isEmpty ? project.points : project.points.filter { !hidden.contains(.cogoPoint($0.id)) }, selection: selection, labels: vs.showPointLabels) }
         if vs.showCorridors {
-            for c in project.corridors { drawCorridor(ctx, c, model: doc.cache.corridorModel(for: c, project: project), selected: vs.selection?.corridorID == c.id, sections: vs.showCorridorSections) }
+            for c in project.corridors { drawCorridor(ctx, c, model: doc.cache.corridorModel(for: c, project: project), selected: selection?.corridorID == c.id, sections: vs.showCorridorSections) }
         }
         for a in project.alignments where !hidden.contains(.alignment(a.id)) {
-            drawAlignment(ctx, a, geometry: doc.cache.geometry(for: a), selected: vs.selection?.alignmentID == a.id, unit: project.linearUnit, showStations: vs.showAlignmentStations)
-            if case .sampleLineGroup(let aid, let gid) = vs.selection, aid == a.id, let g = a.sampleLineGroups.first(where: { $0.id == gid }) {
+            drawAlignment(ctx, a, geometry: doc.cache.geometry(for: a), selected: selection?.alignmentID == a.id, unit: project.linearUnit, showStations: vs.showAlignmentStations)
+            if case .sampleLineGroup(let aid, let gid) = selection, aid == a.id, let g = a.sampleLineGroups.first(where: { $0.id == gid }) {
                 drawSampleLines(ctx, group: g, geometry: doc.cache.geometry(for: a), highlight: vs.sectionStation)
             }
         }
         if vs.showPipeNetworks {
             for n in project.pipeNetworks {
-                guard !hidden.isEmpty else { drawPipeNetwork(ctx, n, selection: vs.selection); continue }
+                guard !hidden.isEmpty else { drawPipeNetwork(ctx, n, selection: selection); continue }
                 var m = n
                 m.runs.removeAll { hidden.contains(.pipeRun(network: n.id, run: $0.id)) }
                 m.structures.removeAll { hidden.contains(.structure(network: n.id, structure: $0.id)) }
-                drawPipeNetwork(ctx, m, selection: vs.selection)
+                drawPipeNetwork(ctx, m, selection: selection)
             }
         }
+        // A plan sheet stops here: no selection, grips, previews or screen furniture on paper.
+        guard plot == nil else { return }
+        vs.planVisibleBounds = visibleWorld
+        if vs.showSheetFrames { drawSheetFrames(ctx, doc) }
         drawQuickProfile(ctx, doc)
         drawSelectionHighlights(ctx, doc)
         drawRubberBand(ctx, doc)
@@ -346,7 +373,7 @@ final class PlanNSView: NSView {
         let unit = project.linearUnit
         let corners = [CGPoint(x: 0, y: 0), CGPoint(x: bounds.width, y: 0), CGPoint(x: bounds.width, y: bounds.height), CGPoint(x: 0, y: bounds.height)].map { geo.toLatLon(toWorld($0), unit: unit) }
         let midLat = corners.map(\.lat).reduce(0, +) / 4
-        let metersPerPixel = unit.metersPerUnit / Double(scale) * Double(window?.backingScaleFactor ?? 1)
+        let metersPerPixel = unit.metersPerUnit / Double(scale) * Double(window?.backingScaleFactor ?? 1) / Double(plot?.rasterScale ?? 1)
         var zoom = WebMercator.zoom(forMetersPerPixel: metersPerPixel, lat: midLat, maxZoom: source.maxZoom)
         var tiles = corners.map { WebMercator.tile(lat: $0.lat, lon: $0.lon, zoom: zoom) }
         var x0 = Int(floor(tiles.map(\.x).min()!)), x1 = Int(floor(tiles.map(\.x).max()!))
@@ -358,7 +385,7 @@ final class PlanNSView: NSView {
             y0 = Int(floor(tiles.map(\.y).min()!)); y1 = Int(floor(tiles.map(\.y).max()!))
         }
         let n = Int(pow(2.0, Double(zoom)))
-        TileCache.shared.onTileLoaded = { [weak self] in self?.needsDisplay = true }
+        if plot == nil { TileCache.shared.onTileLoaded = { [weak self] in self?.needsDisplay = true } }
         ctx.saveGState()
         ctx.setAlpha(CGFloat(project.mapOpacity))
         ctx.interpolationQuality = .high
@@ -452,8 +479,8 @@ final class PlanNSView: NSView {
         let project = doc.project
         guard project.pdfUnderlays.contains(where: { $0.drawOrder == order }) else { return }
         let visible = project.visibleLayerNames, vis = visibleWorld
-        let selected = Set(doc.viewState.selectedRefs.compactMap { r -> UUID? in if case .pdf(let id) = r { return id } else { return nil } })
-        let backing = window?.backingScaleFactor ?? 2
+        let selected = plot != nil ? Set<UUID>() : Set(doc.viewState.selectedRefs.compactMap { r -> UUID? in if case .pdf(let id) = r { return id } else { return nil } })
+        let backing = plot?.rasterScale ?? window?.backingScaleFactor ?? 2
         for u in project.pdfUnderlays where u.drawOrder == order && u.isOn && visible.contains(u.layer.lowercased()) && !hidden.contains(.pdf(u.id)) {
             guard let b = u.bounds, b.maxX >= vis.minX, b.minX <= vis.maxX, b.maxY >= vis.minY, b.minY <= vis.maxY else { continue }
             let corners = u.worldCorners
@@ -492,18 +519,18 @@ final class PlanNSView: NSView {
         guard project.pointClouds.contains(where: { $0.drawOrder == order }) else { return }
         let unit = project.linearUnit
         let vis = visibleWorld
-        let selected = Set(doc.viewState.selectedRefs.compactMap { r -> UUID? in if case .pointCloud(let id) = r { return id } else { return nil } })
+        let selected = plot != nil ? Set<UUID>() : Set(doc.viewState.selectedRefs.compactMap { r -> UUID? in if case .pointCloud(let id) = r { return id } else { return nil } })
         let onScreen = doc.pointClouds.visible().filter { c, _ in
             guard c.drawOrder == order, !hidden.contains(.pointCloud(c.id)), let b = c.bounds(drawingUnit: unit) else { return false }
             return b.maxX >= vis.minX && b.minX <= vis.maxX && b.maxY >= vis.minY && b.minY <= vis.maxY
         }
         if !onScreen.isEmpty, let renderer = PointCloudRenderer.default {
             let share = PointCloudSettings.budget / 2 / max(onScreen.count, 1)
-            let highlight = doc.viewState.cloudSelection.isEmpty ? nil : doc.viewState.cloudSelection
+            let highlight = plot != nil || doc.viewState.cloudSelection.isEmpty ? nil : doc.viewState.cloudSelection
             let specs = onScreen.map { PointCloudDrawSpec(cloud: project.displayed($0.0), loaded: $0.1, drawingUnit: unit, budget: Int(Double(share) * max(0.01, $0.0.style.density)), highlight: highlight) }
             var zlo = Double.infinity, zhi = -Double.infinity
             for (c, _) in onScreen { let r = c.elevationRange(drawingUnit: unit); zlo = min(zlo, r.lowerBound); zhi = max(zhi, r.upperBound) }
-            let backing = window?.backingScaleFactor ?? 2
+            let backing = plot?.rasterScale ?? window?.backingScaleFactor ?? 2
             let px = SIMD2(Int(bounds.width * backing), Int(bounds.height * backing))
             let t0 = CFAbsoluteTimeGetCurrent()
             if let (img, stats) = renderer.planImage(specs, window: vis, pixels: px, zRange: zlo...max(zhi, zlo + 1), cache: doc.pointClouds, classColor: PointCloudColors.aci) {
@@ -515,6 +542,7 @@ final class PlanNSView: NSView {
                 lastPointCloudStats = stats
             }
         }
+        if plot != nil { return }
         // Frames: missing/unloaded clouds in red, the selection dashed blue.
         let visible = project.visibleLayerNames
         for c in project.pointClouds where c.drawOrder == order && visible.contains(c.layer.lowercased()) && !hidden.contains(.pointCloud(c.id)) {
@@ -541,7 +569,7 @@ final class PlanNSView: NSView {
         guard host.xrefs.contains(where: { $0.drawOrder == order }) else { return }
         let vs = doc.viewState
         let fade = CGFloat(ThemeStore.shared.xrefFade)
-        let selected = Set(vs.selectedRefs.compactMap { r -> UUID? in if case .xref(let id) = r { return id } else { return nil } })
+        let selected = plot != nil ? Set<UUID>() : Set(vs.selectedRefs.compactMap { r -> UUID? in if case .xref(let id) = r { return id } else { return nil } })
         let visible = host.visibleLayerNames
         for x in host.xrefs where x.drawOrder == order && visible.contains(x.layer.lowercased()) && !hidden.contains(.xref(x.id)) {
             let r = doc.xrefs.resolved(x)
@@ -1067,6 +1095,24 @@ final class PlanNSView: NSView {
         needsDisplay = true
         guard pts.count >= 3 else { engine?.log("A polygon needs at least three corners."); return }
         engine?.submitRegion(PointCloudVolume.prism(pts, subtract: shift))
+    }
+
+    /// Plan sheet viewports as dashed frames with their sheet numbers (Civil 3D's view frames).
+    private func drawSheetFrames(_ ctx: CGContext, _ doc: ProjectDocument) {
+        let sheets = doc.project.sheets
+        guard !sheets.isEmpty else { return }
+        let color = NSColor.systemPurple
+        ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(1.2); ctx.setLineDash(phase: 0, lengths: [8, 4])
+        for s in sheets {
+            let c = s.modelCorners.map(toView)
+            ctx.move(to: c[0]); for q in c.dropFirst() { ctx.addLine(to: q) }; ctx.closePath(); ctx.strokePath()
+        }
+        ctx.setLineDash(phase: 0, lengths: [])
+        for s in sheets {
+            let c = s.modelCorners.map(toView)
+            let top = c.max { $0.y < $1.y } ?? c[3]
+            NSAttributedString(string: " \(s.number) ", attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.white, .backgroundColor: color.withAlphaComponent(0.85)]).draw(at: CGPoint(x: top.x + 2, y: top.y + 2))
+        }
     }
 
     /// The point cloud selection's plan outlines (3D pyramids have none; the tint shows them).

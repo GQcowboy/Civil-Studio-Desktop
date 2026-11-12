@@ -1,0 +1,36 @@
+# Plan sheets demo (run on a US-foot drawing with a ground surface, such as the imported grid): draws an
+# alignment and a pipe network, creates a sheet of the drawing extents (CREATESHEET, Extents), a series of
+# sheets along the alignment at 1" = 20' (SHEETSALONGALIGNMENT), and writes them all to plan-sheets.pdf
+# next to the drawing (-EXPORTPDF). The plan view shows the sheet frames in purple.
+PLINE
+20,60
+250,120
+420,300
+580,460
+
+ALIGNMENTFROMOBJECTS
+135,90
+Main Street
+PIPERUN
+120,150
+300,180
+460,330
+
+STRUCTURE
+120,150
+460,330
+T
+2
+300,180
+
+@wait
+CREATESHEET
+E
+@wait
+SHEETSALONGALIGNMENT
+20
+@wait
+-EXPORTPDF
+plan-sheets.pdf
+@zoom
+@wait

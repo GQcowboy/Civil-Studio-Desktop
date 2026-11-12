@@ -42,6 +42,8 @@ public struct Project: Codable, Hashable, Sendable {
     public var stakeoutSets: [StakeoutSet]
     /// User-defined point cloud classes (codes 64–255 with a name and colour) shared by every cloud.
     public var pointCloudClasses: [PointCloudClassDefinition]
+    /// Plan sheets (pages with a title block and a scaled viewport) for PDF export.
+    public var sheets: [PlanSheet]
 
     public init(name: String = "Drawing1", linearUnit: LinearUnit = .meter) {
         self.formatVersion = Project.formatVersion
@@ -70,10 +72,11 @@ public struct Project: Codable, Hashable, Sendable {
         self.pointClouds = []
         self.stakeoutSets = []
         self.pointCloudClasses = []
+        self.sheets = []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets, pointCloudClasses
+        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets, pointCloudClasses, sheets
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -106,6 +109,7 @@ public struct Project: Codable, Hashable, Sendable {
         pointClouds = try c.decodeIfPresent([PointCloud].self, forKey: .pointClouds) ?? []
         stakeoutSets = try c.decodeIfPresent([StakeoutSet].self, forKey: .stakeoutSets) ?? []
         pointCloudClasses = try c.decodeIfPresent([PointCloudClassDefinition].self, forKey: .pointCloudClasses) ?? []
+        sheets = try c.decodeIfPresent([PlanSheet].self, forKey: .sheets) ?? []
         formatVersion = Project.formatVersion
         // Format 3 networks arrive with the pipe types their pipes were drawn with.
         for i in pipeNetworks.indices { absorbPendingTypes(networkIndex: i) }

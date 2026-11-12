@@ -183,7 +183,8 @@ final class ViewState: ObservableObject {
     @Published var exaggeration3D: Double = 1
     @Published var cursorWorld: Point2D?
     @Published var zoomExtentsRequested = 0
-    @Published var ribbonTab: RibbonTab = .home
+    /// The ribbon tab showing, by its layout id (the layout is `RibbonStore.shared.config`).
+    @Published var ribbonTabID = "home"
     @Published var profileExaggeration: Double = 10
     @Published var hoveredStation: Double?
     @Published var sectionStation: Double?
@@ -199,6 +200,12 @@ final class ViewState: ObservableObject {
     @Published var cloudSelection = PointCloudVolume() { didSet { if cloudSelection.isEmpty, !cloudSelectionSummary.isEmpty { cloudSelectionSummary = "" } } }
     /// How many loaded points the selection holds, in words, for the classes panel.
     @Published var cloudSelectionSummary = ""
+    /// Draw the plan sheets' viewport frames in the plan view.
+    @Published var showSheetFrames = true
+    /// What the plan view shows right now (not published: the plan view writes it as it draws).
+    var planVisibleBounds: Bounds2D?
+    /// The sheet the Plan Sheets manager opens on.
+    var selectedSheetID: UUID?
     /// The temporary quick profile (CreateQuickProfile) shown in the profile view.
     @Published var quickProfile: QuickProfile?
     @Published var lastMessage: String = "Ready"
@@ -209,11 +216,6 @@ final class ViewState: ObservableObject {
         eventLog.append(s)
         if eventLog.count > 200 { eventLog.removeFirst() }
     }
-}
-
-enum RibbonTab: String, CaseIterable, Identifiable {
-    case home = "Home", design = "Design", survey = "Survey", cad = "CAD", insert = "Insert", pointCloud = "Point Cloud", modify = "Modify", analyze = "Analyze", reports = "Reports", view = "View", output = "Output"
-    var id: String { rawValue }
 }
 
 /// The civil object, not SwiftUI's layout alignment, is what `Alignment`

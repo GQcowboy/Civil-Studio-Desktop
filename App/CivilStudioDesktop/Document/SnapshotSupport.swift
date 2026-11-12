@@ -422,6 +422,8 @@ enum SnapshotSupport {
                 if case .featureLine(let sid, let lid)? = document.viewState.selection { document.commands.present(.elevationEditor(site: sid, line: lid)) }
                 else if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.commands.present(.elevationEditor(site: s.id, line: fl.id)) }
             case "superlinesFromObjects": document.commands.present(.superlinesFromObjects)
+            case "customizeRibbon": document.commands.present(.customizeRibbon)
+            case "planSheets": document.commands.present(.planSheets)
             case "pipeRunElevations": if let n = p.pipeNetworks.first, let r = n.runs.first { document.commands.present(.pipeRunElevations(network: n.id, run: r.id)) }
             case "pipeCatalog": document.commands.present(.pipeCatalog)
             case "structureCatalog": document.commands.present(.structureCatalog)
@@ -461,7 +463,17 @@ enum SnapshotSupport {
                 }
             }
             if ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_TOOLSPACE"] == "settings" { document.viewState.toolspaceTab = 1 }
-            if let tab = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_TAB"], let t = RibbonTab.allCases.first(where: { $0.rawValue.lowercased() == tab.lowercased() }) { document.viewState.ribbonTab = t }
+            // Captures draw the default ribbon whatever the user has customised, and never save a layout.
+            // CIVILSTUDIO_SNAPSHOT_RIBBON=dedupeFirst|dedupeLast shows it with the duplicate buttons removed.
+            RibbonStore.shared.persists = false
+            var ribbon = RibbonCatalog.defaultConfig
+            switch ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_RIBBON"] {
+            case "dedupeFirst": ribbon.removeDuplicates(keepFirst: true)
+            case "dedupeLast": ribbon.removeDuplicates(keepFirst: false)
+            default: break
+            }
+            RibbonStore.shared.apply(ribbon)
+            if let tab = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_TAB"], let t = ribbon.tabs.first(where: { $0.title.lowercased() == tab.lowercased() || $0.id.lowercased() == tab.lowercased() }) { document.viewState.ribbonTabID = t.id }
             document.viewState.zoomExtentsRequested += 1
             // CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClasses opens the floating classes panel (composited into the capture).
             if ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_PANEL"] == "pointCloudClasses" { document.commands.showPointCloudClassesPanel() }

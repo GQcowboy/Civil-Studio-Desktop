@@ -7,7 +7,7 @@ import CivilCore
 enum SheetKind: Identifiable {
     case createSurface, createAlignment, createSurfaceProfile, createLayoutProfile, createSampleLines, volumes, importPoints(URL), eventViewer, surfaceProperties(UUID), alignmentProperties(UUID)
     case createAssembly, createCorridor, createParcel, createFeatureLine, createGrading, createPipeNetwork, corridorVolumes(UUID), parcelReport(UUID)
-    case layerProperties, draftingSettings
+    case layerProperties, draftingSettings, customizeRibbon, planSheets
     case elevationEditor(site: UUID, line: UUID), superlinesFromObjects
     case pipeRunElevations(network: UUID, run: UUID), pipeCatalog, structureCatalog, takeoff
     case createPointGroup, descriptionKeys, setLocation
@@ -44,6 +44,8 @@ enum SheetKind: Identifiable {
         case .corridorVolumes(let id): return "corridorVolumes:\(id)"
         case .parcelReport(let id): return "parcelReport:\(id)"
         case .layerProperties: return "layerProperties"
+        case .customizeRibbon: return "customizeRibbon"
+        case .planSheets: return "planSheets"
         case .elevationEditor(_, let l): return "elevationEditor:\(l)"
         case .superlinesFromObjects: return "superlinesFromObjects"
         case .draftingSettings: return "draftingSettings"

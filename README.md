@@ -669,23 +669,98 @@ Reports menu lists the same items. Verified headlessly with
 `stakeout-sheet.png`, `stakeout-report.png`, `trench-template-sheet.png`,
 `trench-surfaces-3d.png`, `trench-materials-report.png`).
 
+## Plan sheets and PDF export
+
+A **plan sheet** is a page with a border, a title block and one viewport of
+the model at a plan scale (Civil 3D's layouts and Plan Production view
+frames). Sheets are kept in the drawing (`Project.sheets`,
+`Model/PlanSheet.swift`) and exported as a PDF sheet set.
+
+- **Create Sheet** (`CREATESHEET`, Output ▸ Plan Sheets): pick two corners
+  of the area in the plan view, or take the drawing **E**xtents or the
+  current **V**iew; the sheet is centred on the area at the largest standard
+  scale that shows all of it (1" = 10' … 500' in foot drawings, 1:50 …
+  1:5000 in metre drawings).
+- **Sheets Along Alignment** (`SHEETSALONGALIGNMENT`, Civil 3D's Create View
+  Frames): a series of sheets that follow an alignment at a scale, each
+  turned so its stretch runs left to right, overlapping the next by a tenth,
+  numbered on from the last sheet and titled with its station range.
+- **Plan Sheets** (`SHEETS`): the manager. The sheets on the left (new,
+  duplicate, delete, reorder), a live preview of the selected sheet's PDF
+  page in the middle, and on the right its number and title, paper (ANSI
+  A–E, ARCH C–E, ISO A4–A0) and orientation, scale (standard or typed),
+  centre, rotation, Fit Extents / Use Plan View, the title block (project,
+  client, company, drawn, checked, date, revision; one click copies it to
+  every sheet) and the north arrow, scale bar and background map switches.
+- **Export PDF** (`EXPORTPDF` / `PLOT`, or Export This Sheet / Export All in
+  the manager; `-EXPORTPDF` takes a typed path, a bare file name landing
+  next to the drawing): one PDF with a page per sheet at true paper size.
+  The viewport is drawn by the plan view's own code, so everything the plan
+  shows is on the sheet: lines, arcs, text, contours, points and labels,
+  alignments, parcels, superlines, corridors and pipe networks as vectors;
+  point clouds, PDF underlays and the background map as images (about
+  180–290 dpi; the export waits for cloud nodes and map tiles to load). The
+  page is white with ACI 7 drawn black, and nothing of the screen (grid,
+  selection, grips, command previews) is plotted. The north arrow turns with
+  the sheet and the graphic scale matches the plan scale.
+
+The plan view outlines every sheet's viewport as a dashed purple frame with
+its number (switch in the manager). `PlanSheetRenderer` composes the page;
+`PlanNSView.configureForPlot` puts the plan view in plot mode
+(`docs/screenshots/plan-sheets-manager.png`, `plan-sheets-frames.png`,
+`plan-sheet-site-plan.png`, `plan-sheet-alignment.png`,
+`plan-sheet-pointcloud.png`; `docs/scripts/plan-sheets-demo.txt`; headless:
+`CIVILSTUDIO_SNAPSHOT_SHEET=planSheets`). Not yet: several viewports on a
+sheet, profile or section views on sheets, match lines, plot styles
+(monochrome, lineweights) and custom title block artwork.
+
 ## The ribbon
 
-Eleven tabs, each a row of titled panels: **Home** (Palettes, Create Ground
-Data, Create Design, Profile & Section Views), **Design** (Surfaces,
-Alignments & Profiles, Corridors, Sites, Pipe Networks), **Survey** (Points
-with Stakeout, COGO, Feature Codes, Surfaces), **CAD** (Draw, Modify, Layers,
-Drafting), **Insert** (Block, Reference, PDF, Import, Location), **Point
-Cloud** (Point Cloud, Display, Crop, Select Points, Selected Points, Extract, Ground), **Modify** (Edit
+The ribbon is data: a catalog of every button and control (each command has
+one identity however many tabs show it) and a layout of tabs, panels and
+items that the ribbon draws from (`Views/Ribbon/RibbonCatalog.swift`,
+`RibbonConfig.swift`, `RibbonBar+Items.swift`). The layout it ships with has
+eleven tabs: **Home** (Palettes, Create Ground Data, Create Design, Profile &
+Section Views), **Design** (Surfaces, Alignments & Profiles, Corridors,
+Sites, Pipe Networks), **Survey** (Points with Stakeout, COGO, Feature Codes,
+Surfaces), **CAD** (Draw, Modify, Layers, Drafting), **Insert** (Block,
+Reference, PDF, Import, Location), **Point Cloud** (Point Cloud, Display,
+Crop, Select Points, Selected Points, Extract, Ground), **Modify** (Edit
 Elevations, Edit Geometry, Ground Data, Design), **Analyze** (Inquiry,
 Surfaces, Pipe Networks), **Reports** (Pipe Networks, Volumes and Materials,
 Design, Survey), **View** (Display, Model Viewports, Navigation, Visibility,
-Background Map, Appearance, Profile View) and **Output** (Export). Every
+Background Map, Appearance, Profile View) and **Output** (Export, Plan
+Sheets). Every
 button has a tooltip. When a tab is wider than the window, panels fold from
 the right into one button that opens the panel in a popover (as AutoCAD's
 ribbon does), so nothing is ever scrolled out of sight
 (`docs/screenshots/ribbon-cad-1440.png`, `ribbon-view-1440.png`,
 `ribbon-pointcloud-1680.png`).
+
+**Customize Ribbon** (`CUI`; the sliders button at the right end of the tab
+strip, a right-click on the ribbon, or View ▸ Appearance ▸ Customize Ribbon)
+edits the whole ribbon in four lists: the tabs, the panels of the selected
+tab, the buttons and controls of the selected panel, and the catalog of
+everything that can be placed, which is every built-in button and control
+plus every command the command line knows. Tabs can be renamed, reordered,
+hidden, added and deleted; panels renamed, reordered, added, deleted and
+moved to another tab; items reordered, moved to another panel, removed,
+given their own label and SF Symbol, made large or small, and set to start a
+new column (small items stack three to a column). Drag rows or use the
+arrows. The catalog is searchable, shows how often each item is used and can
+list only the unused ones; a double-click adds an item to the selected
+panel. The shipped layout repeats many buttons across tabs (Home mirrors the
+others): the header counts the duplicate placements, each duplicated row
+shows ×n with the places it also appears, and **Remove Duplicates** keeps
+either the first place each button appears (Home keeps its buttons) or the
+last (the specialised tabs keep theirs). Apply shows the draft on the ribbon,
+Done applies and closes, Reset to Default restores the shipped layout, and
+Import / Export read and write the layout as JSON. The layout is kept in the
+preferences once it differs from the default
+(`docs/screenshots/ribbon-customize.png`, `ribbon-home-deduplicated.png`;
+headless: `CIVILSTUDIO_SNAPSHOT_SHEET=customizeRibbon`,
+`CIVILSTUDIO_SNAPSHOT_RIBBON=dedupeFirst|dedupeLast`; captures always draw
+the default layout and never save one).
 
 ## Headless UI check
 
