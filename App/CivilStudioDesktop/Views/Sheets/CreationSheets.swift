@@ -231,22 +231,19 @@ struct ImportPointsSheet: View {
     @State private var error: String?
 
     var body: some View {
-        SheetFrame(title: "Import Points", primary: "Import \(total) points", canSubmit: total > 0, onSubmit: {
+        SheetFrame(title: "Import Points", primary: "Import \(total) points", canSubmit: total > 0 && format.problem == nil, onSubmit: {
             commands.importPoints(from: url, format: format, intoNewGroup: groupName)
         }) {
-            Form {
-                LabeledContent("File", value: url.lastPathComponent)
-                Picker("Point file format", selection: $format) {
-                    ForEach(PointFileFormat.builtIn) { Text($0.name).tag($0) }
-                }
+            LabeledContent("File", value: url.lastPathComponent)
+            // A standard format, one of the user's, or Custom… to set the columns up for this file.
+            PointFormatPicker(format: $format, exporting: false)
                 .onChange(of: format) { _, _ in reparse() }
-                TextField("Add points to new group", text: $groupName, prompt: Text("optional"))
-            }
-            .formStyle(.columns)
+            LabeledContent("Add the points to a new group") { TextField("Group name", text: $groupName, prompt: Text("optional")).labelsHidden().frame(maxWidth: 280) }
             if let error { Text(error).foregroundStyle(.red) }
             Text("Preview (\(total) points, \(skipped) lines skipped)").font(.caption).foregroundStyle(.secondary)
             Table(preview) {
                 TableColumn("Number") { Text("\($0.number)") }.width(60)
+                TableColumn("Name") { Text($0.name ?? "") }.width(70)
                 TableColumn("Northing") { Text(String(format: "%.3f", $0.northing)) }
                 TableColumn("Easting") { Text(String(format: "%.3f", $0.easting)) }
                 TableColumn("Elevation") { Text(String(format: "%.3f", $0.elevation)) }
@@ -254,20 +251,23 @@ struct ImportPointsSheet: View {
             }
             .frame(height: 170)
         }
-        .frame(minWidth: 560)
+        .frame(minWidth: 680)
         .onAppear {
             do {
                 text = try String(contentsOf: url, encoding: .utf8)
             } catch {
                 if let d = try? Data(contentsOf: url) { text = String(decoding: d, as: UTF8.self) } else { self.error = error.localizedDescription }
             }
-            format = PointFileFormat.detect(text)
+            // The format that reads the file best, the user's own included.
+            format = PointFileFormat.detect(text, among: PointFormatStore.shared.custom)
+            if ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_POINTFORMAT"] == "custom" { format = SnapshotFormats.custom }
             groupName = url.deletingPathExtension().lastPathComponent
             reparse()
         }
     }
 
     private func reparse() {
+        guard format.problem == nil else { preview = []; total = 0; skipped = 0; return }
         let r = format.parse(text, startingNumber: document.project.nextPointNumber)
         preview = Array(r.points.prefix(8)); total = r.points.count; skipped = r.skippedLines
     }

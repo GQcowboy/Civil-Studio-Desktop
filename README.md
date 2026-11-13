@@ -185,7 +185,7 @@ building pad and a storm network (plus a few plain entities) to a drawing that
 has a surface and an alignment; `info` then prints corridor and grading
 volumes, pipe runs and structures and the entity/layer counts. `export-dxf <in>
 -o out.dxf [--surfaces]` and `import-dxf <in.dxf> [-o out.civil]` convert
-to and from DXF; `import-ifc <in.ifc> [-o out]` and `export-ifc <in> -o out.ifc`
+to and from DXF; `import-ifc <in.ifc> [-o out]` and `export-ifc <in> -o out.ifc [--position drawing|map|local] [--units drawing|metres]`
 do the same for pipe networks.
 
 ## Surfaces, survey points and the Design and Survey tabs
@@ -217,6 +217,77 @@ IP, CP) that set a point's layer, full description (`$*`, `$1`…) and point
 group as points are created or imported, and Apply Keys (`APPLYDESCKEYS`) for
 existing points. Points draw in their layer's colour and label with the full
 description. The Civil menu lists the same commands.
+
+### Point display
+
+**Point Display** (Survey ▸ Points, the Civil menu, a point's properties,
+`POINTDISPLAY`) sets how COGO points are drawn, as Civil 3D's point styles
+and point label styles do (`Model/PointStyles.swift`):
+
+- **Markers** tab: a point style is a marker, a size, a turn, a colour and a
+  line weight. The marker is one of about fifty **standard survey markers**
+  in five groups (basic shapes; control and boundary: control point,
+  benchmark, traverse station, iron pin found and set, rebar and cap,
+  monuments, hub and tack, nail, section corner; utilities: manholes, catch
+  basin, curb inlet, cleanout, valves, hydrant, meter, poles, guy anchor,
+  well; vegetation; site), or one of **your designs**: Import Design… brings
+  PNG, JPEG, TIFF, PDF or SVG files into the drawing, and "Draw my design in
+  this colour" gives one-colour artwork the point's colour. The size is in
+  points on screen and paper (the same at every zoom, and on a plotted sheet)
+  or in drawing units (a tree 14 ft across).
+- **Labels** tab: a label style lists what the label says, in order (point
+  number, name, elevation, description, raw description, northing, easting;
+  each with text before and after and its decimals), one line each or all on
+  one line, the text height (screen points or drawing units), bold, colour,
+  which side of the marker it sits on and how far off, and whether labels
+  are left out when zoomed far out. No Label is a style too.
+- **Who uses a style**: All Points (the default), the selected points, or
+  point groups. A point uses its own style if it has one, else its point
+  group's (the group lowest in the Point Groups list wins, so `_All Points`
+  at the top is the fallback), else the default. The pickers are also in a
+  point's and a point group's properties, and a **description key** can give
+  matching points a marker and label style as they are imported.
+- **My Library** keeps styles with their designs on this Mac
+  (`~/Library/Application Support/Civil Studio Desktop/PointStyles.json`) to
+  add to other drawings.
+
+Styles and designs are saved in the drawing; drawings from before look as
+they did (a small cross with number, elevation and description). The plan
+view, references and plotted sheets all draw points through
+`PointMarkerRenderer`. From the command line: `-POINTSTYLE` (name, marker,
+size, screen or drawing units, then Default / Selected points / Group),
+`-POINTLABELSTYLE` (name, letters for what it shows, text height, side) and
+`-POINTDESIGN path` (`docs/screenshots/point-display-markers.png`,
+`point-display-labels.png`, `point-display-plan.png`;
+`docs/scripts/point-display-demo.txt`; headless:
+`CIVILSTUDIO_SNAPSHOT_SHEET=pointDisplay`, with
+`CIVILSTUDIO_SNAPSHOT_POINTDISPLAY=labels` for the Labels tab). The 3D view
+still draws points as dots.
+
+### Point file formats
+
+Import Points and **Export Points** each have a format picker
+(`PointFormatPicker`): the standard formats (PNEZD, PENZD, PNEZ, PENZ, NEZ,
+ENZ; comma or space delimited), then **My formats**, then **Custom…**.
+Custom opens the format's settings in the dialog: the columns in order
+(point number, northing, easting, elevation, description, point name, or
+Skip for a column to ignore; click a column to change, move or remove it),
+the delimiter (comma, space, tab, semicolon), header lines to skip on import,
+and decimals and a header line on export. The preview follows every change.
+A custom format can be used once as it is or kept with **Save Format**; saved
+formats are edited and deleted from the picker and live on this Mac
+(`~/Library/Application Support/Civil Studio Desktop/PointFileFormats.json`),
+so every drawing has them. Import picks the format that reads the file best,
+your own included; Export Points also chooses all points, the selected points
+or a point group, shows how the file will start, and remembers the last
+format. A missing elevation reads as 0, and text holding the delimiter is
+quoted. From the command line: `-EXPORTPOINTS` and `-IMPORTPOINTS` (Format
+names a format, then the path)
+(`docs/screenshots/import-points-custom.png`, `export-points-custom.png`;
+`docs/scripts/import-export-demo.txt`; headless:
+`CIVILSTUDIO_SNAPSHOT_SHEET=exportIFC|exportPoints|importPoints`, with
+`CIVILSTUDIO_SNAPSHOT_POINTS=file` for the import dialog and
+`CIVILSTUDIO_SNAPSHOT_POINTFORMAT=custom` to open the custom settings).
 
 ## Coordinate systems and background maps
 
@@ -450,7 +521,17 @@ left-overs (trees, buildings, cars). The filter is honoured everywhere the
 cloud is read: plan and 3D rendering, node snaps, section views, quick
 profiles, extraction picks, and (as an option) export.
 
-**Classify Region** (`POINTCLOUDCLASSIFY`, ReCap's classify-selection) assigns
+**Classify** (`POINTCLOUDCLASSIFY`, Point Cloud ▸ Ground) opens the
+**Classify Point Cloud** panel, which floats over the drawing so the views
+stay in reach: pick a class (or add one), then what gets it: the selected
+points, a polygon or a rectangle drawn in the plan view (the tool stays on
+for more regions), the cloud's crops or the whole cloud, optionally only
+points now of one class and only between two elevations. Under Automatic are
+the classifiers that work out a class themselves (Ground, from a Surface is
+the first; `CloudClassifier.all` is the list a new one is added to), and
+below that the regions made so far, each with an enable switch and delete.
+`-POINTCLOUDCLASSIFY` is the earlier command-line version. A region
+(ReCap's classify-selection) assigns
 a class to the points inside a drawn polygon or rectangle, the current crops,
 or an elevation band: Ground, Building, Vegetation, Water, Road, Noise,
 Unclassified or any code, optionally only for points of one class
@@ -544,6 +625,67 @@ and marks the station on the path in plan, which draws dashed with station
 ticks. The quick profile is temporary (close it with the × in the profile
 view's title bar), as in Civil 3D.
 
+### Feature extraction
+
+**Feature Extraction** (`POINTCLOUDEXTRACT`, Point Cloud ▸ Extract) is a
+floating panel listing the extraction algorithms, each with a description
+and its settings. Algorithms that start from a pick (Edge, Corner, Centre
+Line of a Pipe or Pole) run at each click on the cloud, on the points within
+the Radius, and stay on for more picks; those that work on an area (Flat
+Surface Outline, which also reports slope and the way it falls; Spot
+Elevations on a Grid, from the lowest, middle or any share of each cell's
+elevations) run on the selected cloud points. Lines are kept as superlines
+in the site Point Cloud Features and points as COGO points, and the panel
+keeps a list of what each run found or why it found nothing.
+
+The list is a catalog (`PointCloudFeatureCatalog.all` in
+`PointCloud/PointCloudFeatures.swift`): an algorithm is a `FeatureAlgorithm`
+with an id, name, summary, what it needs (`.pick` or `.selection`), its
+`FeatureParameter`s (lengths default in feet and follow the drawing unit)
+and a `run` closure from points to `ExtractedFeature`s and a message. Adding
+one entry puts a new algorithm in the panel, with its settings, and makes it
+runnable by name from `-POINTCLOUDEXTRACT`. The older one-purpose commands
+(`POINTCLOUDEXTRACTEDGE` and the rest) are still there.
+
+### FF/FL floor flatness report
+
+**FF/FL Report** (`FLOORFLATNESS`, Reports ▸ Survey and Point Cloud ▸ Ground)
+gives the floor flatness (FF) and floor levelness (FL) numbers of an area of
+a scanned slab. New Report sets the name, the cloud, the floor class to
+check against (Conventional 20/15, Moderately flat 25/20, Flat 35/25, Very
+flat 45/35, Super flat 60/40, or typed values), how the sample lines run
+(along and across the longest side, or at 45°), the distance between lines
+(4 ft), the clearance from the edge (2 ft) and the reading radius; then the
+dialog closes for a rectangle or polygon picked in the plan view and comes
+back with the report: the composite FF and FL with pass or fail, the minimum
+local values (three fifths of the specified ones), the lowest line, the area
+and reading counts against the fewest E1155 asks for, warnings, every sample
+line with its own numbers, and CSV to copy or save. Show in the Plan View
+draws the area and its lines, coloured by how each does. Reports are kept in
+the drawing (`Project.floorReports`).
+
+The numbers are computed the way ASTM E1155 (inch-pound) sets out
+(`Algorithms/FloorFlatness.swift`): elevations every 12 in. along each line;
+q = the change in slope between successive 12 in. steps and z = the
+elevation difference over 120 in.; FF = 4.57 / (3·Sq + |mean q|) and
+FL = 12.5 / (3·Sz + |mean z|) in inches; lines combined two at a time
+weighted by their reading counts. Each reading is the middle elevation of
+the cloud points within the radius, leaving out anything more than a tenth
+of a foot above the lowest, so furniture, walls and a ceiling over the floor
+do not count. Scanner noise lowers the numbers (a clean 1/16 in. wave that
+would score FF 59 reads about FF 52 with 0.3 mm noise), so this is a survey
+check and not a certified test; the standard's text was not available to
+check the constants against, which are the commonly published ones.
+`-FLOORFLATNESS` takes two corners from the command line
+(`docs/screenshots/floor-flatness-report.png`, `floor-flatness-plan.png`,
+`pointcloud-classify-panel.png`, `pointcloud-feature-extraction.png`;
+`docs/scripts/pointcloud-tools-demo.txt`; headless:
+`CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClassify|pointCloudFeatures`,
+`CIVILSTUDIO_SNAPSHOT_SHEET=floorFlatness`, and the script directives
+`@classify code,x1,y1,x2,y2[,zmin,zmax]`, `@classifypick code[,polygon]` and
+`@featurepick id`, which start the panels' own region and pick tools for the
+corners or picks on the lines that follow).
+
 ## Pipe networks
 
 Pipe networks work the way you draw them, not the way Civil 3D's structure-to-
@@ -599,8 +741,28 @@ structure-to-structure networks migrate into runs and catalog types), round
 trip through LandXML (bends become null-structure nodes), and export to
 **IFC4** (Insert/Output ▸ IFC): each run segment is an IfcPipeSegment with a
 hollow circular or rectangular profile, each structure an
-IfcDistributionChamberElement built from its parts, georeferenced with
-IfcMapConversion and tagged with property sets. IFC import reads
+IfcDistributionChamberElement built from its parts, tagged with property
+sets. **Export to IFC** opens a dialog (`IFCExportOptions`) for the networks
+to write, where the model sits and its unit:
+
+- *On the drawing's coordinates* (the default): the IfcSite is placed at the
+  networks' real easting and northing, so every viewer and every model it is
+  linked into shows the pipes on the drawing's coordinate system. Element
+  coordinates stay relative to the site, which keeps large state plane values
+  from losing precision in single-precision viewers.
+- *At a local origin, with a map conversion*: the model sits near 0,0 and the
+  offset is an IfcMapConversion, which georeferencing software applies and
+  many viewers ignore (this was the only behaviour before).
+- *At a local origin*: near 0,0 with no georeference.
+- Units: the drawing's (feet and US survey feet are written as
+  IfcConversionBasedUnit, so the numbers in the file are the drawing's) or
+  metres. A catalog coordinate system is named in IfcProjectedCRS.
+
+The dialog shows where the lower-left corner of the networks lands in the
+file and remembers the choices. `-EXPORTIFC` does the same from the command
+line (Position, Units, then the path), and the CLI takes
+`--position drawing|map|local --units drawing|metres`
+(`docs/screenshots/export-ifc-dialog.png`). IFC import reads
 IfcPipeSegment/IfcPipeFitting extrusions and swept-disk solids (Revit-style)
 and IfcDistributionChamberElement solids, with units, map conversion, mapped
 items and materials, so larger pipe parts (fire or water mains) from other
@@ -671,48 +833,147 @@ Reports menu lists the same items. Verified headlessly with
 
 ## Plan sheets and PDF export
 
-A **plan sheet** is a page with a border, a title block and one viewport of
-the model at a plan scale (Civil 3D's layouts and Plan Production view
-frames). Sheets are kept in the drawing (`Project.sheets`,
-`Model/PlanSheet.swift`) and exported as a PDF sheet set.
+A **plan sheet** is a page with a border, a title block and any number of
+**views** (Civil 3D's layouts with viewports, and Plan Production's sheets).
+Sheets, title blocks, images and sheet templates are kept in the drawing
+(`Project.sheets`, `titleBlocks`, `sheetImages`, `sheetTemplates`;
+`Model/PlanSheet.swift`, `Model/SheetTitleBlocks.swift`) and exported as a
+PDF sheet set. The tools are on Output ▸ Plan Sheets.
 
-- **Create Sheet** (`CREATESHEET`, Output ▸ Plan Sheets): pick two corners
-  of the area in the plan view, or take the drawing **E**xtents or the
-  current **V**iew; the sheet is centred on the area at the largest standard
-  scale that shows all of it (1" = 10' … 500' in foot drawings, 1:50 …
-  1:5000 in metre drawings).
-- **Sheets Along Alignment** (`SHEETSALONGALIGNMENT`, Civil 3D's Create View
-  Frames): a series of sheets that follow an alignment at a scale, each
-  turned so its stretch runs left to right, overlapping the next by a tenth,
-  numbered on from the last sheet and titled with its station range.
-- **Plan Sheets** (`SHEETS`): the manager. The sheets on the left (new,
-  duplicate, delete, reorder), a live preview of the selected sheet's PDF
-  page in the middle, and on the right its number and title, paper (ANSI
-  A–E, ARCH C–E, ISO A4–A0) and orientation, scale (standard or typed),
-  centre, rotation, Fit Extents / Use Plan View, the title block (project,
-  client, company, drawn, checked, date, revision; one click copies it to
-  every sheet) and the north arrow, scale bar and background map switches.
-- **Export PDF** (`EXPORTPDF` / `PLOT`, or Export This Sheet / Export All in
-  the manager; `-EXPORTPDF` takes a typed path, a bare file name landing
-  next to the drawing): one PDF with a page per sheet at true paper size.
-  The viewport is drawn by the plan view's own code, so everything the plan
-  shows is on the sheet: lines, arcs, text, contours, points and labels,
-  alignments, parcels, superlines, corridors and pipe networks as vectors;
-  point clouds, PDF underlays and the background map as images (about
-  180–290 dpi; the export waits for cloud nodes and map tiles to load). The
-  page is white with ACI 7 drawn black, and nothing of the screen (grid,
-  selection, grips, command previews) is plotted. The north arrow turns with
-  the sheet and the graphic scale matches the plan scale.
+**Views.** Each view is a rectangle of the page with an optional label under
+it (title, scale, and a detail bubble with the detail and sheet numbers):
 
-The plan view outlines every sheet's viewport as a dashed purple frame with
-its number (switch in the manager). `PlanSheetRenderer` composes the page;
-`PlanNSView.configureForPlot` puts the plan view in plot mode
-(`docs/screenshots/plan-sheets-manager.png`, `plan-sheets-frames.png`,
-`plan-sheet-site-plan.png`, `plan-sheet-alignment.png`,
-`plan-sheet-pointcloud.png`; `docs/scripts/plan-sheets-demo.txt`; headless:
-`CIVILSTUDIO_SNAPSHOT_SHEET=planSheets`). Not yet: several viewports on a
-sheet, profile or section views on sheets, match lines, plot styles
-(monochrome, lineweights) and custom title block artwork.
+- **Plan**: the model at a plan scale (1" = 10' … 500' in foot drawings,
+  1:50 … 1:5000 in metre drawings, or any typed scale), centred on a point
+  and optionally turned, with a north arrow, graphic scale and background
+  map. It is drawn by the plan view's own code, so everything the plan shows
+  is on the sheet as vectors (point clouds, underlays and map tiles as
+  images). A plan view pointed at details drawn in model space is a detail.
+- **Profile**: the alignment's ground and design profiles over a station
+  range, on a station and elevation grid, with PVIs, grades and the pipe
+  networks that reference the alignment; horizontal scale and vertical
+  exaggeration (Fit Vertical picks the largest usual one that shows it all).
+- **Quick Profile**: every surface, and the point cloud points within a
+  slab, along a line drawn in the plan view (`CREATEQUICKPROFILE`), on the
+  same grid as a profile. The view keeps the line, so it is recomputed when
+  the sheet is drawn and needs no alignment; From and To limit it to a
+  stretch of the line.
+- **Section**: every surface (ground, corridor top and datum, grading) cut
+  across the alignment at a station, with left and right swaths.
+- **3D View**: the 3D model view (surfaces, pipes, structures, point clouds)
+  from a turn and tilt, framed to fit, as an image; or, when a window of the
+  3D view was picked, the model seen from where the view was, looking through
+  that window (`SheetCamera`: eye, aim point, angle and shape).
+- **Image**: a PNG, JPEG, TIFF, PDF or SVG imported into the drawing (a PDF
+  stays vector). **Notes**: wrapped text at a text height. **Sheet Index**:
+  every sheet's number and title. **Blank**: an empty labelled box, the
+  starting point of a detail.
+
+**Making sheets.** **New Sheet** (`CREATESHEET`, `NEWSHEET`) opens a dialog
+instead of asking on the command line: the layouts as pictures of the page
+(Plan, Plan and Profile, Plan with 3D View, Cross Sections 3 × 2 with
+stations spread along the alignment, Detail Sheets 2 × 2, 3 × 2 and 4 × 3 of
+numbered detail boxes, Notes and Details, a Cover Sheet with title, site map
+and sheet index, and your saved templates), then number, title, paper,
+orientation, title block, what the plan shows (the whole drawing or what the
+plan view shows now), its scale (fit, or a standard scale) and the alignment
+for profiles and sections. **Pick a Window in the Plan View** closes the
+dialog, takes two corners (`SHEETWINDOW`) and makes the sheet with those
+choices. **Sheets Along Alignment** (`SHEETSALONGALIGNMENT`, Civil 3D's
+Create View Frames and Create Sheets) opens the same dialog with "A series
+of sheets along it" on: plan, or plan and profile, sheets that follow an
+alignment at a scale, each turned so its stretch runs left to right and
+overlapping the next by a tenth; where two sheets meet, each plan gets a
+**match line** across the alignment with its station and the sheet to turn
+to, and the profile under a plan covers the same stretch at the same scale.
+Any sheet can be saved as a **template** (paper, title block and views) and
+new sheets started from it. The typed versions remain for scripts as
+`-CREATESHEET` and `-SHEETSALONGALIGNMENT`.
+
+**Putting a view on a sheet.** The plan view (top right corner), the profile
+view and the 3D view each have a **To Sheet** menu with two lists of the
+sheets to send it to (New Sheet, or any sheet in the drawing):
+
+- **All of what the view shows**: the plan area at the nearest standard scale
+  that shows it, the alignment's profile or the quick profile on screen, or
+  the whole model from the angle the 3D view is turned to (`PLANTOSHEET`,
+  `PROFILETOSHEET`, `MODELTOSHEET`).
+- **A part picked on screen**: *A Window I Pick in the Plan View* takes two
+  corners and makes a viewport of exactly that window at the nearest standard
+  scale (`PLANWINDOWTOSHEET`); *A Stretch I Drag in the Profile View* outlines
+  the profile view, takes a drag across it (or `start,end` typed) and shows
+  that stretch of the alignment's profile or the quick profile
+  (`PROFILERANGETOSHEET`); *A Window I Drag in the 3D View* takes a window of
+  the 3D view, switching to Plan + 3D if the 3D view is hidden, and keeps its
+  shape (`MODELWINDOWTOSHEET`). Esc cancels a pick.
+
+Where the view lands: it fills the first empty detail box; else it goes into
+a sizeable empty area of the page (a profile takes the top of it); else it
+makes room, a profile docking along the bottom and a plan or 3D view down
+the right, with the views already there squeezed (a plan then shows less at
+the same scale, and a profile moves to the next scale that still shows all
+of it). The manager then opens on the new view. The same choices are on
+Output ▸ Plan Sheets ▸ Add View to Sheet, the app menu, the plan and 3D
+right-click menus (Add This View / Add a Window to a Sheet) and the
+manager's Views "+" menu, where a pick closes the manager and reopens it on
+the new view. Typed without a menu, the commands use the sheet last worked
+on, else a new one.
+
+**Plan Sheets** (`SHEETS`) is the manager: the sheets on the left; a live
+preview of the selected sheet's PDF page in the middle, where a click
+selects a view, a drag moves it and its lower-right corner resizes it
+(snapped to an eighth of an inch); and on the right the Sheet tab (number,
+title, paper from ANSI A–E, ARCH C–E and ISO A4–A0, orientation, title block
+layout and values, Save as Template) or the Views tab (the view list with
+add, duplicate, remove and Arrange from a layout, and the selected view's
+settings and position).
+
+**Title block builder** (`TITLEBLOCK`, or the Title Blocks mode of the
+manager). A title block is a strip along the bottom of the border or a
+column down its right side, divided into cells. Three are built in (Standard
+Strip, Strip with Logo, Right Side Block); Duplicate copies one into the
+drawing to edit. Click a cell in the preview, then set what it holds: a
+sheet field (project, client, company, sheet title, sheet number, sheet n of
+N, scale, date, drawn by, checked by, revision, drawing name), fixed text, or
+an image; its small caption, text height, weight and alignment; and Split
+Left | Right, Split Top | Bottom or Delete to shape the grid (a deleted
+cell's space goes to the neighbour sharing its edge; the cell rectangle can
+also be typed in per cent). **Import Logo…** brings a PNG, JPEG, TIFF, PDF or
+SVG into the drawing and fits it in the cell (`-SHEETLOGO path` does it from
+the command line, copying a built-in block first). Use on This Sheet / All
+Sheets applies a block; sheets keep their views in place when a block's edge
+or size changes. The Library menu saves a block with its logos on this Mac
+and adds it to other drawings.
+
+**Export PDF** (`EXPORTPDF` / `PLOT`, or Export This Sheet / Export All in
+the manager; `-EXPORTPDF` takes a typed path, a bare file name landing next
+to the drawing) writes one PDF with a page per sheet at true paper size. The
+page is white with ACI 7 drawn black, and nothing of the screen (grid,
+selection, grips, command previews) is plotted; the export waits for point
+cloud nodes and map tiles to load.
+
+The plan view outlines every plan view of every sheet as a dashed purple
+frame with its sheet number (switch in the manager). `PlanSheetRenderer`
+composes the page; `PlanNSView.configureForPlot` and
+`ModelSCNView.configureForPlot` put the plan and 3D views in plot mode
+(`docs/screenshots/new-sheet-dialog.png`, `to-sheet-buttons.png`, `sheet-view-grabbed.png`,
+`plan-sheet-picked-views.png`, `profile-stretch-pick.png`,
+`plan-sheet-quick-profile.png`, `plan-sheets-manager.png`, `title-block-builder.png`,
+`plan-sheets-frames.png`, `plan-sheet-cover.png`,
+`plan-sheet-plan-profile.png`, `plan-sheet-3d.png`,
+`plan-sheet-sections.png`, `plan-sheet-details.png`,
+`plan-sheet-pointcloud.png`; `docs/scripts/plan-sheets-demo.txt`,
+`sheet-grab-demo.txt`, `sheet-pick-demo.txt`; headless:
+`CIVILSTUDIO_SNAPSHOT_SHEET=newSheet`, or `planSheets` with
+`CIVILSTUDIO_SNAPSHOT_SHEETS=views|builder`; the script directive
+`@grab plan|profile|3d[,new]` does what To Sheet does for the sheet last
+worked on or a new one, and `@profiledrag fx1,fx2` and
+`@window3d fx1,fy1,fx2,fy2` drag across the profile view and the 3D view
+with real mouse events (fractions of the view) to answer the pick prompts;
+command-line helpers
+`-TITLEBLOCK name`, `-SHEETLOGO path`, `-SHEETFIELD field value`). Not yet:
+plot styles (monochrome, lineweights), free-form lines and text drawn on the
+sheet itself, and profile or section views with data bands.
 
 ## The ribbon
 
@@ -756,11 +1017,17 @@ either the first place each button appears (Home keeps its buttons) or the
 last (the specialised tabs keep theirs). Apply shows the draft on the ribbon,
 Done applies and closes, Reset to Default restores the shipped layout, and
 Import / Export read and write the layout as JSON. The layout is kept in the
-preferences once it differs from the default
+preferences once it differs from the default. A saved layout still receives
+buttons that join the default layout in a later version: each is added once,
+in the panel where the default has it, after the nearest neighbour that is
+still there, and the command line says what the ribbon gained; an item you
+then remove stays removed (`RibbonCatalog.layoutVersion` and `additions`,
+`RibbonConfig.addNewItems`)
 (`docs/screenshots/ribbon-customize.png`, `ribbon-home-deduplicated.png`;
 headless: `CIVILSTUDIO_SNAPSHOT_SHEET=customizeRibbon`,
-`CIVILSTUDIO_SNAPSHOT_RIBBON=dedupeFirst|dedupeLast`; captures always draw
-the default layout and never save one).
+`CIVILSTUDIO_SNAPSHOT_RIBBON=dedupeFirst|dedupeLast|saved`; captures draw
+the default layout, or with `saved` the layout in the preferences as the app
+would load it, and never save one).
 
 ## Headless UI check
 

@@ -54,6 +54,7 @@ extension RibbonCatalog {
         b("cmd.POINTBYBEARING", "Bearing/Distance", "location.north.line"),
         b("cmd.POINTSFROMENTITIES", "Points from Objects", "arrow.triangle.2.circlepath"),
         b("cmd.STAKEOUT", "Stakeout", "scope"),
+        b("cmd.POINTDISPLAY", "Point Display", "mappin.and.ellipse"),
         b("app.exportPoints", "Export Points", "square.and.arrow.up"),
         b("sheet.createPointGroup", "Create Point Group", "folder.badge.plus"),
         b("cmd.COGOINVERSE", "Inverse", "arrow.left.and.right"),
@@ -149,7 +150,9 @@ extension RibbonCatalog {
         b("cmd.POINTCLOUDEXTRACTCENTERLINE", "Center Line", "cylinder"),
         b("cmd.CREATESURFACEFROMPOINTCLOUD", "Create Surface", "square.3.layers.3d.down.right"),
         b("cmd.POINTCLOUDCLASSIFYGROUND", "Classify Ground", "mountain.2"),
-        b("cmd.POINTCLOUDCLASSIFY", "Classify Region", "lasso"),
+        b("cmd.POINTCLOUDCLASSIFY", "Classify", "lasso"),
+        b("cmd.POINTCLOUDEXTRACT", "Feature Extraction", "wand.and.stars"),
+        b("cmd.FLOORFLATNESS", "FF/FL Report", "square.grid.3x3.middle.filled"),
         b("modify.edit-elevations.elevation-editor", "Elevation Editor", "tablecells"),
         b("cmd.QUICKELEVATIONEDIT", "Quick Elevation Edit", "bolt.badge.a"),
         b("cmd.INSERTPI", "Insert Elevation Point", "plus.circle"),
@@ -192,13 +195,15 @@ extension RibbonCatalog {
         b("app.exportIFC", "Export to IFC", "cube.transparent"),
         b("cmd.CUI", "Customize Ribbon", "slider.horizontal.3"),
         b("cmd.SHEETS", "Plan Sheets", "doc.richtext"),
-        b("cmd.CREATESHEET", "Create Sheet", "plus.rectangle.on.rectangle"),
+        b("cmd.CREATESHEET", "New Sheet", "plus.rectangle.on.rectangle"),
         b("cmd.SHEETSALONGALIGNMENT", "Sheets Along Alignment", "rectangle.split.3x1"),
         b("cmd.EXPORTPDF", "Export PDF", "arrow.down.doc"),
+        b("cmd.TITLEBLOCK", "Title Blocks", "rectangle.bottomthird.inset.filled"),
     ]
 
     /// The built-in controls (pickers, checkboxes, sliders, menus).
     static let builtInControls: [RibbonItemDef] = [
+        c("ctl.output.add-to-sheet", "Add View to Sheet (menu)", 1),
         c("ctl.design.surfaces.no-surfaces", "Add Selection to Surface (menu)", 1),
         c("ctl.design.surfaces.no-surfaces-2", "Rebuild Surface (menu)", 1),
         c("ctl.cad.layers.set-current-layer", "Current Layer", 1),
@@ -307,6 +312,7 @@ extension RibbonCatalog {
             i("app.importPoints", brk: true),
             i("app.exportPoints"),
             i("sheet.createPointGroup"),
+            i("cmd.POINTDISPLAY", large: true),
         ]))
         p.append(panel("survey.cogo", "COGO", [
             i("cmd.COGOINVERSE", large: true),
@@ -459,6 +465,7 @@ extension RibbonCatalog {
             i("cmd.POINTCLOUDCLASSIFYSELECTION"),
         ]))
         p.append(panel("pointCloud.extract", "Extract", [
+            i("cmd.POINTCLOUDEXTRACT", large: true),
             i("cmd.POINTCLOUDCREATEPOINT", large: true),
             i("cmd.POINTCLOUDEXTRACTEDGE", brk: true),
             i("cmd.POINTCLOUDEXTRACTCORNER"),
@@ -469,6 +476,7 @@ extension RibbonCatalog {
             i("cmd.POINTCLOUDCLASSIFYGROUND", brk: true),
             i("cmd.POINTCLOUDCLASSIFY"),
             i("cmd.CREATEQUICKPROFILE"),
+            i("cmd.FLOORFLATNESS", large: true),
         ]))
         return RibbonTabConfig(id: "pointCloud", title: "Point Cloud", isHidden: false, panels: p)
     }
@@ -552,6 +560,7 @@ extension RibbonCatalog {
         ]))
         p.append(panel("reports.survey", "Survey", [
             i("sheet.stakeoutReport", large: true),
+            i("cmd.FLOORFLATNESS", large: true),
         ]))
         return RibbonTabConfig(id: "reports", title: "Reports", isHidden: false, panels: p)
     }
@@ -618,6 +627,8 @@ extension RibbonCatalog {
             i("cmd.CREATESHEET", large: true),
             i("cmd.SHEETSALONGALIGNMENT", large: true),
             i("cmd.EXPORTPDF", large: true),
+            i("cmd.TITLEBLOCK", large: true),
+            i("ctl.output.add-to-sheet", brk: true),
         ]))
         return RibbonTabConfig(id: "output", title: "Output", isHidden: false, panels: p)
     }

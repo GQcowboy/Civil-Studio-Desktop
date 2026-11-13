@@ -206,6 +206,32 @@ final class ViewState: ObservableObject {
     var planVisibleBounds: Bounds2D?
     /// The sheet the Plan Sheets manager opens on.
     var selectedSheetID: UUID?
+    /// Open the Plan Sheets manager in the title block builder, or on its Views tab (captures).
+    var sheetsOpenInBuilder = false
+    var sheetsOpenOnViews = false
+    /// The view the manager opens on (a view just added from the plan, profile or 3D view).
+    var selectedSheetViewID: UUID?
+    /// How the 3D model view is turned right now (written by the view), for 3D View to Sheet.
+    var modelCamera: (yaw: Double, pitch: Double)?
+    /// Where the next view picked on screen goes (set by a To Sheet menu; the pick commands take it). With
+    /// none set they use the sheet last worked on.
+    var sheetGrabTarget: SheetGrabTarget?
+    /// The stretch being dragged in the profile view for a station range prompt.
+    @Published var profileRangeDrag: ClosedRange<Double>?
+    /// What the Classify Point Cloud panel is set to, for the region being drawn in the plan view.
+    var pendingCloudClassify: PendingCloudClassify?
+    /// The algorithm and settings the Feature Extraction panel is picking for.
+    var pendingFeatureRun: (algorithm: String, values: [String: Double])?
+    /// What the feature algorithms found, newest first, for the panel.
+    @Published var cloudFeatureLog: [CloudFeatureLogEntry] = []
+    /// The settings of the FF/FL report whose area is being picked.
+    var pendingFloorReport: PendingFloorReport?
+    /// The FF/FL report drawn in the plan view (its area and sample lines) and opened in the dialog.
+    @Published var shownFloorReportID: UUID?
+    /// Open the New Sheet dialog set to a series along an alignment.
+    var newSheetSeries = false
+    /// The New Sheet dialog's choices while a window is being picked in the plan view.
+    var pendingSheetOptions: NewSheetOptions?
     /// The temporary quick profile (CreateQuickProfile) shown in the profile view.
     @Published var quickProfile: QuickProfile?
     @Published var lastMessage: String = "Ready"

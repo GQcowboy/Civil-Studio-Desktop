@@ -35,9 +35,47 @@ public enum IFC {
 
 // MARK: - Writer
 
+/// How an IFC file is positioned and what unit it is written in.
+public struct IFCExportOptions: Hashable, Sendable {
+    public enum Position: String, CaseIterable, Identifiable, Sendable {
+        /// The site is placed at its real easting and northing, so every
+        /// element's world position is its drawing coordinate in any viewer.
+        case drawingCoordinates = "On the drawing's coordinates"
+        /// Elements sit near the file origin and the real position is given
+        /// by IfcMapConversion, which georeferencing software applies and
+        /// many viewers ignore.
+        case mapConversion = "At a local origin, with a map conversion"
+        /// Elements sit near the file origin with no georeference at all.
+        case localOrigin = "At a local origin"
+        public var id: String { rawValue }
+    }
+    public enum Units: String, CaseIterable, Identifiable, Sendable {
+        case drawing = "Drawing units"
+        case metres = "Metres"
+        public var id: String { rawValue }
+    }
+
+    public var position: Position
+    public var units: Units
+    public init(position: Position = .drawingCoordinates, units: Units = .drawing) { self.position = position; self.units = units }
+
+    /// The length unit the file is written in for a drawing in `unit`.
+    public func fileUnit(for unit: LinearUnit) -> LinearUnit { units == .metres ? .meter : unit }
+}
+
 public enum IFCWriter {
-    public static func write(project p: Project, networkIDs: Set<UUID>? = nil) -> String {
-        let k = p.linearUnit.metersPerUnit
+    /// The corner the file's local coordinates are measured from: the lower
+    /// left of the networks written (drawing units).
+    public static func localOrigin(project p: Project, networkIDs: Set<UUID>? = nil) -> Point2D {
+        var b: Bounds2D? = nil
+        for n in p.pipeNetworks where networkIDs == nil || networkIDs!.contains(n.id) { b = Bounds2D.union(b, n.bounds) }
+        return b.map { Point2D(x: $0.minX, y: $0.minY) } ?? .zero
+    }
+
+    public static func write(project p: Project, networkIDs: Set<UUID>? = nil, options: IFCExportOptions = IFCExportOptions()) -> String {
+        let fileUnit = options.fileUnit(for: p.linearUnit)
+        // Drawing units to file units.
+        let k = p.linearUnit.metersPerUnit / fileUnit.metersPerUnit
         let nets = p.pipeNetworks.filter { networkIDs == nil || networkIDs!.contains($0.id) }
         var lines: [String] = []
         var next = 1
@@ -55,12 +93,12 @@ public enum IFCWriter {
         func pt(_ x: Double, _ y: Double, _ z: Double) -> Int { add("IFCCARTESIANPOINT((\(f(x)),\(f(y)),\(f(z))))") }
         func dir(_ x: Double, _ y: Double, _ z: Double) -> Int { add("IFCDIRECTION((\(f(x)),\(f(y)),\(f(z))))") }
 
-        // Coordinates are written relative to the network extents so the file
-        // stays near the origin; the offset is recorded in IfcMapConversion.
-        var origin = Point2D.zero
-        var b: Bounds2D? = nil
-        for n in nets { b = Bounds2D.union(b, n.bounds) }
-        if let b { origin = Point2D(x: b.minX, y: b.minY) }
+        // Element coordinates are written relative to the network extents, so
+        // the numbers in each solid stay small (large ones lose precision in
+        // single-precision viewers). Where that corner really is goes in the
+        // site's placement (every viewer applies it), in IfcMapConversion
+        // (georeferencing software applies it), or nowhere.
+        let origin = localOrigin(project: p, networkIDs: networkIDs)
 
         let stamp = ISO8601DateFormatter().string(from: Date())
         let header = """
@@ -77,15 +115,40 @@ public enum IFCWriter {
         let worldPlacement = add("IFCAXIS2PLACEMENT3D(#\(worldOrigin),#\(zAxis),#\(xAxis))")
         let context = add("IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#\(worldPlacement),$)")
         let body = add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#\(context),$,.MODEL_VIEW.,$)")
-        let lengthUnit = add("IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)")
-        let areaUnit = add("IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)")
-        let volumeUnit = add("IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)")
+        var lengthUnit = add("IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)")
+        var areaUnit = add("IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)")
+        var volumeUnit = add("IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)")
+        if fileUnit != .meter {
+            // Feet as conversion-based units over the SI ones.
+            let m = fileUnit.metersPerUnit
+            let name = fileUnit == .usSurveyFoot ? "US SURVEY FOOT" : "FOOT"
+            func converted(_ kind: String, _ unitName: String, _ measure: String, _ factor: Double, _ si: Int, _ exponent: Int) -> Int {
+                let dims = add("IFCDIMENSIONALEXPONENTS(\(exponent),0,0,0,0,0,0)")
+                let mw = add("IFCMEASUREWITHUNIT(\(measure)(\(String(format: "%.12g", factor))),#\(si))")
+                return add("IFCCONVERSIONBASEDUNIT(#\(dims),.\(kind).,\(str(unitName)),#\(mw))")
+            }
+            lengthUnit = converted("LENGTHUNIT", name, "IFCLENGTHMEASURE", m, lengthUnit, 1)
+            areaUnit = converted("AREAUNIT", "SQUARE " + name, "IFCAREAMEASURE", m * m, areaUnit, 2)
+            volumeUnit = converted("VOLUMEUNIT", "CUBIC " + name, "IFCVOLUMEMEASURE", m * m * m, volumeUnit, 3)
+        }
         let angleUnit = add("IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)")
         let units = add("IFCUNITASSIGNMENT((#\(lengthUnit),#\(areaUnit),#\(volumeUnit),#\(angleUnit)))")
         let project = add("IFCPROJECT('\(IFC.guid())',$,\(str(p.name)),$,$,$,$,(#\(context)),#\(units))")
-        let crs = add("IFCPROJECTEDCRS('EPSG:0',\(str("Drawing coordinates in \(p.linearUnit.rawValue), written in metres")),$,$,$,$,#\(lengthUnit))")
-        add("IFCMAPCONVERSION(#\(context),#\(crs),\(f(origin.x * k)),\(f(origin.y * k)),0.0,1.0,0.0,1.0)")
-        let sitePlacement = add("IFCLOCALPLACEMENT($,#\(worldPlacement))")
+        if options.position != .localOrigin {
+            // The coordinate system by its catalog code and name when the drawing has one. With the site on
+            // the drawing's coordinates the conversion is the identity: the file's coordinates are the map's.
+            let system = CoordinateSystemCatalog.system(code: p.geoLocation?.systemCode)
+            let crsName = system?.code ?? p.geoLocation.map { $0.name.isEmpty ? "Drawing coordinates" : $0.name } ?? "Drawing coordinates"
+            let description = (system?.name ?? "Drawing coordinates") + " (\(fileUnit.abbreviation))"
+            let crs = add("IFCPROJECTEDCRS(\(str(crsName)),\(str(description)),\(system.map { str($0.datum) } ?? "$"),$,\(system.map { str($0.kindName) } ?? "$"),$,#\(lengthUnit))")
+            let shift = options.position == .mapConversion ? origin : .zero
+            add("IFCMAPCONVERSION(#\(context),#\(crs),\(f(shift.x * k)),\(f(shift.y * k)),0.0,1.0,0.0,1.0)")
+        }
+        let siteAxes: Int
+        if options.position == .drawingCoordinates {
+            siteAxes = add("IFCAXIS2PLACEMENT3D(#\(pt(origin.x * k, origin.y * k, 0)),#\(zAxis),#\(xAxis))")
+        } else { siteAxes = worldPlacement }
+        let sitePlacement = add("IFCLOCALPLACEMENT($,#\(siteAxes))")
         let site = add("IFCSITE('\(IFC.guid())',$,'Site',$,$,#\(sitePlacement),$,$,.ELEMENT.,$,$,$,$,$)")
         add("IFCRELAGGREGATES('\(IFC.guid())',$,$,$,#\(project),(#\(site)))")
 

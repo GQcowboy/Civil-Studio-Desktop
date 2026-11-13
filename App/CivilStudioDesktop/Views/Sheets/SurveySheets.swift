@@ -176,6 +176,8 @@ struct DescriptionKeysSheet: View {
                             TextField("Format ($* raw, $0 code, $1… words)", text: Binding(get: { k.format }, set: { v in edit("Key Format") { $0.format = v } }))
                             TextField("Point group", text: Binding(get: { k.pointGroup }, set: { v in edit("Key Group") { $0.pointGroup = v } }))
                             TextField("Description", text: Binding(get: { k.description }, set: { v in edit("Key Description") { $0.description = v } }))
+                            PointStylePickers(document: document, unset: "Leave as it is", styleID: k.pointStyleID, labelStyleID: k.labelStyleID,
+                                              setStyle: { v in edit("Key Marker Style") { $0.pointStyleID = v } }, setLabel: { v in edit("Key Label Style") { $0.labelStyleID = v } })
                         }.formStyle(.columns)
                         let sample = document.project.points.first { k.matches($0) }
                         Text(sample.map { "Example: \"\($0.rawDescription)\" → \"\(k.expand($0.rawDescription))\"" } ?? "No current point matches this code.").font(.caption).foregroundStyle(.secondary)

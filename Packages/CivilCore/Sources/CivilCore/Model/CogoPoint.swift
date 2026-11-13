@@ -12,6 +12,9 @@ public struct CogoPoint: Identifiable, Hashable, Codable, Sendable {
     public var fullDescription: String
     /// Layer the point is drawn on (empty = the default point marker).
     public var layer: String
+    /// This point's own marker and label style (nil = its point group's, else the drawing's default).
+    public var pointStyleID: UUID?
+    public var labelStyleID: UUID?
 
     public init(id: UUID = UUID(), number: Int, name: String? = nil, location: Point3D, rawDescription: String = "", fullDescription: String = "", layer: String = "") {
         self.id = id
@@ -23,7 +26,7 @@ public struct CogoPoint: Identifiable, Hashable, Codable, Sendable {
         self.layer = layer
     }
 
-    private enum CodingKeys: String, CodingKey { case id, number, name, location, rawDescription, fullDescription, layer }
+    private enum CodingKeys: String, CodingKey { case id, number, name, location, rawDescription, fullDescription, layer, pointStyleID, labelStyleID }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -34,6 +37,8 @@ public struct CogoPoint: Identifiable, Hashable, Codable, Sendable {
         rawDescription = try c.decodeIfPresent(String.self, forKey: .rawDescription) ?? ""
         fullDescription = try c.decodeIfPresent(String.self, forKey: .fullDescription) ?? ""
         layer = try c.decodeIfPresent(String.self, forKey: .layer) ?? ""
+        pointStyleID = try c.decodeIfPresent(UUID.self, forKey: .pointStyleID)
+        labelStyleID = try c.decodeIfPresent(UUID.self, forKey: .labelStyleID)
     }
 
     /// The description to show: the full description when keys set one, else the raw one.
@@ -56,6 +61,9 @@ public struct PointGroup: Identifiable, Hashable, Codable, Sendable {
     public var descriptionPattern: String?
     public var explicitPointNumbers: Set<Int>
     public var includeAll: Bool
+    /// The marker and label style the group's points take unless a point has its own.
+    public var pointStyleID: UUID?
+    public var labelStyleID: UUID?
 
     public init(id: UUID = UUID(), name: String, descriptionPattern: String? = nil, explicitPointNumbers: Set<Int> = [], includeAll: Bool = false) {
         self.id = id
@@ -116,6 +124,9 @@ public struct DescriptionKey: Identifiable, Hashable, Codable, Sendable {
     /// Point group the matching points join (created when missing); empty = none.
     public var pointGroup: String
     public var description: String
+    /// The marker and label style matching points are given (nil = leave them as they are).
+    public var pointStyleID: UUID?
+    public var labelStyleID: UUID?
 
     public init(id: UUID = UUID(), code: String, layer: String = "", format: String = "$*", pointGroup: String = "", description: String = "") {
         self.id = id

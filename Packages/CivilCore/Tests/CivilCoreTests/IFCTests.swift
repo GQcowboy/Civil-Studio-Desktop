@@ -55,6 +55,44 @@ final class IFCTests: XCTestCase {
         XCTAssertEqual(q.structureCatalog.stack(st, rim: mh.rimElevation, sump: mh.sumpOverride!).count, 4)
     }
 
+    func testExportPositionAndUnits() throws {
+        var p = Project(name: "Geo", linearUnit: .usSurveyFoot)
+        let storm = p.pipeCatalog.types.first { $0.nominalSize == "18\"" && $0.service == "Storm" }!
+        var n = PipeNetwork(name: "Storm")
+        n.runs.append(PipeRun(name: "Pipe - (1)", pipeTypeID: storm.id, points: [Point3D(x: 3_100_250, y: 1_700_500, z: 5280), Point3D(x: 3_100_400, y: 1_700_620, z: 5278)]))
+        n.structures.append(NetworkStructure(name: "MH 1", structureTypeID: StructureCatalog.Stock.manhole, location: Point2D(x: 3_100_250, y: 1_700_500), rimElevation: 5288))
+        p.pipeNetworks.append(n)
+        XCTAssertEqual(IFCWriter.localOrigin(project: p), Point2D(x: 3_100_250, y: 1_700_500))
+
+        func firstPlacementAfter(_ marker: String, in text: String) -> String { String(text[text.range(of: marker)!.lowerBound...].prefix(200)) }
+        for position in IFCExportOptions.Position.allCases {
+            for units in IFCExportOptions.Units.allCases {
+                let text = IFCWriter.write(project: p, options: IFCExportOptions(position: position, units: units))
+                // Whatever the choice, reading it back puts the network where it was.
+                let r = try IFCReader.read(text: text).scaled(to: .usSurveyFoot)
+                let run = try XCTUnwrap(r.network.runs.first)
+                if position == .localOrigin {
+                    XCTAssertEqual(run.points[0].x, 0, accuracy: 1e-2); XCTAssertEqual(run.points[1].y, 120, accuracy: 1e-2)
+                    XCTAssertFalse(text.contains("IFCMAPCONVERSION"))
+                } else {
+                    XCTAssertEqual(run.points[0].x, 3_100_250, accuracy: 1e-2); XCTAssertEqual(run.points[1].y, 1_700_620, accuracy: 1e-2)
+                    XCTAssertTrue(text.contains("IFCMAPCONVERSION"))
+                }
+                XCTAssertEqual(run.points[0].z, 5280, accuracy: 1e-2)
+                XCTAssertEqual(text.contains("IFCCONVERSIONBASEDUNIT"), units == .drawing)
+                if units == .drawing { XCTAssertTrue(text.contains("'US SURVEY FOOT'")) }
+                // On the drawing's coordinates the site itself sits at the real easting and northing, in the file's unit.
+                let site = text.contains("IFCCARTESIANPOINT((3100250.0,1700500.0,0.0))")
+                XCTAssertEqual(site, position == .drawingCoordinates && units == .drawing, "\(position) \(units)")
+                if position == .mapConversion, units == .drawing { XCTAssertTrue(text.contains(",3100250.0,1700500.0,0.0,1.0,0.0,1.0)")) }
+                if position == .drawingCoordinates { XCTAssertTrue(text.contains(",0.0,0.0,0.0,1.0,0.0,1.0)")) }
+            }
+        }
+        // A catalog coordinate system is named in the file.
+        p.geoLocation = CoordinateSystemCatalog.all.first!.geoLocation(unit: .usSurveyFoot)
+        XCTAssertTrue(IFCWriter.write(project: p).contains("IFCPROJECTEDCRS('\(CoordinateSystemCatalog.all.first!.code)'"))
+    }
+
     func testSweptDiskPipeInMillimetres() throws {
         // A Revit-style water main: swept disk along a polyline, units in mm, with a map conversion.
         let ifc = """

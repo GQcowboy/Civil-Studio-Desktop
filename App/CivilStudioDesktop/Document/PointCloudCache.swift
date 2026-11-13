@@ -359,6 +359,49 @@ final class PointCloudCache: ObservableObject {
         return out
     }
 
+    /// Calls `visit` with every shown point of a cloud whose plan position is in a box (drawing space,
+    /// crops and class filter applied, all levels, reading the nodes it needs). `visit` returns false to stop.
+    func visitPoints(in c: PointCloud, bounds b: Bounds2D, _ visit: (Point3D) -> Bool) {
+        guard let l = loaded(c) else { return }
+        let unit = document.project.linearUnit
+        let corners = [Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)].map { c.toFile(Point3D(x: $0.x, y: $0.y, z: 0), drawingUnit: unit) }
+        let lo = Point3D(x: corners.map(\.x).min()!, y: corners.map(\.y).min()!, z: -.infinity), hi = Point3D(x: corners.map(\.x).max()!, y: corners.map(\.y).max()!, z: .infinity)
+        let hier = l.hierarchy
+        var keys: [VoxelKey] = []
+        var stack: [VoxelKey] = [.root]
+        while let k = stack.popLast() {
+            guard let e = hier.entry(k) else { continue }
+            let nb = hier.bounds(of: k)
+            guard nb.max.x >= lo.x, nb.min.x <= hi.x, nb.max.y >= lo.y, nb.min.y <= hi.y else { continue }
+            if e.pointCount > 0 { keys.append(k) }
+            stack.append(contentsOf: hier.childKeys(of: k))
+        }
+        let h = l.file.header
+        for k in keys {
+            guard let n = l.node(k, tick: tick) ?? loadNow(l, k) else { continue }
+            for i in 0..<n.count {
+                let fp = h.coordinate(x: n.positions[3 * i], y: n.positions[3 * i + 1], z: n.positions[3 * i + 2])
+                guard fp.x >= lo.x, fp.x <= hi.x, fp.y >= lo.y, fp.y <= hi.y else { continue }
+                let d = c.toDrawing(fp, drawingUnit: unit)
+                guard d.x >= b.minX, d.x <= b.maxX, d.y >= b.minY, d.y <= b.maxY, c.shows(d, class: Int(n.attributes[8 * i + 6])) else { continue }
+                if !visit(d) { return }
+            }
+        }
+    }
+
+    /// Every shown point of a cloud inside a selection volume, all levels (up to `limit`).
+    func points(in v: PointCloudVolume, cloud c: PointCloud, limit: Int = 3_000_000) -> [Point3D] {
+        guard !v.isEmpty else { return [] }
+        let b = v.bounds ?? c.bounds(drawingUnit: document.project.linearUnit)
+        guard let b else { return [] }
+        var out: [Point3D] = []
+        visitPoints(in: c, bounds: b) { d in
+            if v.contains(d) { out.append(d) }
+            return out.count < limit
+        }
+        return out
+    }
+
     /// Decodes a node on the calling thread and stores it.
     private func loadNow(_ l: Loaded, _ key: VoxelKey) -> NodeData? {
         guard let e = l.hierarchy.entry(key), e.pointCount > 0, let records = try? l.file.records(of: e) else { return nil }

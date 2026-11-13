@@ -7,7 +7,7 @@ import CivilCore
 enum SheetKind: Identifiable {
     case createSurface, createAlignment, createSurfaceProfile, createLayoutProfile, createSampleLines, volumes, importPoints(URL), eventViewer, surfaceProperties(UUID), alignmentProperties(UUID)
     case createAssembly, createCorridor, createParcel, createFeatureLine, createGrading, createPipeNetwork, corridorVolumes(UUID), parcelReport(UUID)
-    case layerProperties, draftingSettings, customizeRibbon, planSheets
+    case layerProperties, draftingSettings, customizeRibbon, planSheets, newSheet
     case elevationEditor(site: UUID, line: UUID), superlinesFromObjects
     case pipeRunElevations(network: UUID, run: UUID), pipeCatalog, structureCatalog, takeoff
     case createPointGroup, descriptionKeys, setLocation
@@ -22,6 +22,7 @@ enum SheetKind: Identifiable {
     case classifyPointCloud(UUID?)
     case stakeout([EntityRef]), stakeoutReport
     case trenchTemplate(UUID?), trenchMaterials(UUID?)
+    case exportIFC, exportPoints, pointDisplay, floorFlatness
 
     var id: String {
         switch self {
@@ -46,6 +47,7 @@ enum SheetKind: Identifiable {
         case .layerProperties: return "layerProperties"
         case .customizeRibbon: return "customizeRibbon"
         case .planSheets: return "planSheets"
+        case .newSheet: return "newSheet"
         case .elevationEditor(_, let l): return "elevationEditor:\(l)"
         case .superlinesFromObjects: return "superlinesFromObjects"
         case .draftingSettings: return "draftingSettings"
@@ -72,6 +74,10 @@ enum SheetKind: Identifiable {
         case .stakeoutReport: return "stakeoutReport"
         case .trenchTemplate(let id): return "trenchTemplate:\(id?.uuidString ?? "")"
         case .trenchMaterials(let id): return "trenchMaterials:\(id?.uuidString ?? "")"
+        case .exportIFC: return "exportIFC"
+        case .exportPoints: return "exportPoints"
+        case .pointDisplay: return "pointDisplay"
+        case .floorFlatness: return "floorFlatness"
         }
     }
 }
@@ -90,6 +96,8 @@ final class AppCommands: ObservableObject {
     @Published var currentStructureTypeID: UUID?
     /// The floating Point Cloud Classes palette (density, class filter, user classes).
     let cloudClassesPanel = PointCloudClassesPanelController()
+    let cloudClassifyPanel = FloatingPanelController(title: "Classify Point Cloud", size: NSSize(width: 360, height: 640), inset: 60)
+    let cloudFeaturePanel = FloatingPanelController(title: "Feature Extraction", size: NSSize(width: 560, height: 520), inset: 92)
 
     init(document: ProjectDocument) {
         self.document = document
@@ -107,7 +115,7 @@ final class AppCommands: ObservableObject {
         panel.title = "Import Points"
         panel.allowedContentTypes = [.plainText, .commaSeparatedText, UTType(filenameExtension: "txt") ?? .plainText, .data]
         panel.allowsMultipleSelection = false
-        panel.message = "Choose a PNEZD / PENZD / ENZ point file"
+        panel.message = "Choose a point file: the format is picked in the next step"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         sheet = .importPoints(url)
     }
@@ -132,6 +140,7 @@ final class AppCommands: ObservableObject {
                 keyed = p.applyDescriptionKeys(to: added)
             }
             vs.log("Imported \(result.points.count) points from \(url.lastPathComponent) (\(format.name)); \(result.skippedLines) lines skipped; \(keyed) matched description keys.")
+            document.engine.log("Imported \(result.points.count) points from \(url.lastPathComponent) as \(format.name); \(result.skippedLines) lines skipped.")
             vs.zoomExtentsRequested += 1
         } catch {
             vs.log("Import failed: \(error.localizedDescription)")
@@ -263,16 +272,30 @@ final class AppCommands: ObservableObject {
         }
     }
 
-    func exportIFC() {
-        let panel = NSSavePanel()
-        panel.title = "Export Pipe Networks to IFC"
-        panel.allowedContentTypes = [UTType(filenameExtension: "ifc") ?? .data]
-        panel.nameFieldStringValue = "\(project.name).ifc"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+    /// Export to IFC: the dialog that asks where the model sits and in what unit.
+    func exportIFC() { sheet = .exportIFC }
+
+    /// Writes the pipe networks (all, or those named) to an IFC file; asks where when no file is given.
+    func exportIFC(options: IFCExportOptions, networkIDs: Set<UUID>?, to file: URL? = nil) {
+        var url = file
+        if url == nil {
+            let panel = NSSavePanel()
+            panel.title = "Export Pipe Networks to IFC"
+            panel.allowedContentTypes = [UTType(filenameExtension: "ifc") ?? .data]
+            panel.nameFieldStringValue = "\(project.name).ifc"
+            guard panel.runModal() == .OK else { return }
+            url = panel.url
+        }
+        guard let url else { return }
+        let nets = project.pipeNetworks.filter { networkIDs == nil || networkIDs!.contains($0.id) }
         do {
-            try IFCWriter.write(project: project).write(to: url, atomically: true, encoding: .utf8)
-            vs.log("Exported IFC4 to \(url.lastPathComponent): \(project.pipeNetworks.reduce(0) { $0 + $1.runs.count }) pipe runs and \(project.pipeNetworks.reduce(0) { $0 + $1.structures.count }) structures in metres.")
-        } catch { vs.log("Export failed: \(error.localizedDescription)") }
+            try IFCWriter.write(project: project, networkIDs: networkIDs, options: options).write(to: url, atomically: true, encoding: .utf8)
+            let unit = options.fileUnit(for: project.linearUnit)
+            let msg = "Exported IFC4 to \(url.lastPathComponent): \(nets.reduce(0) { $0 + $1.runs.count }) pipe runs and \(nets.reduce(0) { $0 + $1.structures.count }) structures, \(options.position.rawValue.lowercased()), in \(unit == .meter ? "metres" : unit.abbreviation)."
+            vs.log(msg); document.engine.log(msg)
+        } catch {
+            vs.log("Export failed: \(error.localizedDescription)"); document.engine.log("Export failed: \(error.localizedDescription)")
+        }
     }
 
     /// Set Location: stores the coordinate system and background map choice.
@@ -380,16 +403,29 @@ final class AppCommands: ObservableObject {
         vs.log("Created \(created.count) superline(s) in \(project.site(id: sid)?.name ?? "site")\(query != nil ? " with elevations from the surface" : "").")
     }
 
-    func exportPoints() {
-        let panel = NSSavePanel()
-        panel.title = "Export Points (PNEZD comma delimited)"
-        panel.allowedContentTypes = [.plainText]
-        panel.nameFieldStringValue = "\(project.name) points.txt"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+    /// Export Points: the dialog that asks which points and in which format.
+    func exportPoints() { sheet = .exportPoints }
+
+    /// Writes points to a file in a point file format; asks where when no file is given.
+    func exportPoints(_ points: [CogoPoint], format: PointFileFormat, what: String, to file: URL? = nil) {
+        var url = file
+        if url == nil {
+            let panel = NSSavePanel()
+            panel.title = "Export Points (\(format.name))"
+            panel.allowedContentTypes = [UTType(filenameExtension: format.delimiter.fileExtension) ?? .plainText, .plainText]
+            panel.allowsOtherFileTypes = true
+            panel.nameFieldStringValue = "\(project.name) points.\(format.delimiter.fileExtension)"
+            guard panel.runModal() == .OK else { return }
+            url = panel.url
+        }
+        guard let url else { return }
         do {
-            try PointFileFormat.pnezdComma.serialize(project.points).write(to: url, atomically: true, encoding: .utf8)
-            vs.log("Exported \(project.points.count) points.")
-        } catch { vs.log("Export failed: \(error.localizedDescription)") }
+            try format.serialize(points).write(to: url, atomically: true, encoding: .utf8)
+            let msg = "Exported \(points.count) points (\(what)) to \(url.lastPathComponent) as \(format.name)."
+            vs.log(msg); document.engine.log(msg)
+        } catch {
+            vs.log("Export failed: \(error.localizedDescription)"); document.engine.log("Export failed: \(error.localizedDescription)")
+        }
     }
 
     // MARK: Create Ground Data / Create Design
@@ -1257,7 +1293,7 @@ final class AppCommands: ObservableObject {
 
     /// A superline from extracted 3D points in the "Point Cloud Features" site; returns its name.
     @discardableResult
-    func addCloudFeatureLine(_ pts: [Point3D], name base: String) -> String {
+    func addCloudFeatureLine(_ pts: [Point3D], name base: String, closed: Bool = false) -> String {
         let sid: UUID
         if let s = project.sites.first(where: { $0.name == "Point Cloud Features" }) { sid = s.id } else {
             let s = Site(name: "Point Cloud Features")
@@ -1265,7 +1301,7 @@ final class AppCommands: ObservableObject {
             sid = s.id
         }
         guard let site = project.site(id: sid) else { return base }
-        let fl = FeatureLine(name: project.uniqueName(base, existing: site.featureLines.map(\.name)), points: pts)
+        let fl = FeatureLine(name: project.uniqueName(base, existing: site.featureLines.map(\.name)), points: pts, closed: closed)
         document.mutate("Extract from Point Cloud") { p in if let i = p.sites.firstIndex(where: { $0.id == sid }) { p.sites[i].featureLines.append(fl) } }
         vs.showFeatureLines = true
         vs.selection = .featureLine(site: sid, line: fl.id)

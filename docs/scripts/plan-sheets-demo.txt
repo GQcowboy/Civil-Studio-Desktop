@@ -1,35 +1,39 @@
-# Plan sheets demo (run on a US-foot drawing with a ground surface, such as the imported grid): draws an
-# alignment and a pipe network, creates a sheet of the drawing extents (CREATESHEET, Extents), a series of
-# sheets along the alignment at 1" = 20' (SHEETSALONGALIGNMENT), and writes them all to plan-sheets.pdf
-# next to the drawing (-EXPORTPDF). The plan view shows the sheet frames in purple.
-PLINE
-20,60
-250,120
-420,300
-580,460
-
-ALIGNMENTFROMOBJECTS
-135,90
-Main Street
-PIPERUN
-120,150
-300,180
-460,330
-
-STRUCTURE
-120,150
-460,330
-T
-2
-300,180
-
-@wait
-CREATESHEET
-E
-@wait
-SHEETSALONGALIGNMENT
+# Plan sheets demo (run on a US-foot drawing with a ground surface, an alignment with profiles and, ideally, a
+# corridor and pipe network, such as the CLI build-sample drawing, with logo.png next to it): a cover sheet,
+# plan and profile sheets along the alignment at 1" = 20' with match lines, a plan with a 3D view, a sheet of
+# cross sections and a detail sheet; then the logo title block on every sheet, a logo imported into it, the
+# title block values, and everything written to plan-sheets.pdf next to the drawing.
+-CREATESHEET
+L
+C
+-SHEETSALONGALIGNMENT
+PP
 20
-@wait
+-CREATESHEET
+L
+3D
+-CREATESHEET
+L
+S
+-CREATESHEET
+L
+D6
+-TITLEBLOCK
+Strip with Logo
+-SHEETLOGO
+logo.png
+-SHEETFIELD
+CO
+Edwards Civil Engineering
+-SHEETFIELD
+P
+Main Street Reconstruction
+-SHEETFIELD
+CL
+City of Springfield
+-SHEETFIELD
+DR
+RE
 -EXPORTPDF
 plan-sheets.pdf
 @zoom

@@ -176,6 +176,72 @@ final class ModelSCNView: SCNView {
     /// a few hundredths on a 5 000-unit one) to keep the view from jittering.
     var minimumDistance: Double { max(1e-3, extent * 1e-5) }
 
+    /// Sets the view up for a sheet's 3D view: the scene built, everything
+    /// framed, the camera turned to the view's angles, on white paper.
+    func configureForPlot(yaw y: Double, pitch p: Double, camera window: SheetCamera? = nil) {
+        isPlotting = true
+        rebuildIfNeeded()
+        frameAll()
+        scene?.background.contents = NSColor.white
+        if let w = window {
+            // A window picked in the 3D view: the eye where it was, looking through the middle of the window,
+            // with the angle opened just enough for this frame's shape to show all of it.
+            let ex = document?.viewState.exaggeration3D ?? 1
+            let e = map(w.eye, exaggeration: ex), t = map(w.target, exaggeration: ex)
+            let d = SCNVector3(e.x - t.x, e.y - t.y, e.z - t.z)
+            let len = Double(sqrt(d.x * d.x + d.y * d.y + d.z * d.z))
+            if len > 1e-9 {
+                target = t
+                distance = len
+                yaw = atan2(Double(d.x), Double(d.z))
+                pitch = asin(max(-1, min(1, Double(d.y) / len)))
+                let aspect = bounds.height > 0 ? Double(bounds.width / bounds.height) : 1
+                cameraNode.camera?.fieldOfView = CGFloat(max(0.5, w.fieldOfView(fittingAspect: aspect)))
+                updateCamera()
+                return
+            }
+        }
+        yaw = y
+        pitch = p
+        // Fit the model's bounding sphere to the narrower field of view, so a tall or narrow frame crops nothing.
+        let vfov = Double(cameraNode.camera?.fieldOfView ?? 50) * .pi / 180
+        let aspect = bounds.height > 0 ? Double(bounds.width / bounds.height) : 1
+        let hfov = 2 * atan(tan(vfov / 2) * aspect)
+        distance = max(extent, 10) * 0.78 / sin(min(vfov, hfov) / 2)
+        updateCamera()
+    }
+
+    /// The camera that sees a window of this view (view points, origin bottom-left): the eye where it is,
+    /// aimed through the middle of the window, as far from its aim point as the view is from its own.
+    func windowCamera(_ r: CGRect) -> SheetCamera? {
+        guard r.width >= 3, r.height >= 3 else { return nil }
+        let eye = cameraNode.position
+        func ray(_ x: CGFloat, _ y: CGFloat) -> SCNVector3 {
+            let f = unprojectPoint(SCNVector3(x, y, 1))
+            let v = SCNVector3(f.x - eye.x, f.y - eye.y, f.z - eye.z)
+            let l = max(sqrt(v.x * v.x + v.y * v.y + v.z * v.z), 1e-9)
+            return SCNVector3(v.x / l, v.y / l, v.z / l)
+        }
+        func angle(_ a: SCNVector3, _ b: SCNVector3) -> Double { acos(max(-1, min(1, Double(a.x * b.x + a.y * b.y + a.z * b.z)))) }
+        let c = ray(r.midX, r.midY)
+        let vertical = angle(ray(r.midX, r.minY), ray(r.midX, r.maxY))
+        let horizontal = angle(ray(r.minX, r.midY), ray(r.maxX, r.midY))
+        guard vertical > 1e-6, horizontal > 1e-6 else { return nil }
+        let aim = SCNVector3(eye.x + c.x * CGFloat(distance), eye.y + c.y * CGFloat(distance), eye.z + c.z * CGFloat(distance))
+        return SheetCamera(eye: unmap(eye), target: unmap(aim), fieldOfView: vertical * 180 / .pi, aspect: tan(horizontal / 2) / tan(vertical / 2))
+    }
+
+    /// Answers a 3D window prompt with a window of the view (also what a drag does).
+    func submitWindow(_ r: CGRect) {
+        guard let camera = windowCamera(r) else { document?.engine.log("The window is too small."); return }
+        document?.engine.submitScreenPick(.modelWindow(camera))
+    }
+
+    private var wantsWindow: Bool {
+        if let pr = document?.engine.currentPrompt, case .screen(.modelWindow) = pr.kind { return true }
+        return false
+    }
+
     private func updateCamera() {
         pitch = max(-Double.pi / 2 + 0.02, min(Double.pi / 2 - 0.02, pitch))
         distance = max(minimumDistance, min(1e6, distance))
@@ -186,7 +252,12 @@ final class ModelSCNView: SCNView {
         // under the cursor and the rest of the site stays in view.
         cameraNode.camera?.zNear = max(1e-6, distance / 1000)
         cameraNode.camera?.zFar = max(1000, extent * 4, distance * 50)
+        // The on-screen view tells the sheets how it is turned, so "3D View to Sheet" matches what is shown.
+        if !isPlotting { document?.viewState.modelCamera = (yaw, pitch) }
     }
+
+    /// True for the offscreen view that draws a sheet's 3D view.
+    private var isPlotting = false
 
     // MARK: Navigation
     // Wheel zooms toward the point under the cursor (forward = in, 25 % per
@@ -309,6 +380,7 @@ final class ModelSCNView: SCNView {
             } else { regionDragStart = p; regionOverlay.rect = CGRect(origin: p, size: .zero) }
             return
         }
+        if wantsWindow { regionDragStart = p; regionOverlay.rect = CGRect(origin: p, size: .zero); return }
         dragLast = p; downPoint = p; dragMoved = false
     }
     override func otherMouseDown(with event: NSEvent) { dragLast = convert(event.locationInWindow, from: nil) }
@@ -317,6 +389,11 @@ final class ModelSCNView: SCNView {
         let p = convert(event.locationInWindow, from: nil)
         if let s = regionDragStart {
             regionDragStart = nil; regionOverlay.rect = nil
+            if wantsWindow {
+                // A window for a sheet's 3D view.
+                submitWindow(CGRect(x: min(s.x, p.x), y: min(s.y, p.y), width: abs(p.x - s.x), height: abs(p.y - s.y)))
+                return
+            }
             if abs(p.x - s.x) >= 3, abs(p.y - s.y) >= 3 {
                 submitRegion([s, CGPoint(x: p.x, y: s.y), p, CGPoint(x: s.x, y: p.y)], subtract: event.modifierFlags.contains(.shift))
             }
@@ -379,6 +456,8 @@ final class ModelSCNView: SCNView {
                 let it = NSMenuItem(title: "Selected Points", action: nil, keyEquivalent: ""); menu.addItem(it); menu.setSubmenu(pts, for: it)
             }
         }
+        add("Add This View to a Sheet", "MODELTOSHEET")
+        add("Add a Window to a Sheet…", "MODELWINDOWTOSHEET")
         let zoomSel = menu.addItem(withTitle: "Zoom to Selection", action: #selector(menuZoomSelection), keyEquivalent: ""); zoomSel.target = self; zoomSel.isEnabled = doc.viewState.selection != nil
         let zoomAll = menu.addItem(withTitle: "Zoom Extents", action: #selector(menuZoomExtents), keyEquivalent: ""); zoomAll.target = self
         let deselect = menu.addItem(withTitle: "Deselect All", action: #selector(menuDeselect), keyEquivalent: ""); deselect.target = self; deselect.isEnabled = !sel.isEmpty || doc.viewState.selection != nil

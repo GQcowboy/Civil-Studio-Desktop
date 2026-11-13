@@ -205,7 +205,7 @@ final class PointCloudExportCommand: CadCommand {
 }
 
 final class PointCloudClassifyGroundCommand: CadCommand {
-    static let names = ["POINTCLOUDCLASSIFYGROUND", "PCCLASSIFY", "CLASSIFYGROUND"]
+    static let names = ["POINTCLOUDCLASSIFYGROUND", "PCCLASSIFYGROUND", "CLASSIFYGROUND"]
     static let title = "Classify Ground"
     static let help = "Classifies cloud points within a tolerance of a ground surface as Ground (2), writing a new COPC file"
     func begin(_ ctx: CommandContext) -> CommandStep {

@@ -77,6 +77,18 @@ enum PromptKind: Equatable {
     /// view answers with a vertical prism, the 3D view with a pyramid from the
     /// eye; ⇧ while drawing subtracts.
     case region(polygon: Bool)
+    /// Something dragged out in a view other than the plan view: a window of
+    /// the 3D view, or a stretch of stations in the profile view.
+    case screen(ScreenPick)
+}
+
+/// What a `.screen` prompt asks for, and what the views answer with.
+enum ScreenPick: Equatable { case modelWindow, stationRange }
+enum ScreenPickResult {
+    /// The camera that sees a window dragged in the 3D view.
+    case modelWindow(SheetCamera)
+    /// A stretch of the profile view: stations of the alignment, or distances along the quick profile.
+    case stationRange(Double, Double)
 }
 
 struct PromptOption: Equatable {
@@ -110,6 +122,7 @@ enum CommandInput {
     case selection([EntityRef])
     case pick(EntityRef, Point2D)
     case region(PointCloudVolume)
+    case screen(ScreenPickResult)
 }
 
 enum CommandStep {
@@ -364,6 +377,9 @@ final class CommandEngine: ObservableObject {
     init(document: ProjectDocument) {
         self.document = document
         history = [HistoryLine(text: "Civil Studio Desktop command line. Type a command (LINE, PLINE, CIRCLE, TRIM, OFFSET, LAYER…) or ? for a list.", isEcho: false)]
+        // A customised ribbon that just received items new to the default layout says so once.
+        let gained = RibbonStore.shared.addedAtLaunch
+        if !gained.isEmpty { history.append(HistoryLine(text: "Your ribbon gained \(gained.joined(separator: ", ")); Customize Ribbon (CUI) moves or removes them.", isEcho: false)) }
     }
 
     var isActive: Bool { active != nil }
@@ -398,7 +414,7 @@ final class CommandEngine: ObservableObject {
         BlockCommand.self, InsertCommand.self, BlockEditCommand.self, BlockSaveCommand.self, BlockCloseCommand.self, AttDefCommand.self, EditAttributesCommand.self, BlockAttributeManagerCommand.self, WriteBlockCommand.self, PurgeCommand.self,
         XAttachCommand.self, XrefPlaceCommand.self, XrefManagerCommand.self, XrefCLICommand.self, XOpenCommand.self, XClipCommand.self, XBindCommand.self, XFadeCommand.self,
         PdfAttachCommand.self, PdfPlaceCommand.self,
-        PointCloudAttachCommand.self, PointCloudManagerCommand.self, PointCloudCropCommand.self, PointCloudUncropCommand.self, PointCloudStyleCommand.self, PointCloudDensityCommand.self, PointCloudSurfaceCommand.self, PointCloudPointCommand.self, PointCloudExtractEdgeCommand.self, PointCloudExtractCornerCommand.self, PointCloudExtractCenterLineCommand.self, PointCloudExportCommand.self, PointCloudClassifyGroundCommand.self, PointCloudReloadCommand.self, PointCloudDetachCommand.self, PointCloudSelectCommand.self, PointCloudDeselectCommand.self, PointCloudDeletePointsCommand.self, PointCloudKeepPointsCommand.self, PointCloudPointsToLayerCommand.self, PointCloudSplitPointsCommand.self, PointCloudClassifySelectionCommand.self, PointCloudClassesCommand.self, PointCloudNewClassCommand.self, CustomizeRibbonCommand.self, SheetsCommand.self, CreateSheetCommand.self, SheetsAlongAlignmentCommand.self, ExportPdfCommand.self, ExportPdfCLICommand.self,
+        PointCloudAttachCommand.self, PointCloudManagerCommand.self, PointCloudCropCommand.self, PointCloudUncropCommand.self, PointCloudStyleCommand.self, PointCloudDensityCommand.self, PointCloudSurfaceCommand.self, PointCloudPointCommand.self, PointCloudExtractEdgeCommand.self, PointCloudExtractCornerCommand.self, PointCloudExtractCenterLineCommand.self, PointCloudExportCommand.self, PointCloudClassifyGroundCommand.self, PointCloudReloadCommand.self, PointCloudDetachCommand.self, PointCloudSelectCommand.self, PointCloudDeselectCommand.self, PointCloudDeletePointsCommand.self, PointCloudKeepPointsCommand.self, PointCloudPointsToLayerCommand.self, PointCloudSplitPointsCommand.self, PointCloudClassifySelectionCommand.self, PointCloudClassesCommand.self, PointCloudNewClassCommand.self, CustomizeRibbonCommand.self, SheetsCommand.self, CreateSheetCommand.self, SheetsAlongAlignmentCommand.self, ExportPdfCommand.self, ExportPdfCLICommand.self, TitleBlockCommand.self, TitleBlockCLICommand.self, NewSheetCommand.self, SheetSeriesCommand.self, SheetWindowCommand.self, PlanToSheetCommand.self, ProfileToSheetCommand.self, ModelToSheetCommand.self, PlanWindowToSheetCommand.self, ProfileRangeToSheetCommand.self, ModelWindowToSheetCommand.self, ExportIFCCLICommand.self, ExportPointsCLICommand.self, ImportPointsCLICommand.self, PointCloudClassifyPanelCommand.self, PointCloudClassifyPickCommand.self, PointCloudFeaturePanelCommand.self, PointCloudFeaturePickCommand.self, PointCloudFeatureCLICommand.self, FloorFlatnessCommand.self, FloorAreaPickCommand.self, FloorFlatnessCLICommand.self, PointDisplayCommand.self, PointStyleCLICommand.self, PointLabelStyleCLICommand.self, PointDesignCLICommand.self, SheetLogoCLICommand.self, SheetFieldCLICommand.self,
     ]
 
     static func commandType(named raw: String) -> CadCommand.Type? {
@@ -530,6 +546,15 @@ final class CommandEngine: ObservableObject {
     }
 
     /// A window or polygon drawn in a view while a region prompt is up.
+    /// A window dragged in the 3D view or a stretch dragged in the profile view, for a `.screen` prompt of that kind.
+    func submitScreenPick(_ r: ScreenPickResult) {
+        guard let pr = prompt, case .screen(let want) = pr.kind else { return }
+        switch (want, r) {
+        case (.modelWindow, .modelWindow), (.stationRange, .stationRange): deliver(.screen(r))
+        default: break
+        }
+    }
+
     func submitRegion(_ v: PointCloudVolume) {
         guard let pr = prompt, case .region = pr.kind else { return }
         deliver(.region(v))
@@ -688,7 +713,12 @@ final class CommandEngine: ObservableObject {
             return .text(text)
         case .keyword:
             return .text(text)
-        case .selection, .pick, .region:
+        case .screen(.stationRange):
+            // Two stations typed as "start,end".
+            let parts = text.split(separator: ",").compactMap { parseNumber(String($0).trimmingCharacters(in: .whitespaces)) }
+            if parts.count == 2, parts[0] != parts[1] { return .screen(.stationRange(min(parts[0], parts[1]), max(parts[0], parts[1]))) }
+            return nil
+        case .selection, .pick, .region, .screen:
             return .text(text)
         }
     }

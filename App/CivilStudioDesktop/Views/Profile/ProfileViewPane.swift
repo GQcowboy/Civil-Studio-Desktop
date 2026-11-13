@@ -14,6 +14,7 @@ struct ProfileViewPane: View {
             HStack {
                 Text(title).font(.caption).fontWeight(.semibold)
                 Spacer()
+                AddToSheetMenu(document: document, grab: .profile).font(.caption).controlSize(.small)
                 if let qp = viewState.quickProfile {
                     Text("\(qp.surfaces.count) surface\(qp.surfaces.count == 1 ? "" : "s"), \(qp.cloud.count) cloud points").font(.caption).foregroundStyle(.secondary)
                     Button { document.commands.clearQuickProfile() } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless).help("Close the quick profile")
@@ -171,8 +172,73 @@ final class ProfileNSView: NSView {
         }
     }
 
+    // MARK: Picking a stretch (a station range prompt, as for Profile Stretch to Sheet)
+
+    private var rangeDragStart: Double?
+
+    private var wantsRange: Bool {
+        if let pr = document?.engine.currentPrompt, case .screen(.stationRange) = pr.kind { return true }
+        return false
+    }
+
+    /// The axes of what is showing: the quick profile, or the alignment's profiles.
+    private func currentFrame() -> Frame? {
+        guard let doc = document else { return nil }
+        if let qp = doc.viewState.quickProfile { return frame(forQuick: qp, exaggeration: doc.viewState.profileExaggeration) }
+        guard let aid = doc.contextAlignmentID, let a = doc.alignment(aid) else { return nil }
+        let g = doc.cache.geometry(for: a)
+        return g.length > 0 ? frame(for: a, geometry: g, exaggeration: doc.viewState.profileExaggeration) : nil
+    }
+
+    private func station(at event: NSEvent, _ fr: Frame) -> Double {
+        let v = convert(event.locationInWindow, from: nil)
+        return fr.station(atX: max(fr.plot.minX, min(fr.plot.maxX, v.x)))
+    }
+
+    /// The stretch being dragged (or the whole plot outlined while the prompt waits), over everything else.
+    private func drawRangePick(_ ctx: CGContext, _ doc: ProjectDocument) {
+        guard wantsRange, let fr = currentFrame() else { return }
+        ctx.resetClip()
+        let accent = NSColor.controlAccentColor
+        if let r = doc.viewState.profileRangeDrag {
+            let x0 = fr.x(r.lowerBound), x1 = fr.x(r.upperBound)
+            let band = CGRect(x: x0, y: fr.plot.minY, width: max(x1 - x0, 1), height: fr.plot.height)
+            ctx.setFillColor(accent.withAlphaComponent(0.18).cgColor); ctx.fill(band)
+            ctx.setStrokeColor(accent.cgColor); ctx.setLineWidth(1.5); ctx.stroke(band)
+            let fmt = StationFormatter(unit: doc.project.linearUnit, decimals: 0)
+            let label = NSAttributedString(string: "\(fmt.string(for: r.lowerBound)) to \(fmt.string(for: r.upperBound))", attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: accent])
+            label.draw(at: CGPoint(x: min(max(x0 + 4, fr.plot.minX + 2), fr.plot.maxX - label.size().width - 2), y: fr.plot.minY + 4))
+        } else {
+            ctx.setStrokeColor(accent.withAlphaComponent(0.7).cgColor); ctx.setLineWidth(1); ctx.setLineDash(phase: 0, lengths: [5, 3])
+            ctx.stroke(fr.plot.insetBy(dx: 0.5, dy: 0.5)); ctx.setLineDash(phase: 0, lengths: [])
+            let label = NSAttributedString(string: "Drag across the stretch to put on the sheet", attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: accent])
+            label.draw(at: CGPoint(x: fr.plot.midX - label.size().width / 2, y: fr.plot.minY + 4))
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let s = rangeDragStart, let fr = currentFrame(), let doc = document else { return }
+        let e = station(at: event, fr)
+        doc.viewState.profileRangeDrag = min(s, e)...max(s, e)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let s = rangeDragStart, let fr = currentFrame(), let doc = document else { return }
+        rangeDragStart = nil
+        let e = station(at: event, fr)
+        // A click without a drag is not a stretch.
+        guard abs(fr.x(e) - fr.x(s)) >= 4 else { doc.viewState.profileRangeDrag = nil; return }
+        doc.viewState.profileRangeDrag = nil
+        doc.engine.submitScreenPick(.stationRange(min(s, e), max(s, e)))
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext, let doc = document else { return }
+        drawContent(ctx, doc)
+        drawRangePick(ctx, doc)
+    }
+
+    private func drawContent(_ ctx: CGContext, _ doc: ProjectDocument) {
         let theme = ThemeStore.shared.canvas
         ctx.setFillColor(theme.profileBackground.cgColor); ctx.fill(bounds)
         if let qp = doc.viewState.quickProfile { drawQuick(ctx, qp, doc: doc); return }
@@ -369,6 +435,13 @@ final class ProfileNSView: NSView {
     override func mouseExited(with event: NSEvent) { document?.viewState.hoveredStation = nil }
 
     override func mouseDown(with event: NSEvent) {
+        if wantsRange {
+            guard let fr = currentFrame(), fr.plot.insetBy(dx: -8, dy: 0).contains(convert(event.locationInWindow, from: nil)) else { return }
+            let s = station(at: event, fr)
+            rangeDragStart = s
+            document?.viewState.profileRangeDrag = s...s
+            return
+        }
         // Click in the profile view sets the current section station for sample line groups.
         guard let doc = document, doc.viewState.quickProfile == nil, let h = doc.viewState.hoveredStation else { return }
         doc.viewState.sectionStation = h

@@ -345,6 +345,70 @@ enum SnapshotSupport {
                         } else { document.engine.log("script: @trench needs a pipe network") }
                         continue
                     }
+                    if line.hasPrefix("@window3d ") || line.hasPrefix("@profiledrag ") {
+                        // @window3d fx1,fy1,fx2,fy2 drags that window of the 3D view, and @profiledrag fx1,fx2 drags
+                        // across the profile view (fractions of the view's size, origin bottom-left), with real
+                        // mouse events, for the prompts of MODELWINDOWTOSHEET and PROFILERANGETOSHEET.
+                        let is3D = line.hasPrefix("@window3d ")
+                        let nums = line.split(separator: " ", maxSplits: 1).last.map { $0.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) } } ?? []
+                        func find<T: NSView>(_ type: T.Type, in v: NSView?) -> T? {
+                            guard let v else { return nil }
+                            if let c = v as? T { return c }
+                            for s in v.subviews { if let c = find(type, in: s) { return c } }
+                            return nil
+                        }
+                        func drag(_ v: NSView, from a: CGPoint, to b: CGPoint) {
+                            guard let w = v.window else { return }
+                            func event(_ t: NSEvent.EventType, _ p: CGPoint) -> NSEvent? {
+                                NSEvent.mouseEvent(with: t, location: v.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+                            }
+                            if let e = event(.leftMouseDown, a) { v.mouseDown(with: e) }
+                            if let e = event(.leftMouseDragged, b) { v.mouseDragged(with: e) }
+                            if let e = event(.leftMouseUp, b) { v.mouseUp(with: e) }
+                        }
+                        let content = (NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.first(where: { $0.isVisible }))?.contentView
+                        if is3D, nums.count >= 4, let c = find(ModelSCNView.self, in: content) {
+                            let b = c.bounds
+                            drag(c, from: CGPoint(x: b.width * nums[0], y: b.height * nums[1]), to: CGPoint(x: b.width * nums[2], y: b.height * nums[3]))
+                        } else if !is3D, nums.count >= 2, let c = find(ProfileNSView.self, in: content) {
+                            let b = c.bounds
+                            drag(c, from: CGPoint(x: b.width * nums[0], y: b.midY), to: CGPoint(x: b.width * nums[1], y: b.midY))
+                        } else { document.engine.log("script: \(is3D ? "@window3d needs the 3D view and four numbers" : "@profiledrag needs the profile view and two numbers")") }
+                        continue
+                    }
+                    if line.hasPrefix("@classifypick ") || line.hasPrefix("@featurepick ") {
+                        // @classifypick code[,polygon] starts the Classify panel's region tool for a class (a rectangle
+                        // unless ",polygon"), and @featurepick id the Feature Extraction panel's pick tool for an
+                        // algorithm; the script lines that follow are the corners or picks.
+                        let parts = line.split(separator: " ", maxSplits: 1).last.map { $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } } ?? []
+                        if line.hasPrefix("@classifypick "), let code = parts.first.flatMap({ Int($0) }), let c = document.project.pointClouds.first {
+                            document.viewState.pendingCloudClassify = PendingCloudClassify(cloudID: c.id, toClass: code, fromClass: nil, minZ: nil, maxZ: nil, rectangle: !parts.contains("polygon"))
+                            document.engine.run("PCCLASSIFYPICK")
+                        } else if line.hasPrefix("@featurepick "), let id = parts.first {
+                            document.viewState.pendingFeatureRun = (id, [:])
+                            document.engine.run("PCFEATUREPICK")
+                        }
+                        continue
+                    }
+                    if line.hasPrefix("@classify ") {
+                        // @classify code,x1,y1,x2,y2[,zmin,zmax]: gives the first cloud's points in a plan rectangle a
+                        // class, as the Classify Point Cloud panel does for a rectangle drawn in the plan view.
+                        let n = line.dropFirst(10).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                        if n.count >= 5, let c = document.project.pointClouds.first {
+                            document.commands.classifyCloudRegion(c.id, vertices: [Point2D(x: n[1], y: n[2]), Point2D(x: n[3], y: n[2]), Point2D(x: n[3], y: n[4]), Point2D(x: n[1], y: n[4])],
+                                                                 minZ: n.count >= 7 ? n[5] : nil, maxZ: n.count >= 7 ? n[6] : nil, fromClass: nil, toClass: Int(n[0]))
+                        } else { document.engine.log("script: @classify needs a cloud and code,x1,y1,x2,y2") }
+                        continue
+                    }
+                    if line.hasPrefix("@grab ") {
+                        // @grab plan|profile|3d[,new]: what that view shows goes onto the sheet last worked on
+                        // (or a new sheet with ",new"), as To Sheet does; the manager is not opened.
+                        let parts = line.dropFirst(6).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                        let what: SheetGrab? = parts.first == "plan" ? .plan : (parts.first == "profile" ? .profile : (parts.first == "3d" ? .model3D : nil))
+                        let target = parts.contains("new") ? nil : document.project.sheet(id: document.viewState.selectedSheetID)?.id
+                        if let what { document.commands.grab(what, toSheet: target, open: false) } else { document.engine.log("script: @grab needs plan, profile or 3d") }
+                        continue
+                    }
                     if line.hasPrefix("@pcselect3d ") {
                         // @pcselect3d fx1,fy1,fx2,fy2[,remove]: a window in the 3D view (fractions of its size, origin
                         // bottom-left) added to (or taken from) the point cloud selection, as a pyramid from the eye.
@@ -423,7 +487,15 @@ enum SnapshotSupport {
                 else if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.commands.present(.elevationEditor(site: s.id, line: fl.id)) }
             case "superlinesFromObjects": document.commands.present(.superlinesFromObjects)
             case "customizeRibbon": document.commands.present(.customizeRibbon)
-            case "planSheets": document.commands.present(.planSheets)
+            case "newSheet": document.commands.present(.newSheet)
+            case "planSheets":
+                // CIVILSTUDIO_SNAPSHOT_SHEETS=views|builder opens the manager on its Views tab or in the title block builder.
+                switch ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SHEETS"] {
+                case "views": document.viewState.sheetsOpenOnViews = true
+                case "builder": document.viewState.sheetsOpenInBuilder = true
+                default: break
+                }
+                document.commands.present(.planSheets)
             case "pipeRunElevations": if let n = p.pipeNetworks.first, let r = n.runs.first { document.commands.present(.pipeRunElevations(network: n.id, run: r.id)) }
             case "pipeCatalog": document.commands.present(.pipeCatalog)
             case "structureCatalog": document.commands.present(.structureCatalog)
@@ -453,6 +525,14 @@ enum SnapshotSupport {
             case "stakeoutReport": document.commands.present(.stakeoutReport)
             case "trenchTemplate": document.commands.present(.trenchTemplate(p.pipeNetworks.first?.id))
             case "trenchMaterials": document.commands.present(.trenchMaterials(p.pipeNetworks.first?.id))
+            case "exportIFC": document.commands.present(.exportIFC)
+            case "exportPoints": document.commands.present(.exportPoints)
+            // CIVILSTUDIO_SNAPSHOT_POINTDISPLAY=labels opens Point Display on its Labels tab.
+            case "pointDisplay": document.commands.present(.pointDisplay)
+            case "floorFlatness": document.commands.present(.floorFlatness)
+            case "importPoints":
+                // CIVILSTUDIO_SNAPSHOT_POINTS names the point file; CIVILSTUDIO_SNAPSHOT_POINTFORMAT=custom opens the custom format editor.
+                if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_POINTS"] { document.commands.present(.importPoints(URL(fileURLWithPath: path))) }
             default: break
             }
             // CIVILSTUDIO_SNAPSHOT_SIZE=WxH resizes the document window first.
@@ -464,19 +544,27 @@ enum SnapshotSupport {
             }
             if ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_TOOLSPACE"] == "settings" { document.viewState.toolspaceTab = 1 }
             // Captures draw the default ribbon whatever the user has customised, and never save a layout.
-            // CIVILSTUDIO_SNAPSHOT_RIBBON=dedupeFirst|dedupeLast shows it with the duplicate buttons removed.
+            // CIVILSTUDIO_SNAPSHOT_RIBBON=dedupeFirst|dedupeLast shows it with the duplicate buttons removed;
+            // =saved shows the user's saved layout as the app would load it (with items new to the default added).
             RibbonStore.shared.persists = false
             var ribbon = RibbonCatalog.defaultConfig
             switch ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_RIBBON"] {
             case "dedupeFirst": ribbon.removeDuplicates(keepFirst: true)
             case "dedupeLast": ribbon.removeDuplicates(keepFirst: false)
+            case "saved": ribbon = RibbonStore.shared.config
             default: break
             }
             RibbonStore.shared.apply(ribbon)
             if let tab = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_TAB"], let t = ribbon.tabs.first(where: { $0.title.lowercased() == tab.lowercased() || $0.id.lowercased() == tab.lowercased() }) { document.viewState.ribbonTabID = t.id }
             document.viewState.zoomExtentsRequested += 1
             // CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClasses opens the floating classes panel (composited into the capture).
-            if ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_PANEL"] == "pointCloudClasses" { document.commands.showPointCloudClassesPanel() }
+            // pointCloudClassify and pointCloudFeatures open the Classify Point Cloud and Feature Extraction panels.
+            switch ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_PANEL"] {
+            case "pointCloudClasses": document.commands.showPointCloudClassesPanel()
+            case "pointCloudClassify": document.commands.showCloudClassifyPanel()
+            case "pointCloudFeatures": document.commands.showCloudFeaturePanel()
+            default: break
+            }
         }
         // CIVILSTUDIO_SNAPSHOT_DELAY adds seconds before the capture (map tiles need to arrive).
         let extra = Double(ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_DELAY"] ?? "") ?? 0

@@ -274,6 +274,7 @@ extension RibbonBar {
                     Slider(value: $viewState.profileExaggeration, in: 1...50, step: 1).frame(width: 140)
                 }
             )
+        case "ctl.output.add-to-sheet": return AnyView(AddToSheetMenu(document: document, grab: nil, label: "Add View to Sheet").font(.system(size: 11)))
         default: return AnyView(EmptyView())
         }
     }

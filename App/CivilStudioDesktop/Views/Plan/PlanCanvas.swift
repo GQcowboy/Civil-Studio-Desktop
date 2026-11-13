@@ -303,7 +303,8 @@ final class PlanNSView: NSView {
         }
         if vs.showParcels { for site in sites { drawParcels(ctx, site, selection: selection) } }
         if vs.showFeatureLines { for site in sites { drawFeatureLinesAndGrading(ctx, site, doc: doc, selection: selection) } }
-        if vs.showPoints { drawPoints(ctx, hidden.isEmpty ? project.points : project.points.filter { !hidden.contains(.cogoPoint($0.id)) }, selection: selection, labels: vs.showPointLabels) }
+        if vs.showPoints { drawPoints(ctx, hidden.isEmpty ? project.points : project.points.filter { !hidden.contains(.cogoPoint($0.id)) }, project: project, selection: selection, labels: vs.showPointLabels) }
+        if plot == nil, let r = project.floorReports.first(where: { $0.id == vs.shownFloorReportID }) { drawFloorReport(ctx, r) }
         if vs.showCorridors {
             for c in project.corridors { drawCorridor(ctx, c, model: doc.cache.corridorModel(for: c, project: project), selected: selection?.corridorID == c.id, sections: vs.showCorridorSections) }
         }
@@ -596,7 +597,7 @@ final class PlanNSView: NSView {
                 drawEntities(ctx, p)
                 if vs.showParcels { for site in p.sites { drawParcels(ctx, site, selection: nil) } }
                 if vs.showFeatureLines { for var site in p.sites { site.gradingGroups = []; drawFeatureLinesAndGrading(ctx, site, doc: doc, selection: nil) } }
-                if vs.showPoints { drawPoints(ctx, p.points, selection: nil, labels: vs.showPointLabels) }
+                if vs.showPoints { drawPoints(ctx, p.points, project: p, selection: nil, labels: vs.showPointLabels) }
                 for a in p.alignments { drawAlignment(ctx, a, geometry: doc.cache.geometry(for: a), selected: false, unit: p.linearUnit, showStations: false) }
                 if vs.showPipeNetworks { for n in p.pipeNetworks { drawPipeNetwork(ctx, n, selection: nil, project: p) } }
             }
@@ -1097,21 +1098,19 @@ final class PlanNSView: NSView {
         engine?.submitRegion(PointCloudVolume.prism(pts, subtract: shift))
     }
 
-    /// Plan sheet viewports as dashed frames with their sheet numbers (Civil 3D's view frames).
+    /// The plan views of the sheets as dashed frames with their sheet numbers (Civil 3D's view frames).
     private func drawSheetFrames(_ ctx: CGContext, _ doc: ProjectDocument) {
-        let sheets = doc.project.sheets
-        guard !sheets.isEmpty else { return }
+        let frames: [(String, [CGPoint])] = doc.project.sheets.flatMap { s in s.views.filter { $0.kind == .plan }.map { (s.number, $0.modelCorners.map(toView)) } }
+        guard !frames.isEmpty else { return }
         let color = NSColor.systemPurple
         ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(1.2); ctx.setLineDash(phase: 0, lengths: [8, 4])
-        for s in sheets {
-            let c = s.modelCorners.map(toView)
+        for (_, c) in frames {
             ctx.move(to: c[0]); for q in c.dropFirst() { ctx.addLine(to: q) }; ctx.closePath(); ctx.strokePath()
         }
         ctx.setLineDash(phase: 0, lengths: [])
-        for s in sheets {
-            let c = s.modelCorners.map(toView)
+        for (number, c) in frames {
             let top = c.max { $0.y < $1.y } ?? c[3]
-            NSAttributedString(string: " \(s.number) ", attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.white, .backgroundColor: color.withAlphaComponent(0.85)]).draw(at: CGPoint(x: top.x + 2, y: top.y + 2))
+            NSAttributedString(string: " \(number) ", attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.white, .backgroundColor: color.withAlphaComponent(0.85)]).draw(at: CGPoint(x: top.x + 2, y: top.y + 2))
         }
     }
 
@@ -1214,41 +1213,88 @@ final class PlanNSView: NSView {
         }
     }
 
-    private func drawPoints(_ ctx: CGContext, _ points: [CogoPoint], selection: Selection?, labels: Bool) {
-        let visible = CGRect(origin: .zero, size: bounds.size).insetBy(dx: -20, dy: -20)
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: theme.isDark ? NSColor(calibratedWhite: 0.85, alpha: 1) : theme.dim]
-        let showLabels = labels && scale > 1.5
-        ctx.setLineWidth(1)
-        var drawn = 0
-        let table = document?.project.layerTable ?? [:]
-        var byColor: [Int: [CGPoint]] = [:]
+    /// The FF/FL report shown in the plan view: its area, its sample lines coloured by how each does against
+    /// the specified flatness, and the section's numbers.
+    private func drawFloorReport(_ ctx: CGContext, _ r: FloorFlatnessReport) {
+        guard r.polygon.count >= 3 else { return }
+        let outline = NSColor.systemTeal
+        ctx.setStrokeColor(outline.cgColor); ctx.setLineWidth(1.5); ctx.setLineDash(phase: 0, lengths: [8, 4])
+        ctx.move(to: toView(r.polygon[0]))
+        for q in r.polygon.dropFirst() { ctx.addLine(to: toView(q)) }
+        ctx.closePath(); ctx.strokePath(); ctx.setLineDash(phase: 0, lengths: [])
+        let minimum = FloorFlatnessOptions.minimumLocal(r.options.specifiedFF)
+        ctx.setLineWidth(1.2)
+        for l in r.lines {
+            let color: NSColor = l.ff.map { $0 >= r.options.specifiedFF ? .systemGreen : ($0 >= minimum ? .systemOrange : .systemRed) } ?? .systemGray
+            ctx.setStrokeColor(color.cgColor)
+            ctx.move(to: toView(l.start)); ctx.addLine(to: toView(l.end)); ctx.strokePath()
+        }
+        func f(_ v: Double?) -> String { v.map { String(format: "%.1f", $0) } ?? "n/a" }
+        let c = toView(Point2D(x: r.polygon.map(\.x).reduce(0, +) / Double(r.polygon.count), y: r.polygon.map(\.y).reduce(0, +) / Double(r.polygon.count)))
+        let text = NSAttributedString(string: "\(r.name)  FF \(f(r.ff))  FL \(f(r.fl))", attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: theme.foreground, .backgroundColor: theme.background.withAlphaComponent(0.85)])
+        let size = text.size()
+        text.draw(at: CGPoint(x: c.x - size.width / 2, y: c.y - size.height / 2))
+    }
+
+    /// Points with the markers and labels of their styles (the point's own, its point group's, or the
+    /// drawing's default). `project` is the drawing the points belong to: this one, or a reference's.
+    private func drawPoints(_ ctx: CGContext, _ points: [CogoPoint], project: Project, selection: Selection?, labels: Bool) {
+        let visible = CGRect(origin: .zero, size: bounds.size).insetBy(dx: -40, dy: -40)
+        let resolver = PointDisplayResolver(project: project)
+        let display = project.pointDisplay
+        let table = project.layerTable
+        let raster = plot?.rasterScale ?? window?.backingScaleFactor ?? 2
+        let s = Double(scale)
+
+        // Markers, grouped by style and colour so each group is one path.
+        struct Batch { var style: PointStyle; var color: Int; var places: [CGPoint] = [] }
+        var batches: [String: Batch] = [:]
+        var shown: [(CogoPoint, CGPoint, CGFloat)] = []
         for p in points {
             let v = toView(p.location.plan)
             guard visible.contains(v) else { continue }
-            drawn += 1
-            if drawn > 20000 { break }
-            let color = p.layer.isEmpty ? -1 : (table[p.layer.lowercased()]?.color ?? -1)
-            byColor[color, default: []].append(v)
+            if shown.count >= 20000 { break }
+            let style = resolver.style(for: p)
+            let color = style.color ?? (p.layer.isEmpty ? -1 : (table[p.layer.lowercased()]?.color ?? -1))
+            let key = "\(style.id.uuidString)/\(color)"
+            batches[key, default: Batch(style: style, color: color)].places.append(v)
+            shown.append((p, v, CGFloat(style.screenSize(scale: s))))
         }
-        for (color, pts) in byColor {
-            ctx.setStrokeColor(color < 0 ? theme.pointMarker.cgColor : theme.aci(color).cgColor)
-            for v in pts {
-                ctx.move(to: CGPoint(x: v.x - 3, y: v.y)); ctx.addLine(to: CGPoint(x: v.x + 3, y: v.y))
-                ctx.move(to: CGPoint(x: v.x, y: v.y - 3)); ctx.addLine(to: CGPoint(x: v.x, y: v.y + 3))
+        for b in batches.values {
+            let color = b.color < 0 ? theme.pointMarker : theme.aci(b.color)
+            PointMarkerRenderer.draw(b.style, display: display, at: b.places, size: CGFloat(b.style.screenSize(scale: s)), color: color, raster: raster, in: ctx)
+        }
+
+        if labels {
+            let defaultColor = theme.isDark ? NSColor(calibratedWhite: 0.85, alpha: 1) : theme.dim
+            var attrs: [UUID: [NSAttributedString.Key: Any]] = [:]
+            var heights: [UUID: CGFloat] = [:]
+            var drawn = 0
+            for (p, v, markerSize) in shown {
+                if drawn >= 5000 { break }
+                let style = resolver.labelStyle(for: p)
+                guard style.isVisible, !style.components.isEmpty else { continue }
+                let h: CGFloat
+                if let known = heights[style.id] { h = known } else {
+                    // Labels are left out when they would pile up (zoomed far out) or be too small to read.
+                    var size = CGFloat(style.screenHeight(scale: s))
+                    if style.hideWhenZoomedOut, scale <= 1.5 { size = 0 }
+                    if size < 2.5 { size = 0 }
+                    heights[style.id] = size; h = size
+                    attrs[style.id] = [.font: PointMarkerRenderer.labelFont(style, height: max(size, 1)), .foregroundColor: style.color.map { theme.aci($0) } ?? defaultColor]
+                }
+                guard h > 0, let a = attrs[style.id] else { continue }
+                let lines = style.lines(for: p)
+                guard !lines.isEmpty else { continue }
+                let text = NSAttributedString(string: lines.joined(separator: "\n"), attributes: a)
+                text.draw(at: PointMarkerRenderer.labelOrigin(style, at: v, block: text.size(), markerSize: markerSize, textHeight: h))
+                drawn += 1
             }
-            ctx.strokePath()
         }
-        if showLabels {
-            for p in points.prefix(5000) {
-                let v = toView(p.location.plan)
-                guard visible.contains(v) else { continue }
-                NSAttributedString(string: "\(p.number)\n\(String(format: "%.2f", p.elevation))\n\(p.displayDescription)", attributes: attrs).draw(at: CGPoint(x: v.x + 4, y: v.y - 24))
-            }
-        }
-        if case .point(let id) = selection, let p = points.first(where: { $0.id == id }) {
-            let v = toView(p.location.plan)
+        if case .point(let id) = selection, let hit = shown.first(where: { $0.0.id == id }) {
+            let r = max(7, hit.2 / 2 + 3)
             ctx.setStrokeColor(NSColor.systemBlue.cgColor); ctx.setLineWidth(1.5)
-            ctx.strokeEllipse(in: CGRect(x: v.x - 7, y: v.y - 7, width: 14, height: 14))
+            ctx.strokeEllipse(in: CGRect(x: hit.1.x - r, y: hit.1.y - r, width: 2 * r, height: 2 * r))
         }
     }
 
@@ -1836,6 +1882,8 @@ final class PlanNSView: NSView {
             }
         }
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Add This View to a Sheet", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = "PLANTOSHEET"
+        menu.addItem(withTitle: "Add a Window to a Sheet…", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = "PLANWINDOWTOSHEET"
         menu.addItem(withTitle: "Zoom Extents", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = "ZOOM"
         for item in menu.items { item.target = self }
         for sub in [isolate] + menu.items.compactMap(\.submenu) { for item in sub.items where item.action == #selector(menuRun(_:)) || item.action == #selector(menuCloudFilter(_:)) { item.target = self } }

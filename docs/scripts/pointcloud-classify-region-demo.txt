@@ -2,7 +2,7 @@
 # the building block becomes Building (6) and the pole Transmission tower (15)
 # by code, the regions are listed, then everything shows by classification.
 @select pointcloud
-POINTCLOUDCLASSIFY
+-POINTCLOUDCLASSIFY
 B
 R
 5792024,2236024
@@ -10,7 +10,7 @@ R
 
 @wait
 @select pointcloud
-POINTCLOUDCLASSIFY
+-POINTCLOUDCLASSIFY
 C
 15
 P

@@ -17,7 +17,7 @@ struct MainWindow: View {
     }
 }
 
-private struct MainWindowBody: View {
+struct MainWindowBody: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
     @ObservedObject var commands: AppCommands
@@ -65,15 +65,29 @@ private struct MainWindowBody: View {
     @ViewBuilder private var modelSpace: some View {
         switch viewState.modelLayout {
         case .plan:
-            PlanCanvas(document: document, viewState: viewState, commands: commands, engine: engine)
+            planPane
         case .planAndModel:
             HSplitView {
-                PlanCanvas(document: document, viewState: viewState, commands: commands, engine: engine).frame(minWidth: 300).layoutPriority(1)
+                planPane.frame(minWidth: 300).layoutPriority(1)
                 ModelPane(document: document, viewState: viewState).frame(minWidth: 300)
             }
         case .model:
             ModelPane(document: document, viewState: viewState)
         }
+    }
+}
+
+extension MainWindowBody {
+    /// The plan view with its "To Sheet" button in the corner.
+    var planPane: some View {
+        PlanCanvas(document: document, viewState: viewState, commands: commands, engine: engine)
+            .overlay(alignment: .topTrailing) {
+                AddToSheetMenu(document: document, grab: .plan)
+                    .font(.caption).controlSize(.small)
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                    .padding(6)
+            }
     }
 }
 
@@ -84,11 +98,14 @@ struct ModelPane: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("3D Model").font(.caption).fontWeight(.semibold)
-                Spacer()
+                Text("3D Model").font(.caption).fontWeight(.semibold).fixedSize()
+                Spacer(minLength: 4)
+                // The hint gives way first when the pane is narrow.
                 Text("wheel: zoom · middle-drag: pan · ⇧middle-drag or drag: orbit · ⌥drag: pan").font(.caption).foregroundStyle(.secondary)
-                Toggle("Shaded", isOn: $viewState.shadeSurfaces3D).toggleStyle(.checkbox).font(.caption)
-                Toggle("Wire", isOn: $viewState.wireframe3D).toggleStyle(.checkbox).font(.caption)
+                    .lineLimit(1).truncationMode(.tail).layoutPriority(-1)
+                AddToSheetMenu(document: document, grab: .model3D).font(.caption).controlSize(.small)
+                Toggle("Shaded", isOn: $viewState.shadeSurfaces3D).toggleStyle(.checkbox).font(.caption).fixedSize()
+                Toggle("Wire", isOn: $viewState.wireframe3D).toggleStyle(.checkbox).font(.caption).fixedSize()
                 Button { viewState.zoomExtentsRequested += 1 } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }.buttonStyle(.borderless).help("Frame all")
             }
             .padding(.horizontal, 8).frame(height: 20).background(.bar)
@@ -205,6 +222,7 @@ struct SheetRouter: View {
         case .layerProperties: LayerPropertiesSheet(document: document, commands: commands)
         case .customizeRibbon: RibbonCustomizeSheet()
         case .planSheets: PlanSheetsSheet(document: document, viewState: viewState, commands: commands)
+        case .newSheet: NewSheetSheet(document: document, viewState: viewState, commands: commands)
         case .draftingSettings: DraftingSettingsSheet(engine: document.engine)
         case .elevationEditor(let sid, let lid): SuperlineElevationEditorSheet(document: document, viewState: viewState, target: .superline(site: sid, line: lid))
         case .pipeRunElevations(let nid, let rid): SuperlineElevationEditorSheet(document: document, viewState: viewState, target: .pipeRun(network: nid, run: rid))
@@ -231,6 +249,10 @@ struct SheetRouter: View {
         case .stakeoutReport: StakeoutReportSheet(document: document, commands: commands)
         case .trenchTemplate(let id): TrenchTemplateSheet(document: document, commands: commands, preselected: id)
         case .trenchMaterials(let id): TrenchMaterialsSheet(document: document, commands: commands, preselected: id)
+        case .exportIFC: ExportIFCSheet(document: document, commands: commands)
+        case .exportPoints: ExportPointsSheet(document: document, commands: commands)
+        case .pointDisplay: PointDisplaySheet(document: document, viewState: viewState, commands: commands)
+        case .floorFlatness: FloorFlatnessSheet(document: document, viewState: viewState, commands: commands)
         }
     }
 }

@@ -1,0 +1,20 @@
+# Putting views on sheets (run on a drawing with a ground surface around 0..500, 0..600, such as the CLI
+# build-sample drawing): a plan sheet, a quick profile drawn across the site and put on it (To Sheet in the
+# profile view), the 3D view beside it, then a second sheet started from the plan view with the quick profile
+# under it; exported to sheet-grab.pdf next to the drawing.
+-CREATESHEET
+L
+P
+CREATEQUICKPROFILE
+40,60
+250,220
+460,330
+
+@grab profile
+@grab 3d
+@grab plan,new
+@grab profile
+-EXPORTPDF
+sheet-grab.pdf
+@zoom
+@wait

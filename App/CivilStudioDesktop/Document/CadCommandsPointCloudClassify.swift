@@ -73,10 +73,11 @@ final class PointCloudFilterCommand: CadCommand {
     }
 }
 
-/// POINTCLOUDCLASSIFY: assign a class to the points inside a drawn region.
+/// -POINTCLOUDCLASSIFY: assign a class to the points inside a drawn region, from the command line
+/// (POINTCLOUDCLASSIFY opens the Classify Point Cloud panel).
 final class PointCloudClassifyRegionCommand: CadCommand {
-    static let names = ["POINTCLOUDCLASSIFY", "PCCLASSIFY", "CLASSIFYREGION"]
-    static let title = "Classify Point Cloud Region"
+    static let names = ["-POINTCLOUDCLASSIFY", "-PCCLASSIFY", "-CLASSIFYREGION"]
+    static let title = "Classify Point Cloud Region (command line)"
     static let help = "Assigns a classification (ground, building, vegetation, water, road, noise… or a code) to the cloud points inside a polygon, rectangle or the current crops, optionally only from one class or within an elevation range; regions apply on top of the file"
     private enum Stage { case select, cls, code, shape, rect1, rect2, polygon, from, fromCode, zmin, zmax }
     private var stage = Stage.select

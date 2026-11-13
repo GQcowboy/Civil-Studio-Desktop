@@ -1,0 +1,21 @@
+# Point cloud tools on a scanned floor (run with CIVILSTUDIO_SNAPSHOT_POINTCLOUD=floor.copc.laz on a US-foot
+# drawing; the scan here is a 44 x 34 ft slab at 1000,500 with a ceiling 9 ft up and a desk on it).
+# An FF/FL report of the slab less 2 ft all round; the desk classed as Building and half the ceiling as noise
+# (what the Classify Point Cloud panel does for a rectangle with an elevation range); then two feature
+# algorithms on a window of selected points: the flat surface outline and spot elevations on a grid.
+-FLOORFLATNESS
+1002,502
+1042,532
+@classify 6,1020,515,1024,518,101,104
+@classify 7,1000,500,1022,534,108,110
+@pcselect 1005,505,1015,512
+-POINTCLOUDEXTRACT
+Flat Surface
+-POINTCLOUDEXTRACT
+Spot
+@wait
+ZOOM
+W
+975,492
+1054,542
+@wait

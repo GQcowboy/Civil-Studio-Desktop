@@ -44,6 +44,16 @@ public struct Project: Codable, Hashable, Sendable {
     public var pointCloudClasses: [PointCloudClassDefinition]
     /// Plan sheets (pages with a title block and a scaled viewport) for PDF export.
     public var sheets: [PlanSheet]
+    /// Title block layouts made with the title block builder.
+    public var titleBlocks: [TitleBlockTemplate]
+    /// Images kept in the drawing for sheets (logos, imported details).
+    public var sheetImages: [SheetImage]
+    /// Floor flatness and levelness reports made from point clouds.
+    public var floorReports: [FloorFlatnessReport]
+    /// Point styles, point label styles and the user's marker designs.
+    public var pointDisplay: PointDisplay
+    /// Sheets saved as templates.
+    public var sheetTemplates: [SheetTemplate]
 
     public init(name: String = "Drawing1", linearUnit: LinearUnit = .meter) {
         self.formatVersion = Project.formatVersion
@@ -73,10 +83,15 @@ public struct Project: Codable, Hashable, Sendable {
         self.stakeoutSets = []
         self.pointCloudClasses = []
         self.sheets = []
+        self.titleBlocks = []
+        self.sheetImages = []
+        self.pointDisplay = PointDisplay()
+        self.floorReports = []
+        self.sheetTemplates = []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets, pointCloudClasses, sheets
+        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets, pointCloudClasses, sheets, titleBlocks, sheetImages, sheetTemplates, pointDisplay, floorReports
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -110,6 +125,11 @@ public struct Project: Codable, Hashable, Sendable {
         stakeoutSets = try c.decodeIfPresent([StakeoutSet].self, forKey: .stakeoutSets) ?? []
         pointCloudClasses = try c.decodeIfPresent([PointCloudClassDefinition].self, forKey: .pointCloudClasses) ?? []
         sheets = try c.decodeIfPresent([PlanSheet].self, forKey: .sheets) ?? []
+        titleBlocks = try c.decodeIfPresent([TitleBlockTemplate].self, forKey: .titleBlocks) ?? []
+        sheetImages = try c.decodeIfPresent([SheetImage].self, forKey: .sheetImages) ?? []
+        sheetTemplates = try c.decodeIfPresent([SheetTemplate].self, forKey: .sheetTemplates) ?? []
+        pointDisplay = try c.decodeIfPresent(PointDisplay.self, forKey: .pointDisplay) ?? PointDisplay()
+        floorReports = try c.decodeIfPresent([FloorFlatnessReport].self, forKey: .floorReports) ?? []
         formatVersion = Project.formatVersion
         // Format 3 networks arrive with the pipe types their pipes were drawn with.
         for i in pipeNetworks.indices { absorbPendingTypes(networkIndex: i) }
@@ -125,6 +145,8 @@ public struct Project: Codable, Hashable, Sendable {
             matched += 1
             points[i].fullDescription = key.expand(points[i].rawDescription)
             if !key.layer.isEmpty { points[i].layer = key.layer; _ = ensureLayer(key.layer) }
+            if let s = key.pointStyleID, pointDisplay.style(id: s) != nil { points[i].pointStyleID = s }
+            if let s = key.labelStyleID, pointDisplay.labelStyle(id: s) != nil { points[i].labelStyleID = s }
             if !key.pointGroup.isEmpty {
                 if let gi = pointGroups.firstIndex(where: { $0.name == key.pointGroup }) { pointGroups[gi].explicitPointNumbers.insert(points[i].number) }
                 else { pointGroups.append(PointGroup(name: key.pointGroup, explicitPointNumbers: [points[i].number])) }

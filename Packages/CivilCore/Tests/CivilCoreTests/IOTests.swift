@@ -34,6 +34,59 @@ final class PointFileTests: XCTestCase {
     }
 }
 
+final class CustomPointFileFormatTests: XCTestCase {
+    func testACustomFormatWithHeaderSkippedColumnsAndNames() {
+        // A data collector export: two title lines, then name, code to ignore, easting, northing, elevation, description, tab delimited.
+        let f = PointFileFormat(name: "Collector", columns: [.name, .skip, .easting, .northing, .elevation, .description], delimiter: .tab, headerLines: 2, writesHeader: true, decimals: 2)
+        XCTAssertNil(f.problem)
+        XCTAssertEqual(f.columnCode, "Nm-ENZD"); XCTAssertEqual(f.suggestedName, "Nm-ENZD (tab delimited)")
+        let text = "Job 42\nName\tCode\tE\tN\tZ\tDesc\nCP1\t7\t500.126\t1000.5\t98.76\tCONTROL POINT, MAG NAIL\n\t\t510\t1010\t\t\nbad line\n"
+        let r = f.parse(text, startingNumber: 50)
+        XCTAssertEqual(r.points.count, 2); XCTAssertEqual(r.skippedLines, 1)
+        XCTAssertEqual(r.points[0].name, "CP1"); XCTAssertEqual(r.points[0].number, 50)
+        XCTAssertEqual(r.points[0].easting, 500.126); XCTAssertEqual(r.points[0].northing, 1000.5); XCTAssertEqual(r.points[0].elevation, 98.76)
+        XCTAssertEqual(r.points[0].rawDescription, "CONTROL POINT, MAG NAIL")
+        // Empty leading columns of a tab-delimited line stay columns; a missing elevation is 0.
+        XCTAssertNil(r.points[1].name); XCTAssertEqual(r.points[1].easting, 510); XCTAssertEqual(r.points[1].elevation, 0); XCTAssertEqual(r.points[1].number, 51)
+        // Written back: a header line, two decimals, and it reads the same.
+        let out = f.serialize(r.points)
+        XCTAssertTrue(out.hasPrefix("Point name\t\tEasting\tNorthing\tElevation\tDescription\nCP1\t\t500.13\t1000.50\t98.76\tCONTROL POINT, MAG NAIL\n"))
+        var again = f; again.headerLines = 1
+        let back = again.parse(out).points
+        XCTAssertEqual(back.count, 2); XCTAssertEqual(back[0].name, "CP1"); XCTAssertEqual(back[0].northing, 1000.5); XCTAssertEqual(back[1].easting, 510)
+    }
+
+    func testSemicolonsDescriptionsInTheMiddleAndNoElevation() {
+        let f = PointFileFormat(name: "DE", columns: [.number, .description, .easting, .northing], delimiter: .semicolon)
+        let pts = f.parse("1;IP;10.5;20.25\n2;\"A;B\";11;21\n").points
+        XCTAssertEqual(pts.map(\.number), [1, 2]); XCTAssertEqual(pts[0].rawDescription, "IP"); XCTAssertEqual(pts[1].rawDescription, "A;B")
+        XCTAssertEqual(pts[1].northing, 21); XCTAssertEqual(pts[0].elevation, 0)
+        // A description holding the delimiter is quoted on the way out, so it comes back whole.
+        XCTAssertEqual(f.parse(f.serialize(pts)).points.map(\.rawDescription), ["IP", "A;B"])
+        // Space delimited with names: an empty name is written as "" and stays its own column.
+        let s = PointFileFormat(name: "S", columns: [.number, .name, .northing, .easting, .elevation, .description], delimiter: .space)
+        let two = [CogoPoint(number: 1, name: nil, location: Point3D(easting: 1, northing: 2, elevation: 3), rawDescription: "TOP OF CURB"), CogoPoint(number: 2, name: "BM 1", location: Point3D(easting: 4, northing: 5, elevation: 6), rawDescription: "")]
+        let round = s.parse(s.serialize(two)).points
+        XCTAssertEqual(round.count, 2); XCTAssertNil(round[0].name); XCTAssertEqual(round[0].rawDescription, "TOP OF CURB"); XCTAssertEqual(round[1].name, "BM 1"); XCTAssertEqual(round[1].easting, 4)
+    }
+
+    func testProblemsOldFilesAndChoosingAFormat() throws {
+        XCTAssertNotNil(PointFileFormat(name: "x", columns: [.number, .northing, .elevation], delimiter: .comma).problem)
+        XCTAssertNotNil(PointFileFormat(name: "x", columns: [.northing, .easting, .easting], delimiter: .comma).problem)
+        XCTAssertNotNil(PointFileFormat(name: " ", columns: [.northing, .easting], delimiter: .comma).problem)
+        XCTAssertNil(PointFileFormat(name: "x", columns: [.skip, .northing, .skip, .easting], delimiter: .comma).problem)
+        XCTAssertTrue(PointFileFormat.pnezdComma.isBuiltIn)
+        // A format saved before headers and decimals existed still loads.
+        let old = try JSONDecoder().decode(PointFileFormat.self, from: Data(#"{"name":"Mine","columns":["P","E","N","Z"],"delimiter":"space"}"#.utf8))
+        XCTAssertEqual(old.decimals, 4); XCTAssertEqual(old.headerLines, 0); XCTAssertFalse(old.writesHeader); XCTAssertFalse(old.isBuiltIn)
+        XCTAssertEqual(try JSONDecoder().decode(PointFileFormat.self, from: JSONEncoder().encode(old)), old)
+        // A file only a user's format reads is matched to it; a standard file still gets the standard format.
+        let mine = PointFileFormat(name: "Mine", columns: [.name, .easting, .northing, .elevation], delimiter: .semicolon, headerLines: 1)
+        XCTAssertEqual(PointFileFormat.detect("Name;E;N;Z\nA;1;2;3\nB;4;5;6\n", among: [mine]).name, "Mine")
+        XCTAssertEqual(PointFileFormat.detect("1,200,100,5,IP\n2,210,110,6,IP\n", among: [mine]).columns, PointFileFormat.pnezdComma.columns)
+    }
+}
+
 final class LandXMLTests: XCTestCase {
     func testReadsPointsSurfaceAndAlignment() throws {
         let xml = """

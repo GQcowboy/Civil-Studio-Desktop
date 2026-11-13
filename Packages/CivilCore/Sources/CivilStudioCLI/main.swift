@@ -276,12 +276,24 @@ case "import-ifc":
     }
 
 case "export-ifc":
-    guard let input = args.first else { fail("usage: civilstudio export-ifc <file> -o out.ifc") }
+    guard let input = args.first else { fail("usage: civilstudio export-ifc <file> -o out.ifc [--position drawing|map|local] [--units drawing|metres]") }
     let output = option("-o") ?? "out.ifc"
+    var ifcOptions = IFCExportOptions()
+    switch option("--position") {
+    case "map"?: ifcOptions.position = .mapConversion
+    case "local"?: ifcOptions.position = .localOrigin
+    case "drawing"?, nil: break
+    case let other?: fail("--position is drawing, map or local, not \(other)")
+    }
+    switch option("--units") {
+    case "metres"?, "meters"?: ifcOptions.units = .metres
+    case "drawing"?, nil: break
+    case let other?: fail("--units is drawing or metres, not \(other)")
+    }
     var project = Project(name: URL(fileURLWithPath: input).deletingPathExtension().lastPathComponent)
     load(into: &project, url: URL(fileURLWithPath: input))
-    do { try IFCWriter.write(project: project).write(to: URL(fileURLWithPath: output), atomically: true, encoding: .utf8) } catch { fail("Write failed: \(error.localizedDescription)") }
-    print("Wrote \(output): \(project.pipeNetworks.reduce(0) { $0 + $1.runs.count }) pipe runs, \(project.pipeNetworks.reduce(0) { $0 + $1.structures.count }) structures")
+    do { try IFCWriter.write(project: project, options: ifcOptions).write(to: URL(fileURLWithPath: output), atomically: true, encoding: .utf8) } catch { fail("Write failed: \(error.localizedDescription)") }
+    print("Wrote \(output): \(project.pipeNetworks.reduce(0) { $0 + $1.runs.count }) pipe runs, \(project.pipeNetworks.reduce(0) { $0 + $1.structures.count }) structures; \(ifcOptions.position.rawValue.lowercased()), in \(ifcOptions.fileUnit(for: project.linearUnit).abbreviation)")
 
 case "build-sample":
     guard let path = args.first else { fail("build-sample: missing project") }

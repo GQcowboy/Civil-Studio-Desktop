@@ -1,0 +1,24 @@
+# Import and export from the command line (run on a drawing with points and a pipe network, such as the CLI
+# build-sample drawing; files land next to the drawing): the pipe networks to IFC on the drawing's coordinates,
+# then at a local origin with a map conversion, then at a local origin in metres; the points as PNEZD and as
+# ENZ (space delimited). -IMPORTPOINTS path reads a point file the same way (Format names a format).
+-EXPORTIFC
+networks.ifc
+-EXPORTIFC
+P
+M
+networks-map.ifc
+-EXPORTIFC
+P
+L
+U
+M
+networks-local-m.ifc
+-EXPORTPOINTS
+points-pnezd.csv
+-EXPORTPOINTS
+F
+ENZ (space
+points-enz.txt
+@zoom
+@wait

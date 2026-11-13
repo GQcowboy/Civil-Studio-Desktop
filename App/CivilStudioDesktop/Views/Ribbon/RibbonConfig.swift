@@ -89,7 +89,50 @@ struct RibbonConfig: Codable, Equatable {
     }
 }
 
+extension RibbonConfig {
+    /// Places items that joined the default layout after this layout was saved, each where the default has
+    /// it: in the panel of the same id, after the nearest item that precedes it in the default and is still
+    /// there (else at the end). An item already placed anywhere is left alone, and one whose panel and tab
+    /// are both gone is skipped (it stays in the Customize Ribbon catalog). Returns what was added.
+    @discardableResult
+    mutating func addNewItems(_ refs: [String], from defaults: RibbonConfig) -> [String] {
+        var added: [String] = []
+        for ref in refs where placements(of: ref).isEmpty {
+            guard let dt = defaults.tabs.first(where: { $0.panels.contains { $0.items.contains { $0.ref == ref } } }),
+                  let dp = dt.panels.first(where: { $0.items.contains { $0.ref == ref } }),
+                  let di = dp.items.firstIndex(where: { $0.ref == ref }) else { continue }
+            // The panel of the same id, in the tab of the same id first; else a new panel on that tab.
+            let tabOrder = tabs.indices.sorted { a, _ in tabs[a].id == dt.id }
+            var where_: (t: Int, p: Int)?
+            for t in tabOrder { if let p = tabs[t].panels.firstIndex(where: { $0.id == dp.id }) { where_ = (t, p); break } }
+            if where_ == nil, let t = tabs.firstIndex(where: { $0.id == dt.id }) {
+                tabs[t].panels.append(RibbonPanelConfig(id: dp.id, title: dp.title, items: []))
+                where_ = (t, tabs[t].panels.count - 1)
+            }
+            guard let (t, p) = where_ else { continue }
+            var item = dp.items[di]
+            if tabs[t].panels[p].items.contains(where: { $0.id == item.id }) { item.id = "\(dp.id)/+\(ref)" }
+            var at = tabs[t].panels[p].items.count
+            for before in dp.items[..<di].reversed() {
+                if let i = tabs[t].panels[p].items.lastIndex(where: { $0.ref == before.ref }) { at = i + 1; break }
+            }
+            tabs[t].panels[p].items.insert(item, at: at)
+            added.append(ref)
+        }
+        return added
+    }
+}
+
 enum RibbonCatalog {
+    /// The default layout's version: raised each time items join it, with those items listed in `additions`
+    /// so that a saved layout made before then receives them once (and keeps them out if they are then removed).
+    static let layoutVersion = 4
+    static let additions: [Int: [String]] = [
+        2: ["cmd.TITLEBLOCK", "ctl.output.add-to-sheet"],
+        3: ["cmd.POINTDISPLAY"],
+        4: ["cmd.POINTCLOUDEXTRACT", "cmd.FLOORFLATNESS"],
+    ]
+
     static let byID: [String: RibbonItemDef] = Dictionary((builtInButtons + builtInControls).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 
     /// The catalog item for a reference: a built-in, or any command by name ("cmd.NAME").
@@ -118,14 +161,31 @@ enum RibbonCatalog {
 final class RibbonStore: ObservableObject {
     static let shared = RibbonStore()
     static let key = "ribbonConfig.v1"
+    /// The `RibbonCatalog.layoutVersion` the saved layout has been brought up to (1 when absent).
+    static let versionKey = "ribbonConfig.layoutVersion"
 
     @Published private(set) var config: RibbonConfig
     /// False while a headless capture sets a layout, so captures never touch the user's ribbon.
     var persists = true
+    /// Titles of the items a saved layout received at launch because they joined the default layout since.
+    private(set) var addedAtLaunch: [String] = []
 
     private init() {
-        if let data = UserDefaults.standard.data(forKey: RibbonStore.key), let c = try? JSONDecoder().decode(RibbonConfig.self, from: data), !c.tabs.isEmpty {
+        let d = UserDefaults.standard
+        if let data = d.data(forKey: RibbonStore.key), var c = try? JSONDecoder().decode(RibbonConfig.self, from: data), !c.tabs.isEmpty {
+            // A layout saved before items joined the default one gets them now, where the default has them.
+            let saved = d.object(forKey: RibbonStore.versionKey) as? Int ?? 1
+            var added: [String] = []
+            for v in RibbonCatalog.additions.keys.sorted() where v > saved {
+                added += c.addNewItems(RibbonCatalog.additions[v] ?? [], from: RibbonCatalog.defaultConfig)
+            }
             config = c
+            addedAtLaunch = added.compactMap { RibbonCatalog.def($0)?.title }
+            // A headless capture shows the result but leaves the preferences as they are.
+            if saved < RibbonCatalog.layoutVersion, ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT"] == nil {
+                if !added.isEmpty, let out = try? JSONEncoder().encode(c) { d.set(out, forKey: RibbonStore.key) }
+                d.set(RibbonCatalog.layoutVersion, forKey: RibbonStore.versionKey)
+            }
         } else {
             config = RibbonCatalog.defaultConfig
         }
@@ -136,8 +196,13 @@ final class RibbonStore: ObservableObject {
     func apply(_ c: RibbonConfig) {
         config = c
         guard persists else { return }
-        if c == RibbonCatalog.defaultConfig { UserDefaults.standard.removeObject(forKey: RibbonStore.key) }
-        else if let data = try? JSONEncoder().encode(c) { UserDefaults.standard.set(data, forKey: RibbonStore.key) }
+        if c == RibbonCatalog.defaultConfig {
+            UserDefaults.standard.removeObject(forKey: RibbonStore.key)
+            UserDefaults.standard.removeObject(forKey: RibbonStore.versionKey)
+        } else if let data = try? JSONEncoder().encode(c) {
+            UserDefaults.standard.set(data, forKey: RibbonStore.key)
+            UserDefaults.standard.set(RibbonCatalog.layoutVersion, forKey: RibbonStore.versionKey)
+        }
     }
 
     func reset() { apply(RibbonCatalog.defaultConfig) }

@@ -1,0 +1,25 @@
+# Picking parts of views for a sheet (run on a drawing with a ground surface around 0..500, 0..600, such as the
+# CLI build-sample drawing): a plan sheet; a window of the plan view put on it as its own viewport; a quick
+# profile drawn across the site and a stretch of it dragged in the profile view; a window dragged in the 3D
+# view; exported to sheet-pick.pdf next to the drawing. The picks go to the sheet last worked on.
+-CREATESHEET
+L
+P
+PLANWINDOWTOSHEET
+150,100
+400,300
+CREATEQUICKPROFILE
+40,60
+250,220
+460,330
+
+PROFILERANGETOSHEET
+@wait
+@profiledrag 0.3,0.7
+MODELWINDOWTOSHEET
+@wait
+@window3d 0.3,0.35,0.7,0.65
+-EXPORTPDF
+sheet-pick.pdf
+@zoom
+@wait

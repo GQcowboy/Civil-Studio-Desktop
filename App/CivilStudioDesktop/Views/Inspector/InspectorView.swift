@@ -158,8 +158,12 @@ struct PointEditor: View {
                 Text("Default").tag("")
                 ForEach(document.project.layers) { l in Text(l.name).tag(l.name) }
             }
+            PointStylePickers(document: document, unset: "Group or default", styleID: p.pointStyleID, labelStyleID: p.labelStyleID,
+                              setStyle: { v in document.mutate("Point Style") { $0.points[index].pointStyleID = v } },
+                              setLabel: { v in document.mutate("Point Label Style") { $0.points[index].labelStyleID = v } })
         }
         .formStyle(.grouped).scrollDisabled(true)
+        Button("Point Display…") { document.commands.present(.pointDisplay) }.controlSize(.small)
         Button("Apply description keys to this point") { document.mutate("Apply Description Keys") { $0.applyDescriptionKeys(to: [p.id]) } }.controlSize(.small)
         Text("Member of: " + document.project.pointGroups.filter { $0.contains(p) }.map(\.name).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
     }
@@ -184,6 +188,9 @@ struct PointGroupEditor: View {
                 LabeledContent("Explicit points", value: "\(g.explicitPointNumbers.count)")
             }
             LabeledContent("Members", value: "\(g.members(in: document.project.points).count)")
+            PointStylePickers(document: document, unset: "Not set", styleID: g.pointStyleID, labelStyleID: g.labelStyleID,
+                              setStyle: { v in document.mutate("Point Group Style") { $0.pointGroups[index].pointStyleID = v } },
+                              setLabel: { v in document.mutate("Point Group Label Style") { $0.pointGroups[index].labelStyleID = v } })
         }
         .formStyle(.grouped).scrollDisabled(true)
         if !g.includeAll { Text("Point groups in Civil 3D are query-based; the description wildcard above and the imported-point list together define membership.").font(.caption).foregroundStyle(.secondary) }

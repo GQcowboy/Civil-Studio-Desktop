@@ -1,0 +1,57 @@
+# Point display (run on a drawing with a ground surface around 0..500, such as the CLI build-sample drawing,
+# with survey.csv and mark.png next to it: PNEZD points described TREE, MH, FH, IP and BM, and any small image).
+# Imports the points (description keys put trees and utilities in point groups), makes a tree marker 14 ft
+# across for the Trees group and a manhole marker for Utilities, brings in an image as a marker design for the
+# rest of the imported points, gives the trees a description label above and the utilities number and
+# elevation, and makes Circle with Cross the default marker.
+-IMPORTPOINTS
+survey.csv
+-POINTSTYLE
+Tree
+Deciduous Tree
+14
+D
+G
+Trees
+-POINTSTYLE
+Utility
+Manhole
+14
+S
+G
+Utilities
+-POINTDESIGN
+mark.png
+-POINTSTYLE
+Company Mark
+mark
+26
+S
+G
+survey
+-POINTLABELSTYLE
+Description Above
+D
+10
+A
+G
+Trees
+-POINTLABELSTYLE
+Number and Elevation
+PZ
+9
+R
+G
+Utilities
+-POINTSTYLE
+Standard
+Circle with Cross
+9
+S
+D
+@wait
+ZOOM
+W
+160,228
+262,322
+@wait
