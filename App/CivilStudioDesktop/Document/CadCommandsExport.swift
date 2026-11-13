@@ -175,3 +175,61 @@ final class ExportDWGCLICommand: CadCommand {
         }
     }
 }
+
+/// AGENTCONNECTOR: the panel that lets an AI agent on this Mac work on the drawing.
+final class AgentConnectorCommand: CadCommand {
+    static let names = ["AGENTCONNECTOR", "AGENT", "CONNECTOR", "MCP"]
+    static let title = "Agent Connector"
+    static let help = "Opens the Agent Connector: lets an AI agent on this Mac (Claude Desktop, Claude Code) read a plan PDF and build surfaces and pipe networks in the open drawing"
+    func begin(_ ctx: CommandContext) -> CommandStep { ctx.document.commands.present(.agentConnector); return .done }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
+}
+
+/// VOLUMEUNITS: the unit every volume in the drawing is reported in.
+final class VolumeUnitsCommand: CadCommand {
+    static let names = ["VOLUMEUNITS", "VOLUMEUNIT", "VOLUNITS"]
+    static let title = "Volume Units"
+    static let help = "Sets the unit every volume is reported in (cubic yards, cubic feet or cubic metres): one setting for the Volumes Dashboard, earthwork, trench materials, reports and agents"
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        .prompt(Prompt(message: "Volume units <\(ctx.project.volumeUnit.name)>", kind: .keyword, options: [PromptOption("Y", "cubic Yards"), PromptOption("F", "cubic Feet"), PromptOption("M", "cubic Metres")]))
+    }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        guard case .keyword(let k) = input else { return .done }
+        let unit: VolumeUnit = k == "F" ? .cubicFoot : (k == "M" ? .cubicMeter : .cubicYard)
+        ctx.document.mutate("Change Volume Units") { $0.volumeUnit = unit }
+        ctx.log("Volumes are reported in \(unit.name.lowercased()).")
+        return .done
+    }
+}
+
+/// OBJECTOFF / OBJECTON: what the eye in the Prospector does, by name, for scripts and agents.
+class ObjectOffCommand: CadCommand {
+    class var names: [String] { ["OBJECTOFF", "OBJOFF"] }
+    class var title: String { "Hide Object" }
+    class var help: String { "Hides a surface, alignment, corridor, pipe network, block, reference, PDF or point cloud by name (a kind such as SURFACES, or * for everything); it stays in the drawing" }
+    class var off: Bool { true }
+    required init() {}
+
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        .prompt(Prompt(message: "Name of the object to \(Self.off ? "hide" : "show") (a kind such as surfaces, or * for all)", kind: .text))
+    }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        guard case .text(let text) = input, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return .done }
+        let found = ctx.project.switchables(matching: text)
+        guard !found.isEmpty else {
+            ctx.error("Nothing called \"\(text)\" can be \(Self.off ? "hidden" : "shown"). There are: " + ctx.project.switchables.map { "\($0.name) (\($0.kind))" }.joined(separator: ", ") + ".")
+            return .done
+        }
+        let what = found.count == 1 ? "\(found[0].kind.prefix(1).uppercased() + found[0].kind.dropFirst()) \(found[0].name)" : "\(found.count) objects"
+        ctx.document.commands.setHidden(found.map(\.id), Self.off, what: what)
+        return .done
+    }
+}
+
+final class ObjectOnCommand: ObjectOffCommand {
+    override class var names: [String] { ["OBJECTON", "OBJON"] }
+    override class var title: String { "Show Object" }
+    override class var help: String { "Shows an object hidden with the eye in the Prospector or OBJECTOFF, by name (a kind such as SURFACES, or * for everything)" }
+    override class var off: Bool { false }
+}

@@ -230,8 +230,8 @@ struct TrenchMaterialsSheet: View {
 
     var body: some View {
         let unit = document.project.linearUnit.abbreviation
-        let q = QuantityUnits(document.project.linearUnit)
-        let v = q.volumeLabel
+        let q = document.project.quantities
+        let v = q.reportedLabel
         let m = model
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -252,10 +252,10 @@ struct TrenchMaterialsSheet: View {
                     TableColumn("Pipe type") { Text($0.typeName) }.width(150)
                     TableColumn("Length (\(unit))") { Text(fmt($0.length)).monospacedDigit() }.width(80)
                     TableColumn("Sections") { Text("\($0.sections.count)").monospacedDigit() }.width(56)
-                    TableColumn("Bedding (\(v))") { Text(fmt(q.volume($0.volumes.bedding))).monospacedDigit() }.width(90)
-                    TableColumn("Pipe zone (\(v))") { Text(fmt(q.volume($0.volumes.pipeZone))).monospacedDigit() }.width(95)
-                    TableColumn("Backfill (\(v))") { Text(fmt(q.volume($0.volumes.backfill))).monospacedDigit() }.width(90)
-                    TableColumn("Excavation (\(v))") { Text(fmt(q.volume($0.volumes.excavation))).monospacedDigit() }.width(100)
+                    TableColumn("Bedding (\(v))") { Text(fmt(q.reported($0.volumes.bedding))).monospacedDigit() }.width(90)
+                    TableColumn("Pipe zone (\(v))") { Text(fmt(q.reported($0.volumes.pipeZone))).monospacedDigit() }.width(95)
+                    TableColumn("Backfill (\(v))") { Text(fmt(q.reported($0.volumes.backfill))).monospacedDigit() }.width(90)
+                    TableColumn("Excavation (\(v))") { Text(fmt(q.reported($0.volumes.excavation))).monospacedDigit() }.width(100)
                 }.frame(height: 130)
                 Text("Structures").font(.subheadline).fontWeight(.semibold)
                 Table(m.structures) {
@@ -263,17 +263,17 @@ struct TrenchMaterialsSheet: View {
                     TableColumn("Type") { Text($0.typeName) }.width(170)
                     TableColumn("Box (\(unit)²)") { Text(fmt($0.boxArea)).monospacedDigit() }.width(90)
                     TableColumn("Depth (\(unit))") { Text(fmt($0.gradeZ - $0.bottomZ)).monospacedDigit() }.width(80)
-                    TableColumn("Bedding (\(v))") { Text(fmt(q.volume($0.volumes.bedding))).monospacedDigit() }.width(100)
-                    TableColumn("Backfill (\(v))") { Text(fmt(q.volume($0.volumes.backfill))).monospacedDigit() }.width(100)
-                    TableColumn("Excavation (\(v))") { Text(fmt(q.volume($0.volumes.excavation))).monospacedDigit() }.width(110)
+                    TableColumn("Bedding (\(v))") { Text(fmt(q.reported($0.volumes.bedding))).monospacedDigit() }.width(100)
+                    TableColumn("Backfill (\(v))") { Text(fmt(q.reported($0.volumes.backfill))).monospacedDigit() }.width(100)
+                    TableColumn("Excavation (\(v))") { Text(fmt(q.reported($0.volumes.excavation))).monospacedDigit() }.width(110)
                 }.frame(height: 100)
                 Text("Materials").font(.subheadline).fontWeight(.semibold)
                 Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 3) {
-                    GridRow { Text("Layer"); Text("Material"); Text("Grade"); Text("Volume (\(v))"); Text("Unit weight (\(q.densityLabel))"); Text("Weight (\(q.weightLabel))"); Text("Unit cost"); Text("Cost") }.font(.caption).foregroundStyle(.secondary)
+                    GridRow { Text("Layer"); Text("Material"); Text("Grade"); Text("Volume (\(v))"); Text("Unit weight (\(q.densityLabel))"); Text("Weight (\(q.weightLabel))"); Text("Unit cost (per \(q.volumeLabel))"); Text("Cost") }.font(.caption).foregroundStyle(.secondary)
                     ForEach(m.materials) { mt in
                         GridRow {
                             Text(mt.layer.name); Text(mt.layer.material); Text(mt.layer.grade)
-                            Text(fmt(mt.reportVolume(q))).monospacedDigit()
+                            Text(fmt(q.reported(mt.volume))).monospacedDigit()
                             Text(mt.layer.unitWeight.map { fmt($0) } ?? "—").monospacedDigit()
                             Text(mt.tons(q).map { fmt($0) } ?? "—").monospacedDigit()
                             Text(mt.layer.unitCost.map { fmt($0) } ?? "—").monospacedDigit()
@@ -282,7 +282,7 @@ struct TrenchMaterialsSheet: View {
                     }
                     GridRow {
                         Text("Total excavation").fontWeight(.semibold); Text(""); Text("")
-                        Text(fmt(q.volume(m.totals.excavation))).monospacedDigit().fontWeight(.semibold)
+                        Text(fmt(q.reported(m.totals.excavation))).monospacedDigit().fontWeight(.semibold)
                         Text("")
                         Text(m.totalTons(q).map { fmt($0) } ?? "—").monospacedDigit().fontWeight(.semibold)
                         Text("")
@@ -297,8 +297,9 @@ struct TrenchMaterialsSheet: View {
                 Text("No pipe networks.").foregroundStyle(.secondary)
             }
             HStack {
-                Button("Copy as CSV") { if let m { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(m.csv(unit: document.project.linearUnit), forType: .string) } }.disabled(m == nil)
-                Button("Save CSV…") { if let m { saveCSV(m.csv(unit: document.project.linearUnit)) } }.disabled(m == nil)
+                Button("Copy as CSV") { if let m { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(m.csv(document.project.quantities), forType: .string) } }.disabled(m == nil)
+                Button("Save CSV…") { if let m { saveCSV(m.csv(document.project.quantities)) } }.disabled(m == nil)
+                ReportPDFButton(document: document, report: { m.map { .trench($0, project: document.project) } })
                 Button("Trench Template…") { let id = networkID ?? document.project.pipeNetworks.first?.id; dismiss(); DispatchQueue.main.async { commands.present(.trenchTemplate(id)) } }.disabled(m == nil)
                 Button("Build Surfaces") { if let id = networkID ?? document.project.pipeNetworks.first?.id { commands.buildTrenchSurfaces(networkID: id) } }.disabled(m?.surfaces.isEmpty ?? true)
                 Spacer()

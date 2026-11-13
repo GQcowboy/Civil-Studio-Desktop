@@ -192,6 +192,7 @@ extension RibbonCatalog {
         b("cmd.DRAWORDER", "Draw Order…", "square.3.stack.3d"),
         b("app.exportLandXML", "Export to LandXML", "square.and.arrow.up"),
         b("app.exportDWG", "Export DWG", "doc.badge.arrow.up"),
+        b("cmd.AGENTCONNECTOR", "Agent Connector", "sparkles"),
         b("app.exportDXF", "Export DXF", "doc.richtext"),
         b("app.exportIFC", "Export to IFC", "cube.transparent"),
         b("cmd.CUI", "Customize Ribbon", "slider.horizontal.3"),
@@ -260,6 +261,9 @@ extension RibbonCatalog {
             i("cmd.CREATEQUICKPROFILE", large: true),
             i("home.profile-section-views.3d-model", large: true),
             i("app.zoomExtents", large: true),
+        ]))
+        p.append(panel("home.agents", "Agents", [
+            i("cmd.AGENTCONNECTOR", large: true),
         ]))
         return RibbonTabConfig(id: "home", title: "Home", isHidden: false, panels: p)
     }

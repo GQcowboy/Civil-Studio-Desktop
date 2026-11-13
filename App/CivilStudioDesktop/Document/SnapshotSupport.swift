@@ -500,6 +500,7 @@ enum SnapshotSupport {
             case "pipeCatalog": document.commands.present(.pipeCatalog)
             case "structureCatalog": document.commands.present(.structureCatalog)
             case "takeoff": document.commands.present(.takeoff)
+            case "volumes": document.commands.present(.volumes)
             case "createSurface": document.commands.present(.createSurface)
             case "createPointGroup": document.commands.present(.createPointGroup)
             case "descriptionKeys": document.commands.present(.descriptionKeys)
@@ -530,6 +531,7 @@ enum SnapshotSupport {
             // CIVILSTUDIO_SNAPSHOT_POINTDISPLAY=labels opens Point Display on its Labels tab.
             case "pointDisplay": document.commands.present(.pointDisplay)
             case "floorFlatness": document.commands.present(.floorFlatness)
+            case "agentConnector": document.commands.present(.agentConnector)
             case "importPoints":
                 // CIVILSTUDIO_SNAPSHOT_POINTS names the point file; CIVILSTUDIO_SNAPSHOT_POINTFORMAT=custom opens the custom format editor.
                 if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_POINTS"] { document.commands.present(.importPoints(URL(fileURLWithPath: path))) }

@@ -1,0 +1,12 @@
+# Show and hide demo: run on a drawing with surfaces EG and FG and a pipe network Storm
+# (docs/scripts/reports-demo.py makes one), with CIVILSTUDIO_SNAPSHOT_EXPAND=1 so the Prospector opens
+# Surfaces and Pipe Networks, and CIVILSTUDIO_SNAPSHOT_LAYOUT=planAndModel to see the 3D view follow.
+# OBJECTOFF / OBJECTON do what the eye beside an object in the Prospector does.
+OBJECTOFF
+FG
+OBJECTOFF
+Storm
+OBJECTON
+Storm
+OBJECTOFF
+FG

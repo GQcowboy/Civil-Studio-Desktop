@@ -546,6 +546,7 @@ struct TakeoffSheet: View {
             HStack {
                 Button("Copy as CSV") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(r.csv(unit: document.project.linearUnit), forType: .string) }
                 Button("Save CSV…") { saveCSV(r.csv(unit: document.project.linearUnit)) }
+                ReportPDFButton(document: document, report: { .takeoff(r, project: document.project) })
                 Spacer()
                 Button("Close") { dismiss() }.keyboardShortcut(.defaultAction)
             }

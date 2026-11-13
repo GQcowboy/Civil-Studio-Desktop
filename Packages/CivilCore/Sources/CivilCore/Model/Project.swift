@@ -8,6 +8,8 @@ public struct Project: Codable, Hashable, Sendable {
     public var formatVersion: Int
     public var name: String
     public var linearUnit: LinearUnit
+    /// The volume unit chosen for the drawing; nil = the usual one for its linear unit.
+    public var volumeUnitChoice: VolumeUnit?
     public var points: [CogoPoint]
     public var pointGroups: [PointGroup]
     public var surfaces: [TinSurface]
@@ -54,6 +56,9 @@ public struct Project: Codable, Hashable, Sendable {
     public var pointDisplay: PointDisplay
     /// Sheets saved as templates.
     public var sheetTemplates: [SheetTemplate]
+    /// Objects switched off with the eye in the Prospector (surfaces, alignments, corridors, pipe networks,
+    /// blocks, references, point clouds): kept in the drawing, not drawn and not picked.
+    public var hidden: HiddenObjects
 
     public init(name: String = "Drawing1", linearUnit: LinearUnit = .meter) {
         self.formatVersion = Project.formatVersion
@@ -88,10 +93,11 @@ public struct Project: Codable, Hashable, Sendable {
         self.pointDisplay = PointDisplay()
         self.floorReports = []
         self.sheetTemplates = []
+        self.hidden = HiddenObjects()
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets, pointCloudClasses, sheets, titleBlocks, sheetImages, sheetTemplates, pointDisplay, floorReports
+        case formatVersion, name, linearUnit, volumeUnitChoice, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets, pointCloudClasses, sheets, titleBlocks, sheetImages, sheetTemplates, pointDisplay, floorReports, hidden
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -100,6 +106,7 @@ public struct Project: Codable, Hashable, Sendable {
         formatVersion = try c.decodeIfPresent(Int.self, forKey: .formatVersion) ?? 1
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Drawing1"
         linearUnit = try c.decodeIfPresent(LinearUnit.self, forKey: .linearUnit) ?? .meter
+        volumeUnitChoice = try c.decodeIfPresent(VolumeUnit.self, forKey: .volumeUnitChoice)
         points = try c.decodeIfPresent([CogoPoint].self, forKey: .points) ?? []
         pointGroups = try c.decodeIfPresent([PointGroup].self, forKey: .pointGroups) ?? [PointGroup.allPoints()]
         surfaces = try c.decodeIfPresent([TinSurface].self, forKey: .surfaces) ?? []
@@ -130,6 +137,7 @@ public struct Project: Codable, Hashable, Sendable {
         sheetTemplates = try c.decodeIfPresent([SheetTemplate].self, forKey: .sheetTemplates) ?? []
         pointDisplay = try c.decodeIfPresent(PointDisplay.self, forKey: .pointDisplay) ?? PointDisplay()
         floorReports = try c.decodeIfPresent([FloorFlatnessReport].self, forKey: .floorReports) ?? []
+        hidden = try c.decodeIfPresent(HiddenObjects.self, forKey: .hidden) ?? HiddenObjects()
         formatVersion = Project.formatVersion
         // Format 3 networks arrive with the pipe types their pipes were drawn with.
         for i in pipeNetworks.indices { absorbPendingTypes(networkIndex: i) }
@@ -189,6 +197,76 @@ public struct Project: Codable, Hashable, Sendable {
         if structureCatalog == .stock(metric: wasMetric) { structureCatalog = .stock(metric: u.isMetric) }
         linearUnit = u
     }
+
+    // MARK: Shown and hidden objects
+
+    /// Whether an object is switched off (the eye in the Prospector).
+    public func isHidden(_ id: UUID) -> Bool { hidden.ids.contains(id) }
+
+    /// Switches objects off or back on. A PDF sheet keeps its own switch (`isOn`), which this sets too.
+    public mutating func setHidden(_ ids: [UUID], _ off: Bool) {
+        for id in ids {
+            if let i = pdfUnderlays.firstIndex(where: { $0.id == id }) { pdfUnderlays[i].isOn = !off; continue }
+            if off { hidden.ids.insert(id) } else { hidden.ids.remove(id) }
+        }
+        forgetHiddenObjectsThatAreGone()
+    }
+
+    /// Whether the eye beside an object in the Prospector is off: hidden, or a PDF sheet that is switched off.
+    public func isOff(_ id: UUID) -> Bool { hidden.ids.contains(id) || pdfUnderlays.contains { $0.id == id && !$0.isOn } }
+
+    /// One thing the Prospector can switch off, with the word for what it is.
+    public struct Switchable: Hashable, Sendable {
+        public var kind: String
+        public var name: String
+        public var id: UUID
+    }
+
+    /// Everything that can be switched off, in the Prospector's order.
+    public var switchables: [Switchable] {
+        surfaces.map { Switchable(kind: "surface", name: $0.name, id: $0.id) }
+            + alignments.map { Switchable(kind: "alignment", name: $0.name, id: $0.id) }
+            + corridors.map { Switchable(kind: "corridor", name: $0.name, id: $0.id) }
+            + pipeNetworks.map { Switchable(kind: "pipe network", name: $0.name, id: $0.id) }
+            + namedBlocks.map { Switchable(kind: "block", name: $0.name, id: $0.id) }
+            + xrefs.map { Switchable(kind: "reference", name: $0.name, id: $0.id) }
+            + pdfUnderlays.map { Switchable(kind: "PDF", name: $0.name, id: $0.id) }
+            + pointClouds.map { Switchable(kind: "point cloud", name: $0.name, id: $0.id) }
+    }
+
+    /// What a typed name means: `*` is everything, a kind ("surfaces", "blocks", "pdfs") is all of that kind,
+    /// anything else is the objects with that name (letter case aside).
+    public func switchables(matching text: String) -> [Switchable] {
+        let t = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !t.isEmpty else { return [] }
+        let all = switchables
+        if t == "*" || t == "all" { return all }
+        let named = all.filter { $0.name.lowercased() == t }
+        if !named.isEmpty { return named }
+        let kinds: [String: String] = ["surfaces": "surface", "alignments": "alignment", "corridors": "corridor", "pipe networks": "pipe network", "networks": "pipe network",
+                                       "blocks": "block", "references": "reference", "xrefs": "reference", "pdfs": "PDF", "point clouds": "point cloud", "clouds": "point cloud"]
+        guard let kind = kinds[t] else { return [] }
+        return all.filter { $0.kind == kind }
+    }
+
+    /// The ids still worth keeping: what is hidden and still in the drawing (a deleted object's id is dropped on the next change).
+    mutating func forgetHiddenObjectsThatAreGone() {
+        guard !hidden.ids.isEmpty else { return }
+        var live = Set(surfaces.map(\.id) + alignments.map(\.id) + corridors.map(\.id) + pipeNetworks.map(\.id) + blocks.map(\.id) + xrefs.map(\.id) + pointClouds.map(\.id))
+        for site in sites { live.insert(site.id); for g in site.gradingGroups { live.insert(g.id) } }
+        hidden.ids.formIntersection(live)
+    }
+
+    /// The unit every volume in the drawing is reported in: cubic yards in foot drawings and cubic metres in
+    /// metric ones unless another is chosen (Toolspace ▸ Settings).
+    public var volumeUnit: VolumeUnit {
+        get { volumeUnitChoice ?? .standard(for: linearUnit) }
+        set { volumeUnitChoice = newValue == .standard(for: linearUnit) ? nil : newValue }
+    }
+    /// Formats volumes (drawing units cubed) in the drawing's volume unit.
+    public var volumes: VolumeFormat { VolumeFormat(unit: volumeUnit, linear: linearUnit) }
+    /// Pricing and weighing units, with volumes shown in the drawing's volume unit.
+    public var quantities: QuantityUnits { QuantityUnits(linearUnit, reporting: volumeUnit) }
 
     public var nextPointNumber: Int { (points.map(\.number).max() ?? 0) + 1 }
 
@@ -499,5 +577,21 @@ public struct Project: Codable, Hashable, Sendable {
     public mutating func defaultSiteIndex() -> Int {
         if sites.isEmpty { sites.append(Site(name: "Site 1")) }
         return 0
+    }
+}
+
+/// The objects switched off in a drawing, by id. Written in a fixed order so a drawing saved twice is the same file.
+public struct HiddenObjects: Codable, Hashable, Sendable {
+    public var ids: Set<UUID>
+    public init(ids: Set<UUID> = []) { self.ids = ids }
+    public var isEmpty: Bool { ids.isEmpty }
+
+    public init(from decoder: Decoder) throws {
+        ids = Set(try decoder.singleValueContainer().decode([UUID].self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(ids.sorted { $0.uuidString < $1.uuidString })
     }
 }

@@ -23,7 +23,9 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
     static var readableContentTypes: [UTType] { [.civilDrawing, .civilStudioProject, .dwg, .dxf] }
     static var writableContentTypes: [UTType] { [.civilDrawing, .civilStudioProject] }
 
-    @Published var project: Project
+    @Published var project: Project { didSet { projectGeneration &+= 1 } }
+    /// Goes up whenever the drawing changes, so what is worked out from it can be kept until it does.
+    private(set) var projectGeneration = 0
     let viewState = ViewState()
     let cache = DerivedCache()
     /// Where the document is saved (set by the DocumentGroup); external
@@ -134,6 +136,39 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
             doc.restore(redo, redoTo: value, actionName: actionName)
         }
         undoManager?.setActionName(actionName)
+    }
+
+    // MARK: Hidden objects
+
+    private var switchedOffMemo: (generation: Int, refs: Set<EntityRef>)?
+
+    /// What is switched off in the Prospector, as the references the views draw and pick by: a network is its
+    /// pipes and structures, a block is every reference to it in model space. (Surfaces and corridors have no
+    /// reference; the views ask `project.isHidden` for those.)
+    var switchedOffRefs: Set<EntityRef> {
+        if let m = switchedOffMemo, m.generation == projectGeneration { return m.refs }
+        let p = project, off = p.hidden.ids
+        var refs: Set<EntityRef> = []
+        if !off.isEmpty {
+            for x in p.xrefs where off.contains(x.id) { refs.insert(.xref(x.id)) }
+            for c in p.pointClouds where off.contains(c.id) { refs.insert(.pointCloud(c.id)) }
+            for a in p.alignments where off.contains(a.id) { refs.insert(.alignment(a.id)) }
+            for n in p.pipeNetworks where off.contains(n.id) {
+                for r in n.runs { refs.insert(.pipeRun(network: n.id, run: r.id)) }
+                for s in n.structures { refs.insert(.structure(network: n.id, structure: s.id)) }
+            }
+            if p.blocks.contains(where: { off.contains($0.id) }) {
+                for e in p.entities { if let b = e.geometry.blockID, off.contains(b) { refs.insert(.drawing(e.id)) } }
+            }
+        }
+        switchedOffMemo = (projectGeneration, refs)
+        return refs
+    }
+
+    /// Everything not to draw or pick: hidden for now (Hide Objects, Isolate) and switched off in the Prospector.
+    var hiddenRefs: Set<EntityRef> {
+        let off = switchedOffRefs, now = viewState.hiddenRefs
+        return off.isEmpty ? now : (now.isEmpty ? off : now.union(off))
     }
 
     // MARK: Lookups

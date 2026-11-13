@@ -21,6 +21,38 @@ struct ToolspaceView: View {
 
     private var p: Project { document.project }
 
+    /// Surfaces and Pipe Networks open when a headless capture asks (CIVILSTUDIO_SNAPSHOT_EXPAND), shut otherwise.
+    @State private var surfacesOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"] != nil
+    @State private var networksOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"] != nil
+
+    /// A row with the eye that switches its object off and on (kept in the drawing, not drawn or picked).
+    private func eyeRow<L: View>(_ id: UUID, _ what: String, @ViewBuilder label: () -> L) -> some View {
+        let off = p.isOff(id)
+        return HStack(spacing: 4) {
+            label().opacity(off ? 0.45 : 1)
+            Spacer(minLength: 4)
+            Button { commands.setHidden([id], !off, what: what) } label: { Image(systemName: off ? "eye.slash" : "eye") }
+                .buttonStyle(.borderless).foregroundStyle(.secondary).opacity(off ? 0.9 : 0.55)
+                .help(off ? "Show \(what)" : "Hide \(what): it stays in the drawing, but is not drawn or picked")
+                .accessibilityLabel(off ? "Show \(what)" : "Hide \(what)")
+        }
+    }
+
+    /// A collection's heading with one eye for everything in it: all off when any is on, all on when none is.
+    private func eyeHeading(_ title: String, systemImage: String, ids: [UUID], what: String) -> some View {
+        let anyOn = ids.contains { !p.isOff($0) }
+        return HStack(spacing: 4) {
+            Label(title, systemImage: systemImage)
+            Spacer(minLength: 4)
+            if !ids.isEmpty {
+                Button { commands.setHidden(ids, anyOn, what: ids.count == 1 ? "1 \(what)" : "\(ids.count) \(what)s") } label: { Image(systemName: anyOn ? "eye" : "eye.slash") }
+                    .buttonStyle(.borderless).foregroundStyle(.secondary).opacity(anyOn ? 0.55 : 0.9)
+                    .help(anyOn ? "Hide every \(what)" : "Show every \(what)")
+                    .accessibilityLabel(anyOn ? "Hide every \(what)" : "Show every \(what)")
+            }
+        }
+    }
+
     private var prospector: some View {
         List(selection: Binding(get: { viewState.selection }, set: { viewState.selection = $0 })) {
             Section(p.name) {
@@ -58,11 +90,12 @@ struct ToolspaceView: View {
                     }
                 } label: { Label("Point Groups", systemImage: "folder.badge.gearshape") }
 
-                DisclosureGroup {
+                DisclosureGroup(isExpanded: $surfacesOpen) {
                     if p.surfaces.isEmpty && document.derivedSurfaces.isEmpty { Text("No surfaces").foregroundStyle(.secondary).font(.caption) }
                     ForEach(p.surfaces) { s in
-                        Label(s.name, systemImage: "mountain.2").tag(Selection.surface(s.id))
+                        eyeRow(s.id, "Surface \(s.name)") { Label(s.name, systemImage: "mountain.2") }.tag(Selection.surface(s.id))
                             .contextMenu {
+                                Button(p.isOff(s.id) ? "Show" : "Hide") { commands.setHidden([s.id], !p.isOff(s.id), what: "Surface \(s.name)") }
                                 Button("Surface Properties…") { commands.present(.surfaceProperties(s.id)) }
                                 Button("Rebuild") { commands.rebuildSurface(s.id) }.disabled(!s.isRebuildable)
                                 Button("Add Selection to Surface") { commands.addToSurface(s.id, items: commands.definitionFromSelection()) }.disabled(commands.definitionFromSelection().isEmpty)
@@ -73,7 +106,7 @@ struct ToolspaceView: View {
                         Label(s.name, systemImage: "mountain.2").foregroundStyle(.secondary).tag(Selection.surface(s.id))
                             .contextMenu { Button("Extract as static surface") { commands.extractSurface(s) } }
                     }
-                } label: { Label("Surfaces", systemImage: "square.3.layers.3d") }
+                } label: { eyeHeading("Surfaces", systemImage: "square.3.layers.3d", ids: p.surfaces.map(\.id), what: "surface") }
 
                 DisclosureGroup {
                     ForEach(Alignment.Kind.allCases, id: \.self) { kind in
@@ -84,7 +117,7 @@ struct ToolspaceView: View {
                             } label: { Label("\(kind.rawValue) Alignments", systemImage: "folder") }
                         }
                     }
-                } label: { Label("Alignments", systemImage: "point.topleft.down.to.point.bottomright.curvepath") }
+                } label: { eyeHeading("Alignments", systemImage: "point.topleft.down.to.point.bottomright.curvepath", ids: p.alignments.map(\.id), what: "alignment") }
 
                 DisclosureGroup {
                     if p.sites.isEmpty { Text("No sites").foregroundStyle(.secondary).font(.caption) }
@@ -94,13 +127,14 @@ struct ToolspaceView: View {
                 DisclosureGroup {
                     if p.corridors.isEmpty { Text("No corridors").foregroundStyle(.secondary).font(.caption) }
                     ForEach(p.corridors) { c in
-                        Label(c.name, systemImage: "road.lanes").tag(Selection.corridor(c.id))
+                        eyeRow(c.id, "Corridor \(c.name)") { Label(c.name, systemImage: "road.lanes") }.tag(Selection.corridor(c.id))
                             .contextMenu {
+                                Button(p.isOff(c.id) ? "Show" : "Hide") { commands.setHidden([c.id], !p.isOff(c.id), what: "Corridor \(c.name)") }
                                 Button("Compute Materials…") { commands.present(.corridorVolumes(c.id)) }
                                 Button("Delete", role: .destructive) { commands.delete(.corridor(c.id)) }
                             }
                     }
-                } label: { Label("Corridors", systemImage: "road.lanes") }
+                } label: { eyeHeading("Corridors", systemImage: "road.lanes", ids: p.corridors.map(\.id), what: "corridor") }
 
                 DisclosureGroup {
                     if p.assemblies.isEmpty { Text("No assemblies").foregroundStyle(.secondary).font(.caption) }
@@ -110,18 +144,19 @@ struct ToolspaceView: View {
                     }
                 } label: { Label("Assemblies", systemImage: "square.split.diagonal") }
 
-                DisclosureGroup {
+                DisclosureGroup(isExpanded: $networksOpen) {
                     if p.pipeNetworks.isEmpty { Text("No pipe networks").foregroundStyle(.secondary).font(.caption) }
                     ForEach(p.pipeNetworks) { n in networkNode(n) }
-                } label: { Label("Pipe Networks", systemImage: "pipe.and.drop") }
+                } label: { eyeHeading("Pipe Networks", systemImage: "pipe.and.drop", ids: p.pipeNetworks.map(\.id), what: "pipe network") }
 
                 placeholder("Pressure Networks", "Pressure networks")
 
                 DisclosureGroup {
                     if p.namedBlocks.isEmpty { Text("No blocks — BLOCK makes one from selected objects").foregroundStyle(.secondary).font(.caption) }
                     ForEach(p.namedBlocks) { b in
-                        Label("\(b.name)  (\(p.insertCount(of: b.id)))", systemImage: "square.on.square.dashed").tag(Selection.block(b.id))
+                        eyeRow(b.id, "Block \(b.name)") { Label("\(b.name)  (\(p.insertCount(of: b.id)))", systemImage: "square.on.square.dashed") }.tag(Selection.block(b.id))
                             .contextMenu {
+                                Button(p.isOff(b.id) ? "Show" : "Hide") { commands.setHidden([b.id], !p.isOff(b.id), what: "Block \(b.name)") }
                                 Button("Insert…") { InsertCommand.lastBlockName = b.name; commands.present(.insertBlock) }
                                 Button("Edit Block") { commands.beginBlockEdit(b.id) }
                                 Button("Attribute Manager…") { commands.present(.blockAttributes(b.id)) }
@@ -131,7 +166,7 @@ struct ToolspaceView: View {
                             }
                     }
                 } label: {
-                    Label("Blocks (\(p.namedBlocks.count))", systemImage: "square.on.square.dashed")
+                    eyeHeading("Blocks (\(p.namedBlocks.count))", systemImage: "square.on.square.dashed", ids: p.namedBlocks.map(\.id), what: "block")
                         .contextMenu {
                             Button("Create Block") { commands.run("BLOCK") }
                             Button("Insert Block…") { commands.present(.insertBlock) }
@@ -146,13 +181,16 @@ struct ToolspaceView: View {
                     if p.xrefs.isEmpty { Text("No external references — Attach… links another drawing").foregroundStyle(.secondary).font(.caption) }
                     ForEach(p.xrefs) { x in
                         let r = document.xrefs.resolved(x)
-                        Label {
-                            Text(x.name + (x.kind == .overlay ? "  (overlay)" : ""))
-                        } icon: {
-                            Image(systemName: r.status.isLoaded ? "doc.on.doc" : (x.isUnloaded ? "pause.circle" : "exclamationmark.triangle")).foregroundStyle(r.status.isLoaded ? Color.primary : (x.isUnloaded ? Color.secondary : Color.red))
+                        eyeRow(x.id, "Reference \(x.name)") {
+                            Label {
+                                Text(x.name + (x.kind == .overlay ? "  (overlay)" : ""))
+                            } icon: {
+                                Image(systemName: r.status.isLoaded ? "doc.on.doc" : (x.isUnloaded ? "pause.circle" : "exclamationmark.triangle")).foregroundStyle(r.status.isLoaded ? Color.primary : (x.isUnloaded ? Color.secondary : Color.red))
+                            }
                         }
                         .tag(Selection.xref(x.id))
                         .contextMenu {
+                            Button(p.isOff(x.id) ? "Show" : "Hide") { commands.setHidden([x.id], !p.isOff(x.id), what: "Reference \(x.name)") }
                             Button("Reload") { commands.reloadXref(x.id) }
                             Button(x.isUnloaded ? "Load" : "Unload") { commands.setXrefUnloaded(x.id, !x.isUnloaded) }
                             Button("Open") { commands.openXref(x.id) }
@@ -166,7 +204,7 @@ struct ToolspaceView: View {
                         }
                     }
                 } label: {
-                    Label("External References (\(p.xrefs.count))", systemImage: "doc.on.doc")
+                    eyeHeading("External References (\(p.xrefs.count))", systemImage: "doc.on.doc", ids: p.xrefs.map(\.id), what: "reference")
                         .contextMenu {
                             Button("Attach…") { commands.attachXref(kind: .attach) }
                             Button("Overlay…") { commands.attachXref(kind: .overlay) }
@@ -178,10 +216,10 @@ struct ToolspaceView: View {
                 DisclosureGroup {
                     if p.pdfUnderlays.isEmpty { Text("No PDF sheets — Place PDF… fits a plan sheet by two points").foregroundStyle(.secondary).font(.caption) }
                     ForEach(p.pdfUnderlays) { u in
-                        Label(u.name + (u.isOn ? "" : "  (hidden)"), systemImage: "doc.richtext").tag(Selection.pdfUnderlay(u.id))
+                        eyeRow(u.id, "PDF \(u.name)") { Label(u.name, systemImage: "doc.richtext") }.tag(Selection.pdfUnderlay(u.id))
                             .contextMenu {
                                 Button("Re-place…") { if let url = u.fileURL(hostURL: document.fileURL) { commands.present(.placePdf(url, u.id)) } }
-                                Button(u.isOn ? "Hide" : "Show") { document.mutate(u.isOn ? "Hide PDF" : "Show PDF") { if let i = $0.pdfUnderlayIndex(u.id) { $0.pdfUnderlays[i].isOn.toggle() } } }
+                                Button(u.isOn ? "Hide" : "Show") { commands.setHidden([u.id], u.isOn, what: "PDF \(u.name)") }
                                 Menu("Draw Order") {
                                     Button("Bring to Front") { commands.drawOrder([.pdf(u.id)], .front) }
                                     Button("Send to Back") { commands.drawOrder([.pdf(u.id)], .back) }
@@ -192,15 +230,16 @@ struct ToolspaceView: View {
                             }
                     }
                 } label: {
-                    Label("PDF Underlays (\(p.pdfUnderlays.count))", systemImage: "doc.richtext")
+                    eyeHeading("PDF Underlays (\(p.pdfUnderlays.count))", systemImage: "doc.richtext", ids: p.pdfUnderlays.map(\.id), what: "PDF")
                         .contextMenu { Button("Place PDF…") { commands.attachPdf() } }
                 }
 
                 DisclosureGroup {
                     if p.pointClouds.isEmpty { Text("No point clouds — Attach Point Cloud… indexes a LAS/LAZ file").foregroundStyle(.secondary).font(.caption) }
                     ForEach(p.pointClouds) { c in
-                        Label(c.name + (c.isUnloaded ? "  (unloaded)" : ""), systemImage: "aqi.medium").tag(Selection.pointCloud(c.id))
+                        eyeRow(c.id, "Point cloud \(c.name)") { Label(c.name + (c.isUnloaded ? "  (unloaded)" : ""), systemImage: "aqi.medium") }.tag(Selection.pointCloud(c.id))
                             .contextMenu {
+                                Button(p.isOff(c.id) ? "Show" : "Hide") { commands.setHidden([c.id], !p.isOff(c.id), what: "Point cloud \(c.name)") }
                                 Button("Style…") { commands.present(.pointCloudStyle(c.id)) }
                                 Menu("Show") {
                                     ForEach(PointCloudStyle.ClassFilter.allCases.filter { $0 != .custom }, id: \.self) { f in
@@ -223,7 +262,7 @@ struct ToolspaceView: View {
                             }
                     }
                 } label: {
-                    Label("Point Clouds (\(p.pointClouds.count))", systemImage: "aqi.medium")
+                    eyeHeading("Point Clouds (\(p.pointClouds.count))", systemImage: "aqi.medium", ids: p.pointClouds.map(\.id), what: "point cloud")
                         .contextMenu {
                             Button("Attach Point Cloud…") { commands.attachPointCloud() }
                             Button("Point Cloud Manager…") { commands.present(.pointCloudManager) }
@@ -256,8 +295,9 @@ struct ToolspaceView: View {
                 }
             } label: { Label("Sample Line Groups", systemImage: "folder") }
         } label: {
-            Label(a.name, systemImage: "point.topleft.down.to.point.bottomright.curvepath").tag(Selection.alignment(a.id))
+            eyeRow(a.id, "Alignment \(a.name)") { Label(a.name, systemImage: "point.topleft.down.to.point.bottomright.curvepath") }.tag(Selection.alignment(a.id))
                 .contextMenu {
+                    Button(p.isOff(a.id) ? "Show" : "Hide") { commands.setHidden([a.id], !p.isOff(a.id), what: "Alignment \(a.name)") }
                     Button("Alignment Properties…") { commands.present(.alignmentProperties(a.id)) }
                     Button("Create Surface Profile…") { viewState.selection = .alignment(a.id); commands.present(.createSurfaceProfile) }
                     Button("Profile Creation Tools…") { viewState.selection = .alignment(a.id); commands.present(.createLayoutProfile) }
@@ -322,8 +362,9 @@ struct ToolspaceView: View {
                 }
             } label: { Label("Structures (\(n.structures.count))", systemImage: "folder") }
         } label: {
-            Label(n.name, systemImage: "pipe.and.drop").tag(Selection.pipeNetwork(n.id))
+            eyeRow(n.id, "Pipe network \(n.name)") { Label(n.name, systemImage: "pipe.and.drop") }.tag(Selection.pipeNetwork(n.id))
                 .contextMenu {
+                    Button(p.isOff(n.id) ? "Show" : "Hide") { commands.setHidden([n.id], !p.isOff(n.id), what: "Pipe network \(n.name)") }
                     Button("Draw Pipe Run") { commands.currentNetworkID = n.id; commands.run("PIPERUN") }
                     Button("Place Structure") { commands.currentNetworkID = n.id; commands.run("STRUCTURE") }
                     Button("Trench Template…") { commands.present(.trenchTemplate(n.id)) }
@@ -348,6 +389,10 @@ struct ToolspaceView: View {
                 Picker("Linear units", selection: Binding(get: { p.linearUnit }, set: { v in document.mutate("Change Units") { $0.setLinearUnit(v) } })) {
                     ForEach(LinearUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+                Picker("Volume units", selection: Binding(get: { p.volumeUnit }, set: { v in document.mutate("Change Volume Units") { $0.volumeUnit = v } })) {
+                    ForEach(VolumeUnit.allCases, id: \.self) { Text($0.label).tag($0) }       // the short form: the Toolspace is narrow
+                }
+                .help("The unit every volume is shown in: the Volumes Dashboard, corridor and grading earthwork, trench materials, reports and what agents are told")
             }
             Section("Coordinate System") {
                 Picker("Region", selection: Binding(get: { csRegion.isEmpty ? (CoordinateSystemCatalog.system(code: p.geoLocation?.systemCode)?.region ?? "") : csRegion }, set: { csRegion = $0; if $0.isEmpty { commands.setCoordinateSystem(code: nil) } })) {

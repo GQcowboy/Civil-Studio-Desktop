@@ -204,10 +204,10 @@ extension AppCommands {
         }
         if let b = m.bottom { document.viewState.selection = .surface(b.id) }
         document.viewState.showTinEdges = true
-        let q = QuantityUnits(document.project.linearUnit)
+        let q = document.project.quantities
         let t = m.totals
         let tons = m.totalTons(q).map { String(format: ", %.1f %@", $0, q.weightLabel) } ?? ""
-        let msg = String(format: "Built %d trench surface(s) for %@: bedding %.1f, pipe zone %.1f, backfill %.1f, excavation %.1f %@%@.%@", m.surfaces.count, m.networkName, q.volume(t.bedding), q.volume(t.pipeZone), q.volume(t.backfill), q.volume(t.excavation), q.volumeLabel, tons, m.warnings.isEmpty ? "" : " " + m.warnings.joined(separator: " "))
+        let msg = String(format: "Built %d trench surface(s) for %@: bedding %.1f, pipe zone %.1f, backfill %.1f, excavation %.1f %@%@.%@", m.surfaces.count, m.networkName, q.reported(t.bedding), q.reported(t.pipeZone), q.reported(t.backfill), q.reported(t.excavation), q.reportedLabel, tons, m.warnings.isEmpty ? "" : " " + m.warnings.joined(separator: " "))
         document.viewState.log(msg); document.engine.log(msg)
         return m
     }

@@ -1,0 +1,442 @@
+import Foundation
+
+/// What the tools work on: the drawing, a way to change it as one undoable step, and the things only the
+/// running app can do (its command line, a picture of the plan view, undo).
+public protocol AgentHost: AnyObject {
+    var project: Project { get }
+    var drawingURL: URL? { get }
+    /// False when there is no drawing to work on (the bridge with the app away).
+    var isAvailable: Bool { get }
+    func mutate(_ action: String, _ change: (inout Project) -> Void)
+    func runCommands(_ lines: [String], keepOpen: Bool) throws -> String
+    func renderPlan(bounds: Bounds2D?, pixelWidth: Int) throws -> Data
+    func undo() throws -> String
+    /// The surfaces a volume report can compare: the drawing's, and in the app the ones corridors and gradings make.
+    var reportSurfaces: [TinSurface] { get }
+}
+
+public extension AgentHost {
+    var isAvailable: Bool { true }
+    var reportSurfaces: [TinSurface] { project.surfaces }
+    func runCommands(_ lines: [String], keepOpen: Bool) throws -> String { throw AgentToolError("The command line needs the drawing open in Civil Studio Desktop; this connector is working on a file.") }
+    func renderPlan(bounds: Bounds2D?, pixelWidth: Int) throws -> Data { throw AgentToolError("A picture of the plan needs the drawing open in Civil Studio Desktop; this connector is working on a file.") }
+    func undo() throws -> String { throw AgentToolError("Undo needs the drawing open in Civil Studio Desktop; this connector is working on a file.") }
+}
+
+/// JSON Schema, written short.
+enum Schema {
+    static func object(_ properties: [String: JSONValue], required: [String] = []) -> JSONValue {
+        ["type": "object", "properties": .object(properties), "required": .array(required.map { .string($0) }), "additionalProperties": false]
+    }
+    static func string(_ description: String) -> JSONValue { ["type": "string", "description": .string(description)] }
+    static func number(_ description: String) -> JSONValue { ["type": "number", "description": .string(description)] }
+    static func integer(_ description: String) -> JSONValue { ["type": "integer", "description": .string(description)] }
+    static func bool(_ description: String) -> JSONValue { ["type": "boolean", "description": .string(description)] }
+    static func array(_ items: JSONValue, _ description: String) -> JSONValue { ["type": "array", "items": items, "description": .string(description)] }
+    static func strings(_ description: String) -> JSONValue { array(["type": "string"], description) }
+    /// A list of numbers, such as [x, y].
+    static func numbers(_ description: String) -> JSONValue { array(["type": "number"], description) }
+    static func points(_ description: String) -> JSONValue { array(["type": "array", "items": ["type": "number"]], description) }
+    static func loose(_ description: String) -> JSONValue { ["type": "object", "description": .string(description), "additionalProperties": true] }
+}
+
+public enum AgentToolbox {
+    public static let version = "0.1.0"
+
+    public static let instructions = """
+    Civil Studio Desktop is a civil design program (surfaces, pipe networks, alignments, plain CAD). These tools work on the drawing that is open in it; every change is one undo step the user can see.
+
+    Coordinates: x is the easting and y the northing, in the drawing's unit (get_drawing says which); z is the elevation. Angles are degrees counter-clockwise from east.
+
+    Working from a PDF plan sheet:
+    1. pdf_info, then pdf_render to look at the sheet (render a region to read small text).
+    2. pdf_text returns every piece of text with its position on the page (with marks, also the symbol each sits beside: a spot elevation is at its cross, not at its number); pdf_linework summarises the vector lines by colour and width and lists them. Positions are in PDF points (72 to the inch) from the page's bottom-left corner until the sheet is placed.
+    3. place_pdf ties two points on the page to two points in the drawing (a coordinate grid tick, a labelled control point, or the sheet's scale: at 1 in = 20 ft, 72 points along the page are 20 ft). After that, pdf_text and pdf_linework report drawing coordinates.
+    4. Build from what the sheet says, not from what it looks like: add_points for spot elevations; for contours, pdf_crossings along a cut from one labelled contour to the next gives the unlabelled ones between them their elevations, and import_pdf_linework brings the lines in at their elevations; then create_surface. create_pipe_network, add_structures and add_pipes follow the structure table and pipe labels.
+    5. Check your work: get_surface and sample_surface against spot elevations, get_pipe_network (it lists pipes that run uphill or sit too shallow), and render_plan to look at the result over the sheet.
+
+    Say plainly what you could not read or had to assume. The result is a draft for an engineer to check.
+    """
+
+    /// Every tool, working on `host`.
+    public static func tools(host: AgentHost) -> [AgentTool] {
+        var list = drawingTools(host: host) + pipeTools(host: host) + reportTools(host: host)
+        #if canImport(PDFKit)
+        list += pdfTools(host: host)
+        #endif
+        list += appTools(host: host)
+        return list.map { tool in
+            var guarded = tool
+            guarded.handler = { [weak host] arguments in
+                guard let host, host.isAvailable else { throw AgentToolError(MCPBridge.offline) }
+                return try tool.handler(arguments)
+            }
+            return guarded
+        }
+    }
+
+    // MARK: Helpers
+
+    static func unitName(_ u: LinearUnit) -> String {
+        switch u {
+        case .meter: return "metres"
+        case .foot: return "feet"
+        case .usSurveyFoot: return "US survey feet"
+        }
+    }
+
+    static func bounds(_ b: Bounds2D?) -> JSONValue {
+        guard let b else { return .null }
+        return [.rounded(b.minX), .rounded(b.minY), .rounded(b.maxX), .rounded(b.maxY)]
+    }
+
+    /// The numbers a list starts with ([x, y, z, "description"] gives x, y, z).
+    static func leading(_ v: JSONValue) -> [Double]? {
+        guard let a = v.array else { return nil }
+        var out: [Double] = []
+        for item in a { if case .number(let n) = item { out.append(n) } else { break } }
+        return out
+    }
+
+    /// [x, y] or {x, y} (also easting/northing, e/n).
+    static func point2(_ v: JSONValue?) -> Point2D? {
+        guard let v else { return nil }
+        if let n = leading(v), n.count >= 2 { return Point2D(x: n[0], y: n[1]) }
+        if let x = (v["x"] ?? v["easting"] ?? v["e"])?.double, let y = (v["y"] ?? v["northing"] ?? v["n"])?.double { return Point2D(x: x, y: y) }
+        return nil
+    }
+
+    static func point3(_ v: JSONValue?) -> Point3D? {
+        guard let v else { return nil }
+        if let n = leading(v), n.count >= 3 { return Point3D(x: n[0], y: n[1], z: n[2]) }
+        if let p = point2(v), let z = (v["z"] ?? v["elevation"] ?? v["invert"])?.double { return Point3D(x: p.x, y: p.y, z: z) }
+        return nil
+    }
+
+    static func names(_ v: JSONValue?) -> [String] {
+        if let s = v?.string { return [s] }
+        return v?.array?.compactMap(\.string) ?? []
+    }
+
+    static func surface(named name: String?, in p: Project) throws -> TinSurface {
+        guard let name, !name.isEmpty else {
+            if p.surfaces.count == 1 { return p.surfaces[0] }
+            throw AgentToolError(p.surfaces.isEmpty ? "The drawing has no surface." : "Say which surface: " + p.surfaces.map(\.name).joined(separator: ", ") + ".")
+        }
+        guard let s = p.surfaces.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+            throw AgentToolError("There is no surface called \"\(name)\". " + (p.surfaces.isEmpty ? "The drawing has none." : "There are: " + p.surfaces.map(\.name).joined(separator: ", ") + "."))
+        }
+        return s
+    }
+
+    static func surfaceSummary(_ s: TinSurface) -> JSONValue {
+        var o: [String: JSONValue] = ["name": .string(s.name), "points": .number(Double(s.vertices.count)), "triangles": .number(Double(s.triangles.count)), "extents": bounds(s.bounds)]
+        if let r = s.elevationRange { o["lowest"] = .rounded(r.lowerBound); o["highest"] = .rounded(r.upperBound) }
+        return .object(o)
+    }
+
+    // MARK: Drawing, points and surfaces
+
+    static func drawingTools(host: AgentHost) -> [AgentTool] {
+        [
+            AgentTool(name: "get_drawing", title: "Describe the drawing",
+                      description: "What the open drawing holds: its unit, extents, points and point groups, surfaces, pipe networks, alignments, layers with objects on them, placed PDF sheets, and anything hidden (hidden objects stay in the drawing but are not drawn; run_command with OBJECTOFF or OBJECTON and a name hides or shows one). Start here.",
+                      inputSchema: Schema.object([:]), readOnly: true) { _ in
+                let p = host.project
+                var layerCounts: [String: Int] = [:]
+                for e in p.entities { layerCounts[e.layer, default: 0] += 1 }
+                var o: [String: JSONValue] = [
+                    "name": .string(p.name),
+                    "file": host.drawingURL.map { .string($0.path) } ?? .null,
+                    "unit": .string(unitName(p.linearUnit)),
+                    "volume_unit": .string(p.volumeUnit.name.lowercased()),
+                    "extents": bounds(p.bounds),
+                    "points": .number(Double(p.points.count)),
+                    "point_groups": .array(p.pointGroups.map { ["name": .string($0.name), "points": .number(Double($0.members(in: p.points).count))] }),
+                    "surfaces": .array(p.surfaces.map(surfaceSummary)),
+                    "pipe_networks": .array(p.pipeNetworks.map { ["name": .string($0.name), "pipes": .number(Double($0.runs.count)), "structures": .number(Double($0.structures.count))] }),
+                    "alignments": .array(p.alignments.map { .string($0.name) }),
+                    "breaklines": .array(p.sites.flatMap(\.featureLines).map { .string($0.name) }),
+                    "layers": .array(layerCounts.sorted { $0.key < $1.key }.map { ["name": .string($0.key), "objects": .number(Double($0.value))] }),
+                    "pdf_sheets": .array(p.pdfUnderlays.map { u in
+                        ["name": .string(u.name), "path": .string(u.fileURL(hostURL: host.drawingURL)?.path ?? u.path), "page": .number(Double(u.pageIndex + 1)),
+                         "units_per_inch": .rounded(u.unitsPerInch), "rotation": .rounded(u.rotation * 180 / .pi, 2)]
+                    }),
+                ]
+                // What the user has switched off with the eye in the Prospector: still in the drawing, not drawn (render_plan leaves it out).
+                let off = p.switchables.filter { p.isOff($0.id) }
+                if !off.isEmpty { o["hidden"] = .array(off.map { ["kind": .string($0.kind), "name": .string($0.name)] }) }
+                return AgentToolResult(json: .object(o))
+            },
+
+            AgentTool(name: "set_unit", title: "Set the drawing's units",
+                      description: "Sets the drawing's units. unit says what the coordinates are in (feet, metres or US survey feet): nothing is moved or scaled, and the stock pipe and structure catalogs switch to sizes in that unit, so set it to match the plan before building anything. volume_unit says what every volume is reported in (cubic yards, cubic feet or cubic metres); it is one setting for the whole drawing, cubic yards in foot drawings and cubic metres in metric ones unless changed.",
+                      inputSchema: Schema.object(["unit": ["type": "string", "enum": ["feet", "metres", "US survey feet"], "description": "The unit of the coordinates."],
+                                                  "volume_unit": ["type": "string", "enum": ["cubic yards", "cubic feet", "cubic metres"], "description": "The unit volumes are reported in."]]),
+                      readOnly: false) { a in
+                var said: [String] = []
+                if let wanted = a["unit"]?.string?.lowercased() {
+                    let unit: LinearUnit
+                    if wanted.contains("survey") { unit = .usSurveyFoot } else if wanted.hasPrefix("f") { unit = .foot } else if wanted.hasPrefix("m") { unit = .meter }
+                    else { throw AgentToolError("The unit is feet, metres or US survey feet.") }
+                    let was = host.project.linearUnit
+                    host.mutate("Agent: Set Unit") { $0.setLinearUnit(unit) }
+                    said.append(was == unit ? "The drawing is already in \(unitName(unit))." : "The drawing is now in \(unitName(unit)) (it was in \(unitName(was))); coordinates were not changed.")
+                }
+                if let wanted = a["volume_unit"]?.string?.lowercased() {
+                    let unit: VolumeUnit
+                    if wanted.contains("y") { unit = .cubicYard } else if wanted.contains("f") { unit = .cubicFoot } else if wanted.contains("m") { unit = .cubicMeter }
+                    else { throw AgentToolError("The volume unit is cubic yards, cubic feet or cubic metres.") }
+                    host.mutate("Agent: Set Volume Unit") { $0.volumeUnit = unit }
+                    said.append("Volumes are reported in \(unit.name.lowercased()).")
+                }
+                guard !said.isEmpty else { throw AgentToolError("Give unit, volume_unit or both.") }
+                return AgentToolResult(said.joined(separator: " "))
+            },
+
+            AgentTool(name: "list_points", title: "List points",
+                      description: "The drawing's survey points as [number, x, y, z, description] rows, all of them or one point group's.",
+                      inputSchema: Schema.object(["group": Schema.string("A point group's name; leave out for every point."),
+                                                  "limit": Schema.integer("Most rows to return (default 200, at most 2000)."), "offset": Schema.integer("Rows to skip (default 0).")]),
+                      readOnly: true) { a in
+                let p = host.project
+                var points = p.points
+                if let g = a["group"]?.string, !g.isEmpty {
+                    guard let group = p.pointGroups.first(where: { $0.name.caseInsensitiveCompare(g) == .orderedSame }) else { throw AgentToolError("There is no point group called \"\(g)\".") }
+                    points = group.members(in: points)
+                }
+                let offset = max(0, a["offset"]?.int ?? 0), limit = max(1, min(2000, a["limit"]?.int ?? 200))
+                let rows = points.sorted { $0.number < $1.number }.dropFirst(offset).prefix(limit)
+                return AgentToolResult(json: ["total": .number(Double(points.count)), "columns": ["number", "x", "y", "z", "description"],
+                                              "points": .array(rows.map { [.number(Double($0.number)), .rounded($0.location.x), .rounded($0.location.y), .rounded($0.location.z), .string($0.rawDescription)] })])
+            },
+
+            AgentTool(name: "add_points", title: "Add points",
+                      description: "Adds survey points (spot elevations, structure rims, anything with x, y and z). Each is {x, y, z, description} or [x, y, z, \"description\"]. Give a group name to collect them in a point group, which create_surface can build from.",
+                      inputSchema: Schema.object(["points": Schema.array(["description": "{x, y, z, description, number} or [x, y, z, description]"], "The points to add."),
+                                                  "group": Schema.string("A point group to put them in (made if it does not exist).")], required: ["points"]),
+                      readOnly: false) { a in
+                guard let raw = a["points"]?.array, !raw.isEmpty else { throw AgentToolError("Give the points to add.") }
+                var incoming: [CogoPoint] = []
+                var next = host.project.nextPointNumber
+                for (i, v) in raw.enumerated() {
+                    guard let at = point3(v) else { throw AgentToolError("Point \(i + 1) needs x, y and z: \(v.text)") }
+                    let description = v["description"]?.string ?? v.array?.dropFirst(3).first?.string ?? ""
+                    let number = v["number"]?.int ?? next
+                    next = max(next, number) + 1
+                    incoming.append(CogoPoint(number: number, location: at, rawDescription: description))
+                }
+                let groupName = a["group"]?.string ?? ""
+                var numbers: [Int] = []
+                host.mutate("Agent: Add Points") { p in
+                    let before = Set(p.points.map(\.id))
+                    _ = p.addPoints(incoming)
+                    let added = p.points.filter { !before.contains($0.id) }
+                    numbers = added.map(\.number).sorted()
+                    _ = p.applyDescriptionKeys(to: Set(added.map(\.id)))
+                    guard !groupName.isEmpty else { return }
+                    if let i = p.pointGroups.firstIndex(where: { $0.name.caseInsensitiveCompare(groupName) == .orderedSame }) { p.pointGroups[i].explicitPointNumbers.formUnion(numbers) }
+                    else { p.pointGroups.append(PointGroup(name: groupName, explicitPointNumbers: Set(numbers))) }
+                }
+                let range = numbers.first.map { first in numbers.count > 1 ? "numbers \(first) to \(numbers.last!)" : "number \(first)" } ?? ""
+                return AgentToolResult("Added \(numbers.count) point\(numbers.count == 1 ? "" : "s"), \(range)" + (groupName.isEmpty ? "." : ", in point group \"\(groupName)\"."))
+            },
+
+            AgentTool(name: "add_polylines", title: "Add polylines",
+                      description: "Draws polylines on a layer, each flat at one elevation: contour lines (create_surface builds from a contour layer), or plain linework. For lines whose elevation changes along them, use add_breaklines.",
+                      inputSchema: Schema.object(["polylines": Schema.array(Schema.object(["vertices": Schema.points("[[x, y], …] in order."), "elevation": Schema.number("The line's elevation (default 0)."),
+                                                                                           "closed": Schema.bool("Join the last vertex to the first.")], required: ["vertices"]), "The polylines."),
+                                                  "layer": Schema.string("The layer to draw on (made if needed; default \"Agent\")."), "color": Schema.integer("AutoCAD colour index for a new layer, 1 to 255 (default 7).")],
+                                                 required: ["polylines"]),
+                      readOnly: false) { a in
+                guard let raw = a["polylines"]?.array, !raw.isEmpty else { throw AgentToolError("Give the polylines to draw.") }
+                var lines: [(vertices: [Point2D], z: Double, closed: Bool)] = []
+                for (i, v) in raw.enumerated() {
+                    let vertices = (v["vertices"]?.array ?? []).compactMap { point2($0) }
+                    guard vertices.count >= 2 else { throw AgentToolError("Polyline \(i + 1) needs at least two [x, y] vertices.") }
+                    lines.append((vertices, v["elevation"]?.double ?? 0, v["closed"]?.bool ?? false))
+                }
+                let layerName = a["layer"]?.string ?? "Agent"
+                host.mutate("Agent: Add Polylines") { p in
+                    let layer = p.ensureLayer(layerName, color: max(1, min(255, a["color"]?.int ?? 7)))
+                    for l in lines { _ = p.addEntity(.polyline(vertices: l.vertices.map { PolylineVertex($0) }, closed: l.closed), layer: layer, elevation: l.z) }
+                }
+                return AgentToolResult("Drew \(lines.count) polyline\(lines.count == 1 ? "" : "s") on layer \"\(layerName)\".")
+            },
+
+            AgentTool(name: "add_breaklines", title: "Add breaklines",
+                      description: "Adds 3D lines whose elevation changes along them (a curb, a swale flow line, a pad edge, a wall top). create_surface can force triangle edges along them.",
+                      inputSchema: Schema.object(["lines": Schema.array(Schema.object(["name": Schema.string("A name (one is made up if left out)."), "vertices": Schema.points("[[x, y, z], …] in order."),
+                                                                                       "closed": Schema.bool("Join the last vertex to the first.")], required: ["vertices"]), "The breaklines.")], required: ["lines"]),
+                      readOnly: false) { a in
+                guard let raw = a["lines"]?.array, !raw.isEmpty else { throw AgentToolError("Give the breaklines to add.") }
+                var lines: [(name: String?, points: [Point3D], closed: Bool)] = []
+                for (i, v) in raw.enumerated() {
+                    let points = (v["vertices"]?.array ?? []).compactMap { point3($0) }
+                    guard points.count >= 2 else { throw AgentToolError("Breakline \(i + 1) needs at least two [x, y, z] vertices.") }
+                    lines.append((v["name"]?.string, points, v["closed"]?.bool ?? false))
+                }
+                var given: [String] = []
+                host.mutate("Agent: Add Breaklines") { p in
+                    let site = p.defaultSiteIndex()
+                    for l in lines {
+                        let name = p.uniqueName(l.name ?? "Breakline", existing: p.sites.flatMap(\.featureLines).map(\.name))
+                        p.sites[site].featureLines.append(FeatureLine(name: name, points: l.points, closed: l.closed))
+                        given.append(name)
+                    }
+                }
+                return AgentToolResult("Added \(given.count) breakline\(given.count == 1 ? "" : "s"): " + given.joined(separator: ", ") + ".")
+            },
+
+            AgentTool(name: "create_surface", title: "Create a surface",
+                      description: "Builds a triangulated surface from data already in the drawing: point groups or every point, contour polylines on named layers (each at its elevation), and breaklines. Say at least one source. With replace, a surface of the same name is rebuilt in place.",
+                      inputSchema: Schema.object(["name": Schema.string("The surface's name, such as \"EG\" or \"FG\"."),
+                                                  "point_groups": Schema.strings("Point groups to build from."), "all_points": Schema.bool("Build from every point in the drawing."),
+                                                  "contour_layers": Schema.strings("Layers whose polylines are contours at their elevations."),
+                                                  "breaklines": Schema.strings("Breaklines by name; [\"*\"] for all of them."),
+                                                  "max_triangle_length": Schema.number("Drop outer triangles with an edge longer than this (keeps the surface from bridging gaps)."),
+                                                  "replace": Schema.bool("Replace the surface of this name if there is one (default: a new name is made).")], required: ["name"]),
+                      readOnly: false) { a in
+                let p = host.project
+                guard let name = a["name"]?.string, !name.isEmpty else { throw AgentToolError("Give the surface a name.") }
+                var definition: [SurfaceDefinitionItem] = []
+                var sources: [String] = []
+                for g in names(a["point_groups"]) {
+                    guard let group = p.pointGroups.first(where: { $0.name.caseInsensitiveCompare(g) == .orderedSame }) else { throw AgentToolError("There is no point group called \"\(g)\".") }
+                    definition.append(.pointGroup(group.id)); sources.append("point group \(group.name)")
+                }
+                if a["all_points"]?.bool == true, !p.points.isEmpty { definition.append(.points(p.points.map(\.number))); sources.append("\(p.points.count) points") }
+                for layer in names(a["contour_layers"]) {
+                    let onLayer = p.entities.filter { $0.layer.caseInsensitiveCompare(layer) == .orderedSame && !$0.segments.isEmpty }
+                    guard !onLayer.isEmpty else { throw AgentToolError("Layer \"\(layer)\" has no lines on it.") }
+                    definition += onLayer.map { .entityBreakline($0.id) }; sources.append("\(onLayer.count) contours on \(layer)")
+                }
+                let wanted = names(a["breaklines"])
+                if !wanted.isEmpty {
+                    var count = 0
+                    for site in p.sites { for line in site.featureLines where wanted.contains("*") || wanted.contains(where: { $0.caseInsensitiveCompare(line.name) == .orderedSame }) {
+                        definition.append(.breakline(site: site.id, line: line.id)); count += 1
+                    } }
+                    guard count > 0 else { throw AgentToolError("None of those breaklines are in the drawing.") }
+                    sources.append("\(count) breaklines")
+                }
+                guard !definition.isEmpty else { throw AgentToolError("Say what to build the surface from: point_groups, all_points, contour_layers or breaklines.") }
+                let limit = a["max_triangle_length"]?.double
+                let built = SurfaceBuilder.build(definition: definition, project: p, maximumTriangleLength: limit)
+                guard !built.triangles.isEmpty else { throw AgentToolError("The surface has no triangles: " + (built.warnings.first ?? "fewer than three points.")) }
+                let existing = p.surfaces.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+                let replacing = a["replace"]?.bool == true && existing != nil
+                var surface = TinSurface(id: replacing ? existing!.id : UUID(), name: replacing ? existing!.name : p.uniqueName(name, existing: p.surfaces.map(\.name)),
+                                         description: "From " + sources.joined(separator: ", "), vertices: built.vertices, triangles: built.triangles, definition: definition,
+                                         majorContourInterval: p.linearUnit.defaultMajorContourInterval, minorContourInterval: p.linearUnit.defaultMinorContourInterval, maximumTriangleLength: limit)
+                if replacing { surface.majorContourInterval = existing!.majorContourInterval; surface.minorContourInterval = existing!.minorContourInterval }
+                host.mutate(replacing ? "Agent: Rebuild Surface" : "Agent: Create Surface") { q in
+                    if let i = q.surfaces.firstIndex(where: { $0.id == surface.id }) { q.surfaces[i] = surface } else { q.surfaces.append(surface) }
+                }
+                var o = surfaceSummary(surface).object ?? [:]
+                o["built_from"] = .array(sources.map { .string($0) })
+                if built.breaklineSegments > 0 { o["breakline_segments_enforced"] = .string("\(built.enforcedSegments) of \(built.breaklineSegments)") }
+                if !built.warnings.isEmpty { o["warnings"] = .array(built.warnings.map { .string($0) }) }
+                return AgentToolResult(json: .object(o))
+            },
+
+            AgentTool(name: "get_surface", title: "Describe a surface",
+                      description: "A surface's size, extents, lowest and highest elevation, and what it was built from.",
+                      inputSchema: Schema.object(["surface": Schema.string("The surface's name (may be left out when there is only one).")]), readOnly: true) { a in
+                let s = try surface(named: a["surface"]?.string, in: host.project)
+                var o = surfaceSummary(s).object ?? [:]
+                o["description"] = .string(s.description)
+                o["contour_interval"] = [.number(s.minorContourInterval), .number(s.majorContourInterval)]
+                return AgentToolResult(json: .object(o))
+            },
+
+            AgentTool(name: "sample_surface", title: "Read surface elevations",
+                      description: "The surface's elevation at each [x, y] (null where the point is off the surface). Use it to check a surface against spot elevations, or to find the ground at a structure.",
+                      inputSchema: Schema.object(["surface": Schema.string("The surface's name (may be left out when there is only one)."), "points": Schema.points("[[x, y], …]")], required: ["points"]),
+                      readOnly: true) { a in
+                let s = try surface(named: a["surface"]?.string, in: host.project)
+                let query = SurfaceQuery(surface: s)
+                let places = (a["points"]?.array ?? []).compactMap { point2($0) }
+                guard !places.isEmpty else { throw AgentToolError("Give the [x, y] places to read.") }
+                return AgentToolResult(json: ["surface": .string(s.name), "elevations": .array(places.map { query.elevation(at: $0).map { .rounded($0) } ?? .null })])
+            },
+
+            AgentTool(name: "delete_objects", title: "Delete objects",
+                      description: "Removes things by name to correct a mistake: points by number, point groups, surfaces, pipe networks, breaklines, or every object on a layer. Prefer undo for the last step.",
+                      inputSchema: Schema.object(["points": Schema.array(["type": "integer"], "Point numbers."), "point_groups": Schema.strings("Point group names (their points stay)."),
+                                                  "surfaces": Schema.strings("Surface names."), "pipe_networks": Schema.strings("Pipe network names."),
+                                                  "breaklines": Schema.strings("Breakline names."), "layers": Schema.strings("Layers to empty (the layer stays).")]),
+                      readOnly: false) { a in
+                func lower(_ key: String) -> Set<String> { Set(names(a[key]).map { $0.lowercased() }) }
+                let numbers = Set((a["points"]?.array ?? []).compactMap(\.int))
+                let groups = lower("point_groups"), surfaces = lower("surfaces"), networks = lower("pipe_networks"), lines = lower("breaklines"), layers = lower("layers")
+                guard !numbers.isEmpty || !groups.isEmpty || !surfaces.isEmpty || !networks.isEmpty || !lines.isEmpty || !layers.isEmpty else { throw AgentToolError("Say what to delete.") }
+                var removed: [String] = []
+                host.mutate("Agent: Delete") { p in
+                    func drop<T>(_ list: inout [T], _ what: String, _ matches: (T) -> Bool) {
+                        let before = list.count
+                        list.removeAll(where: matches)
+                        if list.count < before { removed.append("\(before - list.count) \(what)") }
+                    }
+                    drop(&p.points, "points") { numbers.contains($0.number) }
+                    drop(&p.pointGroups, "point groups") { groups.contains($0.name.lowercased()) }
+                    drop(&p.surfaces, "surfaces") { surfaces.contains($0.name.lowercased()) }
+                    drop(&p.pipeNetworks, "pipe networks") { networks.contains($0.name.lowercased()) }
+                    drop(&p.entities, "objects on layers") { layers.contains($0.layer.lowercased()) }
+                    for i in p.sites.indices { drop(&p.sites[i].featureLines, "breaklines") { lines.contains($0.name.lowercased()) } }
+                }
+                return AgentToolResult(removed.isEmpty ? "Nothing by those names was found." : "Deleted " + removed.joined(separator: ", ") + ".")
+            },
+        ]
+    }
+
+    // MARK: The app's own
+
+    static func appTools(host: AgentHost) -> [AgentTool] {
+        [
+            AgentTool(name: "run_command", title: "Type on the command line",
+                      description: "Types lines on Civil Studio's AutoCAD-style command line, one per entry: a command name, then its answers (points as \"x,y\", an empty string for Return). Everything the app can do is a command (LINE, PLINE, CIRCLE, TEXT, MOVE, OFFSET, -LAYER, ZOOM, PIPERUN, STRUCTURE…; \"HELP\" lists them). Returns what the command line printed. Use the dash form of a command that would open a dialog (-EXPORTDWG, -EXPORTIFC, -LAYER), since a dialog waits for the user. A command still waiting at the end is cancelled unless keep_open is set.",
+                      inputSchema: Schema.object(["lines": Schema.strings("The lines to type, in order."), "keep_open": Schema.bool("Leave a command that is still asking for input running, to continue it in the next call.")], required: ["lines"]),
+                      readOnly: false) { a in
+                guard let lines = a["lines"]?.array?.map({ $0.string ?? $0.text }), !lines.isEmpty else { throw AgentToolError("Give the lines to type.") }
+                return AgentToolResult(try host.runCommands(lines, keepOpen: a["keep_open"]?.bool ?? false))
+            },
+
+            AgentTool(name: "render_plan", title: "Look at the plan",
+                      description: "A picture of the plan view: the drawing as the user sees it, with placed PDF sheets underneath, so a design can be compared with the sheet it came from. Give extents to look at part of it; the whole drawing otherwise.",
+                      inputSchema: Schema.object(["extents": Schema.numbers("[min x, min y, max x, max y] in drawing coordinates."), "width": Schema.integer("Picture width in pixels (default 1400, at most 2000).")]),
+                      readOnly: true) { a in
+                var area: Bounds2D?
+                if let e = a["extents"]?.numbers, e.count >= 4 { area = Bounds2D(minX: min(e[0], e[2]), minY: min(e[1], e[3]), maxX: max(e[0], e[2]), maxY: max(e[1], e[3])) }
+                let width = max(400, min(2000, a["width"]?.int ?? 1400))
+                let png = try host.renderPlan(bounds: area, pixelWidth: width)
+                let shown = area ?? host.project.bounds
+                return AgentToolResult("Plan view" + (shown.map { String(format: " of x %.2f to %.2f, y %.2f to %.2f", $0.minX, $0.maxX, $0.minY, $0.maxY) } ?? "") + ", north up.", images: [(png, "image/png")])
+            },
+
+            AgentTool(name: "undo", title: "Undo",
+                      description: "Undoes the last change to the drawing (the user's Edit ▸ Undo), whoever made it.",
+                      inputSchema: Schema.object([:]), readOnly: false) { _ in AgentToolResult(try host.undo()) },
+        ]
+    }
+}
+
+/// A drawing on disk as the tools see it: every change is written straight back to the file. Used by
+/// `civilstudio mcp --file` (no app needed, so no command line, picture or undo) and by the tests.
+public final class AgentFileHost: AgentHost {
+    public private(set) var project: Project
+    public let drawingURL: URL?
+    /// What went wrong the last time the drawing was saved, if anything.
+    public private(set) var saveError: String?
+
+    public init(project: Project, url: URL? = nil) {
+        self.project = project
+        drawingURL = url
+    }
+
+    public func mutate(_ action: String, _ change: (inout Project) -> Void) {
+        change(&project)
+        guard let drawingURL else { return }
+        do { try ProjectCodec.encode(project).write(to: drawingURL, options: .atomic); saveError = nil } catch { saveError = "\(error)" }
+    }
+}

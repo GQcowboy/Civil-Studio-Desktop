@@ -147,7 +147,7 @@ struct CorridorEditor: View {
             Toggle("Build Datum surface", isOn: Binding(get: { c.buildDatumSurface }, set: { v in document.mutate("Corridor Surfaces") { $0.corridors[index].buildDatumSurface = v } }))
             LabeledContent("Sections", value: "\(m.sections.count)")
             LabeledContent("Superlines", value: "\(m.featureLines.count)")
-            LabeledContent("Cut / Fill", value: String(format: "%.1f / %.1f %@³", m.totalCut, m.totalFill, unit))
+            LabeledContent("Cut / Fill", value: "\(document.project.volumes.number(m.totalCut)) / \(document.project.volumes.string(m.totalFill))")
         }
         .formStyle(.grouped).scrollDisabled(true)
         if !m.warnings.isEmpty { Text(m.warnings.prefix(2).joined(separator: "\n")).font(.caption).foregroundStyle(.orange) }
@@ -360,8 +360,8 @@ struct GradingGroupEditor: View {
             Toggle("Automatic surface creation", isOn: Binding(get: { g.buildSurface }, set: { v in document.mutate("Grading Surface") { $0.sites[siteIndex].gradingGroups[groupIndex].buildSurface = v } }))
             LabeledContent("Gradings", value: "\(g.gradings.count)")
             if let v = m.volume {
-                LabeledContent("Cut / Fill", value: String(format: "%.1f / %.1f %@³", v.cut, v.fill, unit))
-                LabeledContent("Net", value: String(format: "%.1f %@³ (%@)", abs(v.net), unit, v.net >= 0 ? "fill" : "cut"))
+                LabeledContent("Cut / Fill", value: "\(document.project.volumes.number(v.cut)) / \(document.project.volumes.string(v.fill))")
+                LabeledContent("Net", value: document.project.volumes.string(abs(v.net)) + (v.net >= 0 ? " (fill)" : " (cut)"))
             }
         }
         .formStyle(.grouped).scrollDisabled(true)

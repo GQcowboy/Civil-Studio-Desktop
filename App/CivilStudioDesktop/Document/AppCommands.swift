@@ -23,6 +23,7 @@ enum SheetKind: Identifiable {
     case stakeout([EntityRef]), stakeoutReport
     case trenchTemplate(UUID?), trenchMaterials(UUID?)
     case exportIFC, exportPoints, pointDisplay, floorFlatness
+    case agentConnector
 
     var id: String {
         switch self {
@@ -78,6 +79,7 @@ enum SheetKind: Identifiable {
         case .exportPoints: return "exportPoints"
         case .pointDisplay: return "pointDisplay"
         case .floorFlatness: return "floorFlatness"
+        case .agentConnector: return "agentConnector"
         }
     }
 }
@@ -655,7 +657,7 @@ final class AppCommands: ObservableObject {
         vs.selection = .corridor(c.id)
         vs.showCorridors = true
         let m = document.cache.corridorModel(for: c, project: project)
-        vs.log(String(format: "Created corridor %@: %d sections, cut %.1f, fill %.1f. %@", c.name, m.sections.count, m.totalCut, m.totalFill, m.warnings.first ?? ""))
+        vs.log(String(format: "Created corridor %@: %d sections, cut %@, fill %@. %@", c.name, m.sections.count, project.volumes.string(m.totalCut), project.volumes.string(m.totalFill), m.warnings.first ?? ""))
     }
 
     // MARK: Sites: parcels, superlines, grading
@@ -1207,6 +1209,21 @@ final class AppCommands: ObservableObject {
         let keep = Set(refs)
         vs.hiddenRefs = Set(CommandSupport.allRefs(document).filter { !keep.contains($0) })
         vs.log("\(refs.count) object(s) isolated; \(vs.hiddenRefs.count) hidden.")
+    }
+
+    /// The eye in the Prospector (and OBJECTOFF / OBJECTON): switches objects off or back on. An object that is
+    /// off stays in the drawing and still works (a hidden ground still gives pipes their cover); it is not
+    /// drawn in the plan, the 3D view or on sheets, and cannot be picked. Saved with the drawing.
+    func setHidden(_ ids: [UUID], _ off: Bool, what: String) {
+        let changing = ids.filter { project.isOff($0) != off }
+        guard !changing.isEmpty else { return }
+        document.mutate(off ? "Hide \(what)" : "Show \(what)") { $0.setHidden(changing, off) }
+        if off {
+            let gone = document.switchedOffRefs.union(changing.map { EntityRef.pdf($0) })
+            vs.selectedRefs.removeAll { gone.contains($0) }
+        }
+        let message = off ? "\(what) hidden. The eye in the Prospector shows \(changing.count == 1 ? "it" : "them") again." : "\(what) shown."
+        vs.log(message); document.engine.log(message)
     }
 
     /// UNISOLATEOBJECTS: every hidden object comes back.

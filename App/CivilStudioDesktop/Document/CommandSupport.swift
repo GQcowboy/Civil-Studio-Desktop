@@ -238,7 +238,7 @@ enum CommandSupport {
         let p = doc.project
         let vs = doc.viewState
         var best: (Double, EntityRef)? = nil
-        let hidden = vs.hiddenRefs
+        let hidden = doc.hiddenRefs
         func consider(_ d: Double, _ r: EntityRef) { if d < tol, !hidden.contains(r), best == nil || d < best!.0 { best = (d, r) } }
         // Drawing entities (visible, unlocked layers); text by its box.
         let visible = p.visibleLayerNames, locked = p.lockedLayerNames
@@ -316,7 +316,7 @@ enum CommandSupport {
 
     /// Objects inside a window (all vertices inside) or crossing it.
     static func refs(in r: Bounds2D, crossing: Bool, _ doc: ProjectDocument) -> [EntityRef] {
-        let hidden = doc.viewState.hiddenRefs
+        let hidden = doc.hiddenRefs
         return refsUnfiltered(in: r, crossing: crossing, doc).filter { !hidden.contains($0) }
     }
 
@@ -408,7 +408,9 @@ enum CommandSupport {
         }
         var nearEntities: [DrawingEntity] = []
         let visible = p.visibleLayerNames
-        for e in p.entities where visible.contains(e.layer.lowercased()) {
+        // Nothing snaps to what is not drawn: hidden for now (Hide, Isolate) or switched off in the Prospector.
+        let hidden = doc.hiddenRefs
+        for e in p.entities where visible.contains(e.layer.lowercased()) && !hidden.contains(.drawing(e.id)) {
             if case .xline = e.geometry { nearEntities.append(e); continue }
             if case .ray = e.geometry { nearEntities.append(e); continue }
             guard let b = doc.cache.bounds(of: e, project: p), b.expanded(by: tol).minX <= c.x, b.expanded(by: tol).maxX >= c.x, b.expanded(by: tol).minY <= c.y, b.expanded(by: tol).maxY >= c.y else { continue }
@@ -422,18 +424,18 @@ enum CommandSupport {
             }
             nearEntities.append(e)
         }
-        for x in p.xrefs where visible.contains(x.layer.lowercased()) {
+        for x in p.xrefs where visible.contains(x.layer.lowercased()) && !hidden.contains(.xref(x.id)) {
             let r = doc.xrefs.resolved(x)
             guard let b = r.bounds, near(b) else { continue }
             nearEntities.append(contentsOf: doc.xrefs.snapEntities(of: r, near: window))
         }
-        for u in p.pdfUnderlays where u.isOn && visible.contains(u.layer.lowercased()) && near(u.bounds) {
+        for u in p.pdfUnderlays where u.isOn && !hidden.contains(.pdf(u.id)) && visible.contains(u.layer.lowercased()) && near(u.bounds) {
             nearEntities.append(DrawingEntity(geometry: .polyline(vertices: u.worldCorners.map { PolylineVertex($0) }, closed: true)))
             for q in u.worldPoints { nearEntities.append(DrawingEntity(geometry: .point(q))) }
         }
         let c0 = c
         if modes.contains(.node) || modes.contains(.nearest) {
-            for c in p.pointClouds where !c.isUnloaded && visible.contains(c.layer.lowercased()) && near(c.bounds(drawingUnit: p.linearUnit)) {
+            for c in p.pointClouds where !c.isUnloaded && !hidden.contains(.pointCloud(c.id)) && visible.contains(c.layer.lowercased()) && near(c.bounds(drawingUnit: p.linearUnit)) {
                 if let q = doc.pointClouds.nearestPoint(to: c0, in: c, tolerance: tol) { nearEntities.append(DrawingEntity(geometry: .point(q.plan))) }
             }
         }
@@ -456,21 +458,21 @@ enum CommandSupport {
         }
         // Civil objects: vertices and nodes.
         if modes.contains(.node) || modes.contains(.endpoint) {
-            if doc.viewState.showPoints { for pt in p.points where near(Bounds2D(points: [pt.location.plan])) { add(pt.location.plan, .node, 0) } }
-            if doc.viewState.showPipeNetworks { for n in p.pipeNetworks { for s in n.structures where near(Bounds2D(points: [s.location])) { add(s.location, .node, 0) } } }
+            if doc.viewState.showPoints { for pt in p.points where near(Bounds2D(points: [pt.location.plan])) && !hidden.contains(.cogoPoint(pt.id)) { add(pt.location.plan, .node, 0) } }
+            if doc.viewState.showPipeNetworks { for n in p.pipeNetworks { for s in n.structures where near(Bounds2D(points: [s.location])) && !hidden.contains(.structure(network: n.id, structure: s.id)) { add(s.location, .node, 0) } } }
         }
         if doc.viewState.showPipeNetworks {
-            for n in p.pipeNetworks { for r in n.runs where near(r.bounds) {
+            for n in p.pipeNetworks { for r in n.runs where near(r.bounds) && !hidden.contains(.pipeRun(network: n.id, run: r.id)) {
                 if modes.contains(.endpoint) { for v in r.points { add(v.plan, .endpoint, 0) } }
                 if modes.contains(.midpoint), r.points.count >= 2 { for i in 1..<r.points.count { add(r.points[i - 1].plan.interpolated(to: r.points[i].plan, t: 0.5), .midpoint, 0.3) } }
             } }
         }
         for site in p.sites {
-            if doc.viewState.showParcels { for pc in site.parcels where near(pc.bounds) {
+            if doc.viewState.showParcels { for pc in site.parcels where near(pc.bounds) && !hidden.contains(.parcel(site: site.id, parcel: pc.id)) {
                 if modes.contains(.endpoint) { for v in pc.vertices { add(v, .endpoint, 0) } }
                 if modes.contains(.midpoint) { for s in pc.segments { add(s.start.interpolated(to: s.end, t: 0.5), .midpoint, 0.3) } }
             } }
-            if doc.viewState.showFeatureLines { for fl in site.featureLines where near(fl.bounds) {
+            if doc.viewState.showFeatureLines { for fl in site.featureLines where near(fl.bounds) && !hidden.contains(.featureLine(site: site.id, line: fl.id)) {
                 if modes.contains(.endpoint) { for v in fl.points { add(v.plan, .endpoint, 0) } }
                 if modes.contains(.midpoint), fl.points.count >= 2 {
                     let n = fl.closed ? fl.points.count : fl.points.count - 1
@@ -478,7 +480,7 @@ enum CommandSupport {
                 }
             } }
         }
-        for a in p.alignments {
+        for a in p.alignments where !hidden.contains(.alignment(a.id)) {
             let g = doc.cache.geometry(for: a)
             if modes.contains(.endpoint) { for gp in g.geometryPoints() where gp.label != "PI" { add(gp.location, .endpoint, 0.1) } }
             if modes.contains(.node) { for pi in a.pis { add(pi.location, .node, 0.2) } }

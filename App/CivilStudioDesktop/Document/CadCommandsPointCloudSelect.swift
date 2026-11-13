@@ -210,7 +210,7 @@ extension AppCommands {
     /// The visible clouds the selection touches, with the loaded point count inside each.
     func cloudsTouched(by v: PointCloudVolume) -> [(PointCloud, Int)] {
         guard !v.isEmpty else { return [] }
-        let hidden = document.viewState.hiddenRefs
+        let hidden = document.hiddenRefs
         return document.pointClouds.visible().compactMap { c, _ in
             guard !hidden.contains(.pointCloud(c.id)) else { return nil }
             let n = document.pointClouds.loadedPointCount(in: v, cloud: c)

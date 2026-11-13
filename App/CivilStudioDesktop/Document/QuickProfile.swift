@@ -62,13 +62,13 @@ enum QuickProfileBuilder {
         let p = document.project
         let interval = max(path.length / 600, 0.05)
         var lines: [QuickProfile.SurfaceLine] = []
-        for s in p.surfaces {
+        for s in p.surfaces where !p.isHidden(s.id) {
             let runs = QuickProfileGeometry.samples(path: path, surface: document.cache.query(for: s), interval: interval)
             if !runs.isEmpty { lines.append(QuickProfile.SurfaceLine(id: s.id, name: s.name, runs: runs)) }
         }
         var cloud: [QuickProfile.CloudPoint] = []
         var byClass = false
-        let hidden = document.viewState.hiddenRefs
+        let hidden = document.hiddenRefs
         for (c, _) in document.pointClouds.visible() where !hidden.contains(.pointCloud(c.id)) {
             if c.style.colorMode == .classification { byClass = true }
             for i in 0..<(path.points.count - 1) {

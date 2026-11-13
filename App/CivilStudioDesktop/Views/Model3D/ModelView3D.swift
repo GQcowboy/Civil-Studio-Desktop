@@ -327,7 +327,7 @@ final class ModelSCNView: SCNView {
             if let h = hits.first(where: { pickItem(for: $0.node)?.kind != .cloud }) { offer(h.worldCoordinates, "object") }
         }
         if let doc = document {
-            let hidden = doc.viewState.hiddenRefs
+            let hidden = doc.hiddenRefs
             for (c, _) in doc.pointClouds.visible() where !hidden.contains(.pointCloud(c.id)) {
                 if let q = cloudPoint(under: p, cloud: c) { offer(q, "cloud point") }
             }
@@ -615,7 +615,7 @@ final class ModelSCNView: SCNView {
         extent = max(b.width, b.height)
         let ex = vs.exaggeration3D
         let zlo = zs.min() ?? 0, zhi = zs.max() ?? 1
-        let hiddenRefs = vs.hiddenRefs
+        let hiddenRefs = doc.hiddenRefs
         let clouds = doc.pointClouds.visible().filter { !hiddenRefs.contains(.pointCloud($0.0.id)) }
         let share = PointCloudSettings.budget / max(clouds.count, 1)
         cloudLock.lock()
@@ -667,7 +667,7 @@ final class ModelSCNView: SCNView {
     /// then surfaces, then point clouds — lines draped on the ground win over
     /// the ground, as a CAD pick would.
     func pick(at p: CGPoint) -> (Selection, SCNVector3)? {
-        let hidden = document?.viewState.hiddenRefs ?? []
+        let hidden = document?.hiddenRefs ?? []
         func isHidden(_ s: Selection) -> Bool { EntityRef(s).map { hidden.contains($0) } ?? false }
         var solid: (Selection, SCNVector3)?, surface: (Selection, SCNVector3)?, cloud: (Selection, SCNVector3)?
         let hits = hitTest(p, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .ignoreHiddenNodes: true, .rootNode: root, .boundingBoxOnly: false])
@@ -861,16 +861,16 @@ final class ModelSCNView: SCNView {
             pick(n, target, .line, vertices: pts.map { map($0, exaggeration: ex) }, closed: closed)
             return n
         }
-        for s in project.surfaces {
+        for s in project.surfaces where !project.isHidden(s.id) {
             // Ground goes see-through when there are pipes to look at underneath.
-            let n = surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: nil, translucent: vs.showPipeNetworks && project.pipeNetworks.contains { !$0.runs.isEmpty || !$0.structures.isEmpty })
+            let n = surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: nil, translucent: vs.showPipeNetworks && project.pipeNetworks.contains { !project.isHidden($0.id) && (!$0.runs.isEmpty || !$0.structures.isEmpty) })
             pick(n, .surface(s.id), .surface)
             parent.addChildNode(n)
         }
         if !isReference {
             // Corridor and grading surfaces pick as their corridor / grading group.
             var derived: [(TinSurface, Selection)] = []
-            for c in project.corridors {
+            for c in project.corridors where !project.isHidden(c.id) {
                 let m = doc.cache.corridorModel(for: c, project: project)
                 if let t = m.topSurface { derived.append((t, .corridor(c.id))) }
                 if let d = m.datumSurface { derived.append((d, .corridor(c.id))) }
@@ -887,7 +887,7 @@ final class ModelSCNView: SCNView {
             }
         }
         // Plain AutoCAD entities at their elevation.
-        let hidden = isReference ? [] : vs.hiddenRefs
+        let hidden = isReference ? [] : doc.hiddenRefs
         for top in project.entities where project.isLayerVisible(top.layer) && !hidden.contains(.drawing(top.id)) {
             for e in doc.cache.resolved(top, project: project) where project.isLayerVisible(e.layer) {
                 let (r, g, b) = ACIPalette.rgb(project.effectiveColor(of: e))
@@ -914,7 +914,7 @@ final class ModelSCNView: SCNView {
             parent.addChildNode(line(pts, color: NSColor(calibratedRed: 0.95, green: 0.3, blue: 0.25, alpha: 1), closed: false, target: .alignment(a.id)))
         }
         if vs.showCorridors, !isReference {
-            for c in project.corridors {
+            for c in project.corridors where !project.isHidden(c.id) {
                 let m = doc.cache.corridorModel(for: c, project: project)
                 for fl in m.featureLines { parent.addChildNode(line(fl.points.map { Point3D(x: $0.x, y: $0.y, z: $0.z + 0.05) }, color: CodeColors.color(for: fl.code), closed: false, target: .corridor(c.id))) }
             }
@@ -941,7 +941,7 @@ final class ModelSCNView: SCNView {
             }
         }
         if vs.showPipeNetworks {
-            for n in project.pipeNetworks { parent.addChildNode(networkNode(n, exaggeration: ex, project: project, reference: reference, hidden: hidden)) }
+            for n in project.pipeNetworks where !project.isHidden(n.id) { parent.addChildNode(networkNode(n, exaggeration: ex, project: project, reference: reference, hidden: hidden)) }
         }
         if vs.showPoints, !project.points.isEmpty, project.points.count <= 50_000 {
             let shown = project.points.filter { !hidden.contains(.cogoPoint($0.id)) }

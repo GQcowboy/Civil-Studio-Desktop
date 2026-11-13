@@ -166,6 +166,7 @@ struct FloorFlatnessSheet: View {
             HStack {
                 Button("Copy as CSV") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(r.csv(), forType: .string) }
                 Button("Save CSV…") { save(r) }
+                ReportPDFButton(document: document, report: { .floor(r, project: document.project) })
                 Spacer()
                 Text("Green meets the specified value, orange the minimum local value, red neither.").font(.caption).foregroundStyle(.secondary)
             }

@@ -7,11 +7,13 @@ import CivilCore
 struct MainWindow: View {
     @EnvironmentObject var document: ProjectDocument
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.controlActiveState) private var activeState
 
     var body: some View {
         MainWindowBody(document: document, viewState: document.viewState, commands: document.commands, engine: document.engine)
             .focusedSceneObject(document)
-            .onAppear { document.undoManager = undoManager; SnapshotSupport.armIfRequested(document: document) }
+            .onAppear { document.undoManager = undoManager; AgentConnector.shared.register(document); SnapshotSupport.armIfRequested(document: document) }
+            .onChange(of: activeState) { _, state in if state == .key { AgentConnector.shared.setCurrent(document) } }
             .onChange(of: undoManager) { _, new in document.undoManager = new }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in document.xrefs.checkForChanges() }
     }
@@ -253,6 +255,7 @@ struct SheetRouter: View {
         case .exportPoints: ExportPointsSheet(document: document, commands: commands)
         case .pointDisplay: PointDisplaySheet(document: document, viewState: viewState, commands: commands)
         case .floorFlatness: FloorFlatnessSheet(document: document, viewState: viewState, commands: commands)
+        case .agentConnector: AgentConnectorSheet(connector: AgentConnector.shared)
         }
     }
 }

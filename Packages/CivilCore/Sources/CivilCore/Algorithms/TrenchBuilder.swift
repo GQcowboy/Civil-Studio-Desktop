@@ -135,20 +135,23 @@ public enum TrenchBuilder {
         }
         public var surfaces: [TinSurface] { [bottom, beddingTop, pipeZoneTop].compactMap { $0 } }
 
-        /// Comma-separated text of the report, volumes in cubic yards (foot
-        /// drawings) or cubic metres, tonnage from the layers' unit weights.
-        public func csv(unit: LinearUnit) -> String {
-            let u = unit.abbreviation
-            let q = QuantityUnits(unit)
-            let v = q.volumeLabel
+        /// Comma-separated text of the report: volumes in the drawing's usual unit (cubic yards in foot
+        /// drawings, cubic metres in metric ones), tonnage from the layers' unit weights.
+        public func csv(unit: LinearUnit) -> String { csv(QuantityUnits(unit)) }
+
+        /// The same with volumes in the unit `q` reports in. Unit weights and costs stay per cubic yard or cubic
+        /// metre, which is how they are entered.
+        public func csv(_ q: QuantityUnits) -> String {
+            let u = q.linear.abbreviation
+            let v = q.reportedLabel
             var s = "Trench materials — \(networkName) (\(template.name))\n"
             s += "\nRuns\nRun,Pipe type,Length (\(u)),Bedding (\(v)),Pipe zone (\(v)),Backfill (\(v)),Excavation (\(v))\n"
-            for r in runs { s += "\"\(r.name)\",\"\(r.typeName)\",\(f(r.length)),\(f(q.volume(r.volumes.bedding))),\(f(q.volume(r.volumes.pipeZone))),\(f(q.volume(r.volumes.backfill))),\(f(q.volume(r.volumes.excavation)))\n" }
+            for r in runs { s += "\(csvField(r.name)),\(csvField(r.typeName)),\(f(r.length)),\(f(q.reported(r.volumes.bedding))),\(f(q.reported(r.volumes.pipeZone))),\(f(q.reported(r.volumes.backfill))),\(f(q.reported(r.volumes.excavation)))\n" }
             s += "\nStructures\nStructure,Type,Box (\(u)²),Depth (\(u)),Bedding (\(v)),Backfill (\(v)),Excavation (\(v))\n"
-            for st in structures { s += "\"\(st.name)\",\"\(st.typeName)\",\(f(st.boxArea)),\(f(st.gradeZ - st.bottomZ)),\(f(q.volume(st.volumes.bedding))),\(f(q.volume(st.volumes.backfill))),\(f(q.volume(st.volumes.excavation)))\n" }
-            s += "\nMaterials\nLayer,Material,Grade,Volume (\(v)),Unit weight (\(q.densityLabel)),Weight (\(q.weightLabel)),Unit cost,Cost\n"
-            for m in materials { s += "\(m.layer.name),\"\(m.layer.material)\",\"\(m.layer.grade)\",\(f(m.reportVolume(q))),\(m.layer.unitWeight.map { f($0) } ?? ""),\(m.tons(q).map { f($0) } ?? ""),\(m.layer.unitCost.map { f($0) } ?? ""),\(m.cost(q).map { f($0) } ?? "")\n" }
-            s += "Total excavation,,,\(f(q.volume(totals.excavation))),,\(totalTons(q).map { f($0) } ?? ""),,\(totalCost(q).map { f($0) } ?? "")\n"
+            for st in structures { s += "\(csvField(st.name)),\(csvField(st.typeName)),\(f(st.boxArea)),\(f(st.gradeZ - st.bottomZ)),\(f(q.reported(st.volumes.bedding))),\(f(q.reported(st.volumes.backfill))),\(f(q.reported(st.volumes.excavation)))\n" }
+            s += "\nMaterials\nLayer,Material,Grade,Volume (\(v)),Unit weight (\(q.densityLabel)),Weight (\(q.weightLabel)),Unit cost (per \(q.volumeLabel)),Cost\n"
+            for m in materials { s += "\(csvField(m.layer.name)),\(csvField(m.layer.material)),\(csvField(m.layer.grade)),\(f(q.reported(m.volume))),\(m.layer.unitWeight.map { f($0) } ?? ""),\(m.tons(q).map { f($0) } ?? ""),\(m.layer.unitCost.map { f($0) } ?? ""),\(m.cost(q).map { f($0) } ?? "")\n" }
+            s += "Total excavation,,,\(f(q.reported(totals.excavation))),,\(totalTons(q).map { f($0) } ?? ""),,\(totalCost(q).map { f($0) } ?? "")\n"
             return s
         }
         private func f(_ v: Double) -> String { String(format: "%.2f", v) }

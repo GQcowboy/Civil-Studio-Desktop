@@ -272,7 +272,7 @@ final class PlanNSView: NSView {
         if plot == nil { drawGrid(ctx) }
         // Underlays (PDF sheets, point clouds, references) in draw order: lower
         // values first, so DRAWORDER Front/Back works across the three kinds.
-        let hidden = vs.hiddenRefs
+        let hidden = doc.hiddenRefs       // hidden for now (Hide, Isolate) and switched off in the Prospector
         let orders = Set(project.pdfUnderlays.map(\.drawOrder) + project.pointClouds.map(\.drawOrder) + project.xrefs.map(\.drawOrder)).sorted()
         for o in orders {
             drawPdfUnderlays(ctx, doc, order: o, hidden: hidden)
@@ -280,7 +280,7 @@ final class PlanNSView: NSView {
             drawXrefs(ctx, doc, order: o, hidden: hidden)
         }
 
-        for s in project.surfaces {
+        for s in project.surfaces where !project.isHidden(s.id) {
             let selected = selection?.surfaceID == s.id
             if vs.showTinEdges { drawTin(ctx, s, selected: selected) }
             if vs.showContours { drawContours(ctx, doc.cache.contours(for: s), selected: selected) }
@@ -306,7 +306,7 @@ final class PlanNSView: NSView {
         if vs.showPoints { drawPoints(ctx, hidden.isEmpty ? project.points : project.points.filter { !hidden.contains(.cogoPoint($0.id)) }, project: project, selection: selection, labels: vs.showPointLabels) }
         if plot == nil, let r = project.floorReports.first(where: { $0.id == vs.shownFloorReportID }) { drawFloorReport(ctx, r) }
         if vs.showCorridors {
-            for c in project.corridors { drawCorridor(ctx, c, model: doc.cache.corridorModel(for: c, project: project), selected: selection?.corridorID == c.id, sections: vs.showCorridorSections) }
+            for c in project.corridors where !project.isHidden(c.id) { drawCorridor(ctx, c, model: doc.cache.corridorModel(for: c, project: project), selected: selection?.corridorID == c.id, sections: vs.showCorridorSections) }
         }
         for a in project.alignments where !hidden.contains(.alignment(a.id)) {
             drawAlignment(ctx, a, geometry: doc.cache.geometry(for: a), selected: selection?.alignmentID == a.id, unit: project.linearUnit, showStations: vs.showAlignmentStations)
@@ -315,7 +315,7 @@ final class PlanNSView: NSView {
             }
         }
         if vs.showPipeNetworks {
-            for n in project.pipeNetworks {
+            for n in project.pipeNetworks where !project.isHidden(n.id) {
                 guard !hidden.isEmpty else { drawPipeNetwork(ctx, n, selection: selection); continue }
                 var m = n
                 m.runs.removeAll { hidden.contains(.pipeRun(network: n.id, run: $0.id)) }
@@ -590,7 +590,7 @@ final class PlanNSView: NSView {
                 if x.clip?.inverted == true { path.addRect(bounds.insetBy(dx: -2, dy: -2)); ctx.addPath(path); ctx.clip(using: .evenOdd) } else { ctx.addPath(path); ctx.clip() }
             }
             for p in r.allProjects {
-                for s in p.surfaces {
+                for s in p.surfaces where !p.isHidden(s.id) {
                     if vs.showTinEdges { drawTin(ctx, s, selected: false) }
                     if vs.showContours { drawContours(ctx, doc.cache.contours(for: s), selected: false) }
                 }
@@ -2154,7 +2154,7 @@ final class PlanNSView: NSView {
             }
         }
         if best == nil, vs.showCorridors {
-            for c in doc.project.corridors {
+            for c in doc.project.corridors where !doc.project.isHidden(c.id) {
                 let m = doc.cache.corridorModel(for: c, project: doc.project)
                 for fl in m.featureLines where fl.code != "Crown" { consider(PolygonGeometry.distance(from: w, toPolyline: fl.points.map(\.plan), closed: false), .corridor(c.id)) }
             }
@@ -2169,7 +2169,7 @@ final class PlanNSView: NSView {
             best = smallest.map { (0, $0.1) }
         }
         if best == nil {
-            for s in doc.project.surfaces where doc.cache.query(for: s).triangleIndex(containing: w) != nil {
+            for s in doc.project.surfaces where !doc.project.isHidden(s.id) && doc.cache.query(for: s).triangleIndex(containing: w) != nil {
                 best = (0, .surface(s.id)); break
             }
         }

@@ -1,9 +1,10 @@
 import SwiftUI
 import CivilCore
 
-@main
 struct CivilStudioApp: App {
     @ObservedObject private var theme = ThemeStore.shared
+
+    init() { AgentConnector.shared.startIfEnabled() }
 
     var body: some Scene {
         DocumentGroup(newDocument: { ProjectDocument() }) { config in
@@ -81,6 +82,7 @@ struct CivilMenu: View {
         Button("Create Point Group…") { document?.commands.present(.createPointGroup) }.disabled(document == nil)
         Button("Description Keys…") { document?.commands.present(.descriptionKeys) }.disabled(document == nil)
         Button("Point Display…") { document?.commands.present(.pointDisplay) }.disabled(document == nil)
+        Button("Agent Connector…") { document?.commands.present(.agentConnector) }.disabled(document == nil)
         Button("COGO Inverse") { document?.commands.run("COGOINVERSE") }.disabled(document == nil)
         Divider()
         Button("Set Location (Background Map)…") { document?.commands.present(.setLocation) }.disabled(document == nil)

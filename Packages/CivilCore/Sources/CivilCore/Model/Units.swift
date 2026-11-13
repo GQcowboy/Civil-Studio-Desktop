@@ -56,12 +56,103 @@ public struct StationFormatter: Sendable {
     }
 }
 
-/// How earthwork quantities are reported: cubic yards and short tons in foot
-/// drawings, cubic metres and tonnes in metric ones (what Civil 3D's
-/// quantity takeoff and volume reports show).
+/// The unit volumes are reported in. One setting for the drawing, used by every
+/// report, panel and agent tool that shows a volume.
+public enum VolumeUnit: String, Codable, CaseIterable, Sendable {
+    case cubicYard, cubicFoot, cubicMeter
+
+    /// What earthwork is measured in where the drawing's unit is used: cubic yards for feet, cubic metres for metres.
+    public static func standard(for linear: LinearUnit) -> VolumeUnit { linear.isMetric ? .cubicMeter : .cubicYard }
+
+    public var name: String {
+        switch self {
+        case .cubicYard: return "Cubic yards"
+        case .cubicFoot: return "Cubic feet"
+        case .cubicMeter: return "Cubic metres"
+        }
+    }
+    /// "yd³", "ft³", "m³".
+    public var label: String {
+        switch self {
+        case .cubicYard: return "yd³"
+        case .cubicFoot: return "ft³"
+        case .cubicMeter: return "m³"
+        }
+    }
+    /// "cu yd", "cu ft", "cu m": for files and readers that do not take a superscript.
+    public var plainLabel: String {
+        switch self {
+        case .cubicYard: return "cu yd"
+        case .cubicFoot: return "cu ft"
+        case .cubicMeter: return "cu m"
+        }
+    }
+
+    /// Metres in one of the drawing's units.
+    static func metres(per linear: LinearUnit) -> Double {
+        switch linear {
+        case .meter: return 1
+        case .foot: return 0.3048
+        case .usSurveyFoot: return 1200.0 / 3937.0
+        }
+    }
+
+    /// Multiplies a volume in the drawing's units cubed into this unit.
+    public func factor(from linear: LinearUnit) -> Double {
+        // Cubic feet of a foot drawing and cubic yards of it are exact; the rest go through metres.
+        switch (self, linear.isMetric) {
+        case (.cubicFoot, false): return 1
+        case (.cubicYard, false): return 1.0 / 27
+        case (.cubicMeter, true): return 1
+        default:
+            let cubicMetres = pow(VolumeUnit.metres(per: linear), 3)
+            switch self {
+            case .cubicMeter: return cubicMetres
+            case .cubicFoot: return cubicMetres / pow(0.3048, 3)
+            case .cubicYard: return cubicMetres / pow(0.9144, 3)
+            }
+        }
+    }
+}
+
+/// Turns volumes in the drawing's units cubed into the drawing's volume unit, as numbers and as text.
+public struct VolumeFormat: Hashable, Sendable {
+    public var unit: VolumeUnit
+    public var linear: LinearUnit
+
+    public init(unit: VolumeUnit, linear: LinearUnit) { self.unit = unit; self.linear = linear }
+
+    public var label: String { unit.label }
+    public func value(_ cubicDrawingUnits: Double) -> Double { cubicDrawingUnits * unit.factor(from: linear) }
+    /// "1,234.5 yd³".
+    public func string(_ cubicDrawingUnits: Double, decimals: Int = 1) -> String { number(cubicDrawingUnits, decimals: decimals) + " " + unit.label }
+    /// "1,234.5": the number alone, with thousands separators.
+    public func number(_ cubicDrawingUnits: Double, decimals: Int = 1) -> String { VolumeFormat.grouped(value(cubicDrawingUnits), decimals: decimals) }
+
+    public static func grouped(_ v: Double, decimals: Int) -> String {
+        let plain = String(format: "%.\(decimals)f", abs(v))
+        let parts = plain.split(separator: ".", omittingEmptySubsequences: false)
+        var whole = String(parts[0])
+        var out = ""
+        while whole.count > 3 { out = "," + whole.suffix(3) + out; whole.removeLast(3) }
+        out = whole + out
+        if parts.count > 1 { out += "." + parts[1] }
+        return (v < 0 && Double(plain) != 0 ? "-" : "") + out
+    }
+}
+
+/// How earthwork quantities are priced and weighed: unit costs and unit weights
+/// are per cubic yard (short tons) in foot drawings and per cubic metre (tonnes)
+/// in metric ones, whatever unit volumes are reported in (`reporting`).
 public struct QuantityUnits: Hashable, Sendable {
     public var linear: LinearUnit
-    public init(_ linear: LinearUnit) { self.linear = linear }
+    /// The unit volumes are shown in (the drawing's volume unit).
+    public var reporting: VolumeUnit
+    public init(_ linear: LinearUnit, reporting: VolumeUnit? = nil) { self.linear = linear; self.reporting = reporting ?? .standard(for: linear) }
+
+    /// A volume in drawing units cubed, in the unit volumes are shown in.
+    public func reported(_ v: Double) -> Double { v * reporting.factor(from: linear) }
+    public var reportedLabel: String { reporting.label }
 
     /// Multiplies a volume in drawing units cubed into the reporting unit.
     public var volumeFactor: Double { linear.isMetric ? 1 : 1.0 / 27 }

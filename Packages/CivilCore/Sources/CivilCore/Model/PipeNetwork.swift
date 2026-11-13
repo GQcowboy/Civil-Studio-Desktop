@@ -890,12 +890,18 @@ public struct TakeoffReport: Sendable {
 
     /// Comma-separated text of the report.
     public func csv(unit: LinearUnit) -> String {
-        var s = "Pipes\nType,Service,Material,Size,Runs,Length (\(unit.abbreviation)),Slope length,Cost\n"
-        for l in pipes { s += "\"\(l.type.name)\",\(l.type.service),\(l.type.material),\(l.type.sizeLabel),\(l.runs),\(String(format: "%.2f", l.length)),\(String(format: "%.2f", l.slopeLength)),\(l.cost.map { String(format: "%.2f", $0) } ?? "")\n" }
+        func money(_ v: Double?) -> String { v.map { String(format: "%.2f", $0) } ?? "" }
+        var s = "Pipes\nType,Service,Material,Size,Runs,Length (\(unit.abbreviation)),Slope length (\(unit.abbreviation)),Cost\n"
+        for l in pipes {
+            s += [csvField(l.type.name), csvField(l.type.service), csvField(l.type.material), csvField(l.type.sizeLabel), "\(l.runs)", String(format: "%.2f", l.length), String(format: "%.2f", l.slopeLength), money(l.cost)].joined(separator: ",") + "\n"
+        }
         s += "\nStructures\nType,Category,Count,Cost\n"
         for l in structures {
-            s += "\"\(l.type.name)\",\(l.type.category.rawValue),\(l.count),\(l.cost.map { String(format: "%.2f", $0) } ?? "")\n"
-            for pt in l.parts { s += ",  \(pt.part.name) (\(pt.part.material)),\(pt.count),\(pt.part.stretches ? String(format: "%.2f \(unit.abbreviation) total", pt.totalHeight) : "")\n" }
+            s += [csvField(l.type.name), csvField(l.type.category.rawValue), "\(l.count)", money(l.cost)].joined(separator: ",") + "\n"
+            for pt in l.parts {
+                // A part of the structure above: its name under Type, a stretching part's total height beside it.
+                s += [csvField("  \(pt.part.name) (\(pt.part.material))"), csvField(pt.part.stretches ? String(format: "%.2f \(unit.abbreviation) total", pt.totalHeight) : ""), "\(pt.count)", ""].joined(separator: ",") + "\n"
+            }
         }
         return s
     }

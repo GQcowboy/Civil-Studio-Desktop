@@ -10,6 +10,7 @@ import CivilCore
 ///   civilstudio export-landxml <file.civil> -o out.xml
 ///   civilstudio export-dxf <file.civil> -o out.dxf [--surfaces]
 ///   civilstudio export-dwg <file.civil> -o out.dwg [--surfaces]
+///   civilstudio mcp [--file drawing.civil]     the Agent Connector for an AI client, over stdin/stdout
 ///   civilstudio pointcloud-index <in.las|laz|e57|ply|xyz|pts> [out.copc.laz]
 ///   civilstudio pointcloud-info <file.las|laz>
 ///   civilstudio import-dxf <file.dxf> [-o out.civil]
@@ -220,7 +221,7 @@ case "info":
     for c in project.corridors {
         let q = project.surface(id: c.targetSurfaceID).map { SurfaceQuery(surface: $0) }
         let m = CorridorBuilder.build(c, project: project, targetQuery: q)
-        print(String(format: "Corridor %@: %d sections, %d feature lines, cut %.1f, fill %.1f", c.name, m.sections.count, m.featureLines.count, m.totalCut, m.totalFill))
+        print(String(format: "Corridor %@: %d sections, %d feature lines, cut %@, fill %@", c.name, m.sections.count, m.featureLines.count, project.volumes.string(m.totalCut), project.volumes.string(m.totalFill)))
         for w in m.warnings.prefix(3) { print("  warning: \(w)") }
     }
     for site in project.sites {
@@ -228,7 +229,7 @@ case "info":
         for pc in site.parcels { print(String(format: "  Parcel %@: area %.2f, perimeter %.2f", pc.name, pc.area, pc.perimeter)) }
         for gg in site.gradingGroups {
             let gm = GradingBuilder.build(group: gg, site: site, project: project, targetQueries: { id in project.surface(id: id).map { SurfaceQuery(surface: $0) } })
-            print(String(format: "  Grading group %@: %d gradings, surface %@, cut %.1f, fill %.1f", gg.name, gg.gradings.count, gm.surface == nil ? "no" : "yes", gm.volume?.cut ?? 0, gm.volume?.fill ?? 0))
+            print(String(format: "  Grading group %@: %d gradings, surface %@, cut %@, fill %@", gg.name, gg.gradings.count, gm.surface == nil ? "no" : "yes", project.volumes.string(gm.volume?.cut ?? 0), project.volumes.string(gm.volume?.fill ?? 0)))
         }
     }
     for n in project.pipeNetworks {
@@ -259,6 +260,24 @@ case "export-dxf":
     opts.includeSurfaces = flag("--surfaces")
     do { try DXFWriter.write(project: project, options: opts).write(toFile: output, atomically: true, encoding: .utf8) } catch { fail("Write failed: \(error.localizedDescription)") }
     print("Wrote \(output)")
+
+case "mcp":
+    // mcp: the Agent Connector over standard input and output, for an AI client that starts it as a process.
+    // With no file it passes calls to the drawing open in Civil Studio Desktop; with --file it works on a
+    // drawing on disk (no command line, picture or undo), saving after every change. Nothing but protocol
+    // messages may go to standard output here.
+    if let file = option("--file") {
+        let url = URL(fileURLWithPath: (file as NSString).expandingTildeInPath)
+        var project = Project(name: url.deletingPathExtension().lastPathComponent)
+        if FileManager.default.fileExists(atPath: url.path) {
+            do { project = try ProjectCodec.decode(try Data(contentsOf: url)) } catch { fail("mcp: \(url.lastPathComponent) could not be read: \(error)") }
+        }
+        let host = AgentFileHost(project: project, url: url)
+        let server = MCPServer(name: "civil-studio", version: AgentToolbox.version, instructions: AgentToolbox.instructions, tools: AgentToolbox.tools(host: host))
+        MCPStdio.run { server.handle($0) }
+    } else {
+        MCPBridge.run()
+    }
 
 case "export-dwg":
     // export-dwg <file.civil|.dxf|.dwg> -o out.dwg [--surfaces]: writes an AutoCAD 2000 drawing.

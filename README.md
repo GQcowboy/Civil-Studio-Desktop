@@ -99,6 +99,115 @@ entities (move a parcel, mirror COGO points, offset an alignment, break a
 feature line). Insert ▸ DWG / DXF and Output ▸ Export DWG and Export DXF exchange
 drawings with AutoCAD; `docs/scripts/cad-demo.txt` is a complete command script.
 
+## Agent Connector
+
+An AI agent can work on the drawing that is open: give it a plan sheet as a
+PDF and it places the sheet, reads its text and linework, and builds the
+ground surface and the pipe networks from it, while you watch them appear.
+The connector is a Model Context Protocol server, so anything that speaks MCP
+can use it; it was built for Claude Desktop and Claude Code.
+
+**Turn it on** with Home ▸ Agents ▸ Agent Connector (Civil ▸ Agent Connector…,
+or `AGENTCONNECTOR`). It is off until you do. The panel shows whether it is
+listening, the two ways to point Claude at it (each with a Copy button), and
+a running list of what agents have done:
+
+- **Claude Desktop**: Settings ▸ Developer ▸ Edit Config, add the
+  `civil-studio` server the panel shows, restart Claude.
+- **Claude Code**: `claude mcp add --scope user civil-studio --
+  "/Applications/Civil Studio Desktop.app/Contents/MacOS/CivilStudioDesktop"
+  --agent-bridge`
+
+Both start the app's own binary with `--agent-bridge`: a small bridge that
+passes the client's calls to the running app and the answers back. Then ask
+in plain words, for example: *"Read ~/Jobs/C-2.pdf, place it by its control
+points, and build the existing ground and the storm network from it."*
+
+![Agent Connector](docs/screenshots/agent-connector.png)
+
+**What an agent can do** (27 tools, in `CivilCore/Agent`):
+
+| | |
+|---|---|
+| The drawing | `get_drawing`, `set_unit` (feet or metres, and the volume unit), `list_points`, `delete_objects`, `undo` |
+| Points and surfaces | `add_points`, `add_polylines` (contours at an elevation), `add_breaklines`, `create_surface`, `get_surface`, `sample_surface` |
+| Pipe networks | `list_catalog`, `create_pipe_network`, `add_structures`, `add_pipes`, `get_pipe_network`, `remove_from_network` |
+| PDF sheets | `pdf_info`, `pdf_render`, `pdf_text`, `pdf_linework`, `pdf_crossings`, `place_pdf`, `import_pdf_linework` |
+| Reports | `create_report`: volumes, takeoff, trench, corridor, parcel or alignment, as text, and as a PDF or CSV file when asked |
+| The app itself | `run_command` (the whole command line), `render_plan` (a picture of the plan view) |
+
+**Working from a PDF.** The point of the PDF tools is that numbers are read,
+not guessed from a picture:
+
+- `pdf_text` returns every piece of text with where it is on the page: a
+  table comes out cell by cell, a rotated label with its angle. With `marks`
+  it also gives the symbol each piece sits beside, because a spot elevation
+  is at its cross and a structure at its symbol, not at the lettering.
+- `pdf_linework` reads the vector lines a CAD plot is made of and sorts them
+  by colour, width and dash, which is how contours, pipes and property lines
+  are told apart; `pdf_crossings` lists the lines a cut across the page
+  crosses, in order, with the number written on each, which is how the
+  unlabelled contours between two index contours get their elevations.
+- `place_pdf` ties two points on the page to two points in the drawing
+  (control points or grid ticks with coordinates, or the sheet's scale); the
+  same placement Insert ▸ PDF makes. After it everything is reported in
+  drawing coordinates.
+- `import_pdf_linework` draws chosen lines in the drawing without the agent
+  retyping their coordinates. For contours it takes each line's elevation
+  from the label written on it (a whole number on the line, or in the gap
+  the line is broken for; a spot elevation beside the line is not a label),
+  carries it to the pieces the line is broken into, and lists any line left
+  without one.
+- `get_pipe_network` reports what looks wrong (a pipe running uphill, too
+  little cover, an end on no structure, a pipe coming in below the one going
+  out, a rim off the ground), and `sample_surface` and `render_plan` let the
+  agent compare its work with the sheet.
+
+**What to expect.** A vector PDF with real text (most CAD plots) can be read
+exactly: tables, labels, spot elevations, linework. A scan has neither text
+nor lines, and the tools say so; the agent then reads the picture
+(`pdf_render`, zooming in), and positions taken from a picture are
+approximate. Of ten plan PDFs tried on the development Mac, six had vectors
+or text and four were scans. Lettering plotted as lines (no text to read)
+and index-only contour labels need the agent's judgment. Treat what an agent
+builds as a draft for an engineer to check.
+
+**Safety.** The connector listens on this Mac only (127.0.0.1), refuses any
+caller that does not send its token and any request from a web page, and
+keeps the token in a file only you can read
+(`~/Library/Application Support/Civil Studio Desktop/agent-connector.json`),
+which is where the bridge finds it. Every change an agent makes is one step
+in Edit ▸ Undo and is echoed on the command line (`Agent ▸ add_pipes: …`).
+A command that would open a dialog waits for you; the agent is told after
+three minutes that the app is waiting.
+
+Without the app, `civilstudio mcp --file drawing.civil` serves the same
+tools on a drawing on disk (no command line, picture or undo).
+
+**Trying it without Claude.** `docs/scripts/make-sample-plan.swift` draws a
+sample grading and drainage plan (1 ft contours with index labels, spot
+elevations, control points, a storm network with structure and pipe tables),
+and `docs/scripts/agent-connector-demo.py plan.pdf` does through the
+connector what an agent does with it, step by step, then checks the result:
+the surface it builds agrees with the plan's rim elevations within 0.02 ft,
+and the pipes' lengths and slopes match the pipe table.
+
+![The sample sheet](docs/screenshots/agent-connector-sample-sheet.png)
+![Built from it, over the sheet](docs/screenshots/agent-connector-plan.png)
+
+Headless: `CIVILSTUDIO_AGENT=1` turns the connector on for one run without
+touching the saved setting, `CIVILSTUDIO_AGENT_INFO=<file>` says where that
+run writes its port and token (never the app's own file), and
+`CIVILSTUDIO_AGENT_PORT` picks the port; `CIVILSTUDIO_SNAPSHOT_SHEET=agentConnector`
+captures the panel.
+
+`AgentConnectorTests` covers the protocol, every design tool, the pipe
+checks, and the PDF tools on a sheet drawn by the test. Not yet done: a run
+driven by Claude itself on a real job (the tools were exercised by the demo
+script and by hand, through the same server and bridge Claude would use);
+profiles, alignments and corridors as typed tools (an agent reaches them
+through `run_command`); an agent panel inside the app.
+
 ## DWG import
 
 AutoCAD drawings are read natively, with no converter and no third-party
@@ -335,7 +444,8 @@ volumes, pipe runs and structures and the entity/layer counts. `export-dxf <in>
 -o out.dxf [--surfaces]` and `import-dxf <in.dxf> [-o out.civil]` convert
 to and from DXF, and `export-dwg <in> -o out.dwg [--surfaces]` and `import-dwg`
 to and from DWG (`dwg-info`, `dwg-read`, `dwg-check` and `dwg-compare` inspect
-drawings); `import-ifc <in.ifc> [-o out]` and `export-ifc <in> -o out.ifc [--position drawing|map|local] [--units drawing|metres]`
+drawings); `mcp [--file drawing.civil]` is the Agent Connector over standard input and
+output; `import-ifc <in.ifc> [-o out]` and `export-ifc <in> -o out.ifc [--position drawing|map|local] [--units drawing|metres]`
 do the same for pipe networks.
 
 ## Surfaces, survey points and the Design and Survey tabs
@@ -966,11 +1076,14 @@ quantities from the template: at every run vertex and section interval the
 template section is cut against the ground surface (the network's reference
 surface, else the first surface) and the end areas are integrated by average
 end area between stations, skipping the structure boxes; the pipe's own
-volume is subtracted from the pipe zone. Volumes are reported in **cubic
-yards** (foot drawings) or cubic metres: per run (bedding, pipe zone,
+volume is subtracted from the pipe zone. Volumes are reported in the
+drawing's volume unit (**cubic yards** in a foot drawing unless changed, see
+*Volume units and report PDFs*): per run (bedding, pipe zone,
 backfill, excavation), per structure (box area, depth, bedding, backfill,
 excavation) and totals by material with the unit weight, the **weight in
-tons** and the cost, with CSV copy/save and a Build Surfaces button.
+tons** and the cost, with CSV copy/save, Save PDF… and a Build Surfaces
+button. Unit weights and unit costs stay per cubic yard (per cubic metre in a
+metric drawing) whatever unit volumes are shown in.
 
 The **Reports** ribbon tab now holds every report: Takeoff and Trench
 Materials, Volumes Dashboard and Compute Materials, Alignment Report and
@@ -980,6 +1093,88 @@ Reports menu lists the same items. Verified headlessly with
 `docs/scripts/stakeout-trench-demo.txt` (`docs/screenshots/stakeout-plan.png`,
 `stakeout-sheet.png`, `stakeout-report.png`, `trench-template-sheet.png`,
 `trench-surfaces-3d.png`, `trench-materials-report.png`).
+
+## Showing and hiding objects
+
+Every larger object has an **eye** beside it in the Prospector: surfaces,
+alignments, corridors, pipe networks, blocks, external references, PDF
+underlays and point clouds. Click it and the object is switched off: it
+stays in the drawing and keeps working (a hidden ground still gives pipes
+their cover, profiles and volumes still use it), but it is not drawn in the
+plan view, the 3D view or on plan sheets, cannot be picked or snapped to,
+and is left out of quick profiles. Click again and it is back. The eye on a
+collection's heading (Surfaces, Blocks…) switches everything in it off, or
+everything back on when all of it is off; the same Hide / Show is in each
+object's right-click menu. A hidden block hides every reference to it in
+model space; a hidden pipe network hides its pipes and structures.
+
+![Eyes in the Prospector](docs/screenshots/prospector-eyes.png)
+
+What is hidden is **saved with the drawing** (`hidden` in the `.civil`
+file, a list of object ids) and each change is one step in Edit ▸ Undo.
+This is separate from Hide Objects / Isolate (Modify tab), which hide
+picked objects until End Object Isolation and are not saved, and from
+unloading a reference or point cloud, which drops it from memory.
+
+`OBJECTOFF` and `OBJECTON` do the same by name on the command line: a name
+(`FG`), a kind (`surfaces`, `blocks`, `pdfs`, `references`, `point clouds`,
+`alignments`, `corridors`, `networks`) or `*` for everything, which is how a
+script or an agent (`run_command`) switches things; `get_drawing` lists
+what is hidden. `docs/scripts/object-visibility-demo.txt` is the headless
+check (`CIVILSTUDIO_SNAPSHOT_EXPAND=1` opens Surfaces and Pipe Networks in
+the Prospector for a capture). Not done: eyes for sites, parcels, point
+groups and the derived corridor and grading surfaces; a block nested inside
+another block is not hidden when its definition is switched off; a hidden
+object is still written by DXF, DWG, IFC and LandXML export.
+
+## Volume units and report PDFs
+
+**One volume unit for the whole drawing.** Toolspace ▸ Settings ▸ Drawing
+Settings ▸ **Volume units** (or `VOLUMEUNITS`: cubic **Y**ards, cubic
+**F**eet, cubic **M**etres) sets the unit every volume is shown in: the
+Volumes Dashboard, Compute Materials and the corridor and grading earthwork
+in the Properties panel, Trench Materials, the messages on the command line,
+`civilstudio info`, every report, and what an agent is told. A foot drawing
+starts in **cubic yards** and a metric one in cubic metres; the choice is
+saved with the drawing (`volumeUnitChoice` in the `.civil` file, absent
+until something other than the usual unit is picked, so a drawing that
+changes between feet and metres keeps following its linear unit). Before
+this the Volumes Dashboard and the corridor reports showed the drawing's
+units cubed (cubic feet in a foot drawing) while Trench Materials showed
+cubic yards.
+
+![Volumes Dashboard](docs/screenshots/volumes-dashboard.png)
+
+**Every report saves as a PDF.** Volumes Dashboard, Compute Materials,
+Takeoff, Trench Materials, Alignment Report, Parcel Report, Stakeout Report
+and the FF/FL report each have **Save PDF…** beside Copy as CSV and Save
+CSV… (the Volumes Dashboard, Compute Materials, Alignment and Parcel reports
+had no export at all before). The PDF is a letter page with the report's
+title, what it is about, its facts and tables and notes, and a footer with
+the drawing, the date and the page number; a long table runs onto more
+pages with its column names repeated, and a table too wide to read upright
+turns the page on its side.
+
+![A report as a PDF](docs/screenshots/report-pdf-trench.png)
+
+Underneath, every report is one `ReportDocument` (`CivilCore/Reports`: a
+title, facts, tables, notes) that can be shown, written as text or CSV, or
+printed by `ReportPDF` (CoreText, no AppKit, so the CLI and the agent tools
+print the same page the app does). The takeoff and trench CSV now quote
+cells that hold an inch mark or a comma (`"12"" Storm RCP"`), which used to
+split a column.
+
+**For agents**: `create_report` returns a report as text and, when the user
+asks for a file, saves the PDF (and CSV) at a path or beside the drawing
+(`"pdf": "auto"`); `set_unit` takes `volume_unit`, and `get_drawing` says
+which unit is in force. `docs/scripts/reports-demo.py` builds a small job
+through the tools and makes the volumes, takeoff and trench PDFs
+(`docs/screenshots/report-pdf-volumes.png`, `report-pdf-trench.png`).
+`ReportTests` covers the unit conversions and the default, the saved choice,
+the report model and its CSV round trip, the PDF's pages, and the agent
+tool. Not done: an app-wide default volume unit for new drawings (each
+drawing starts from its linear unit), and report PDFs carry no company name
+or logo.
 
 ## Plan sheets and PDF export
 
@@ -1184,7 +1379,7 @@ would load it, and never save one).
 Set `CIVILSTUDIO_SNAPSHOT=/path/out.png` (and optionally
 `CIVILSTUDIO_SNAPSHOT_SELECT=alignment|surface|point|corridor|assembly|parcel|featureline|grading|network|pipe|structure|entity|entities|insert|block|xref|pdf|pointcloud`,
 `CIVILSTUDIO_SNAPSHOT_LAYOUT=plan|planAndModel|model`, `CIVILSTUDIO_SNAPSHOT_TAB=home|view|…`,
-`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings|pipeRunElevations|pipeCatalog|structureCatalog|takeoff|createSurface|createPointGroup|descriptionKeys|setLocation|stakeout|stakeoutReport|trenchTemplate|trenchMaterials` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_TOOLSPACE=settings`, `CIVILSTUDIO_SNAPSHOT_IMPORT=file.xml|.dxf|.ifc`, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
+`CIVILSTUDIO_SNAPSHOT_SIZE=1680x1050`, `CIVILSTUDIO_SNAPSHOT_SHEET=elevationEditor|superlinesFromObjects|layerProperties|draftingSettings|pipeRunElevations|pipeCatalog|structureCatalog|takeoff|volumes|createSurface|createPointGroup|descriptionKeys|setLocation|stakeout|stakeoutReport|trenchTemplate|trenchMaterials` to capture a sheet, `CIVILSTUDIO_SNAPSHOT_TOOLSPACE=settings`, `CIVILSTUDIO_SNAPSHOT_IMPORT=file.xml|.dxf|.ifc`, `CIVILSTUDIO_SNAPSHOT_THEME=light|dark`) when launching the app binary with a
 document path; it renders the window (compositing the SceneKit view) to the
 PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
 first (one entry per line, blank line = Return, `@pick x,y` picks an object,

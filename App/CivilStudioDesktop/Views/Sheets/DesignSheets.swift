@@ -304,6 +304,11 @@ struct CorridorVolumesSheet: View {
         let m = document.corridorModel(corridorID)
         let f = StationFormatter(unit: document.project.linearUnit)
         let unit = document.project.linearUnit.abbreviation
+        let v = document.project.volumes
+        let report: () -> ReportDocument? = {
+            guard let c, let m else { return nil }
+            return .corridorVolumes(name: c.name, target: document.surface(c.targetSurfaceID)?.name, model: m, project: document.project)
+        }
         VStack(alignment: .leading, spacing: 12) {
             Text("Earthwork Volumes — \(c?.name ?? "")").font(.title3).fontWeight(.semibold)
             Text("Average end area between the corridor Datum links and \(document.surface(c?.targetSurfaceID)?.name ?? "no target surface"). Cut where existing ground is above the datum.").font(.caption).foregroundStyle(.secondary)
@@ -311,27 +316,27 @@ struct CorridorVolumesSheet: View {
                 ScrollView {
                     Grid(alignment: .trailing, horizontalSpacing: 14, verticalSpacing: 2) {
                         GridRow {
-                            Text("Station"); Text("Cut area"); Text("Fill area"); Text("Cut vol"); Text("Fill vol"); Text("Cum. cut"); Text("Cum. fill")
+                            Text("Station"); Text("Cut area (\(unit)²)"); Text("Fill area (\(unit)²)"); Text("Cut (\(v.label))"); Text("Fill (\(v.label))"); Text("Cum. cut (\(v.label))"); Text("Cum. fill (\(v.label))")
                         }.font(.caption).foregroundStyle(.secondary)
                         ForEach(Array(m.volumes.enumerated()), id: \.offset) { _, r in
                             GridRow {
                                 Text(f.string(for: r.station))
                                 Text(String(format: "%.2f", r.cutArea)); Text(String(format: "%.2f", r.fillArea))
-                                Text(String(format: "%.1f", r.cutVolume)); Text(String(format: "%.1f", r.fillVolume))
-                                Text(String(format: "%.1f", r.cumulativeCut)); Text(String(format: "%.1f", r.cumulativeFill))
+                                Text(v.number(r.cutVolume)); Text(v.number(r.fillVolume))
+                                Text(v.number(r.cumulativeCut)); Text(v.number(r.cumulativeFill))
                             }
                         }
                     }.font(.system(size: 11, design: .monospaced))
                 }.frame(minHeight: 200, maxHeight: 360)
                 Grid(alignment: .leading, horizontalSpacing: 16) {
-                    GridRow { Text("Total cut").foregroundStyle(.secondary); Text(String(format: "%.1f %@³", m.totalCut, unit)) }
-                    GridRow { Text("Total fill").foregroundStyle(.secondary); Text(String(format: "%.1f %@³", m.totalFill, unit)) }
-                    GridRow { Text("Net").foregroundStyle(.secondary); Text(String(format: "%.1f %@³ (%@)", abs(m.totalFill - m.totalCut), unit, m.totalFill >= m.totalCut ? "fill" : "cut")) }
+                    GridRow { Text("Total cut").foregroundStyle(.secondary); Text(v.string(m.totalCut)) }
+                    GridRow { Text("Total fill").foregroundStyle(.secondary); Text(v.string(m.totalFill)) }
+                    GridRow { Text("Net").foregroundStyle(.secondary); Text(v.string(abs(m.totalFill - m.totalCut)) + (m.totalFill >= m.totalCut ? " (fill)" : " (cut)")) }
                 }.font(.system(.body, design: .monospaced))
             }
-            HStack { Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }
+            HStack { ReportButtons(document: document, report: report); Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }
         }
-        .padding(20).frame(minWidth: 640)
+        .padding(20).frame(minWidth: 760)
     }
 }
 
@@ -366,7 +371,7 @@ struct ParcelReportSheet: View {
                     }.font(.system(size: 11, design: .monospaced))
                 }.frame(minHeight: 120, maxHeight: 300)
             }
-            HStack { Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }
+            HStack { ReportButtons(document: document, report: { parcel.map { .parcel($0, project: document.project) } }); Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }
         }
         .padding(20).frame(minWidth: 620)
     }

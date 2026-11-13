@@ -174,7 +174,14 @@ struct VolumesSheet: View {
     @State private var baseID: UUID?
     @State private var compID: UUID?
     @State private var result: VolumeResult?
+    /// The surfaces the result on screen was computed from (the pickers may have moved on since).
+    @State private var computed: (base: TinSurface, comparison: TinSurface)?
     @Environment(\.dismiss) private var dismiss
+
+    private var report: ReportDocument? {
+        guard let r = result, let c = computed else { return nil }
+        return .volumes(base: c.base, comparison: c.comparison, result: r, project: document.project)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -190,29 +197,33 @@ struct VolumesSheet: View {
                 }
             }
             .formStyle(.columns)
-            Button("Compute") {
-                if let b = document.surface(baseID), let c = document.surface(compID) {
-                    result = VolumeCalculator.gridVolume(base: b, comparison: c)
-                }
-            }.disabled(baseID == nil || compID == nil || baseID == compID)
+            Button("Compute") { compute() }.disabled(baseID == nil || compID == nil || baseID == compID)
             if let r = result {
                 let unit = document.project.linearUnit.abbreviation
+                let v = document.project.volumes
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
-                    GridRow { Text("Cut").foregroundStyle(.secondary); Text(String(format: "%.2f %@³", r.cut, unit)) }
-                    GridRow { Text("Fill").foregroundStyle(.secondary); Text(String(format: "%.2f %@³", r.fill, unit)) }
-                    GridRow { Text("Net").foregroundStyle(.secondary); Text(String(format: "%.2f %@³ (%@)", abs(r.net), unit, r.net >= 0 ? "fill" : "cut")) }
-                    GridRow { Text("Sampled area").foregroundStyle(.secondary); Text(String(format: "%.2f %@²", r.sampledArea, unit)) }
+                    GridRow { Text("Cut").foregroundStyle(.secondary); Text(v.string(r.cut)) }
+                    GridRow { Text("Fill").foregroundStyle(.secondary); Text(v.string(r.fill)) }
+                    GridRow { Text("Net").foregroundStyle(.secondary); Text(v.string(abs(r.net)) + (r.net >= 0 ? " (fill)" : " (cut)")) }
+                    GridRow { Text("Sampled area").foregroundStyle(.secondary); Text("\(VolumeFormat.grouped(r.sampledArea, decimals: 1)) \(unit)²") }
                     GridRow { Text("Grid cell").foregroundStyle(.secondary); Text(String(format: "%.3f %@", r.cellSize, unit)) }
                 }.font(.system(.body, design: .monospaced))
             }
-            Text("Grid-based volume between the two surfaces over their common extent (comparison above base = fill). Corridor Top/Datum and grading surfaces are listed with the drawing surfaces.").font(.caption).foregroundStyle(.secondary)
-            HStack { Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }
+            Text("Grid-based volume between the two surfaces over their common extent (comparison above base = fill), in the drawing's volume unit (Toolspace ▸ Settings ▸ Volume units). Corridor Top/Datum and grading surfaces are listed with the drawing surfaces.").font(.caption).foregroundStyle(.secondary)
+            HStack { ReportButtons(document: document, report: { report }); Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }
         }
-        .padding(20).frame(minWidth: 440)
+        .padding(20).frame(minWidth: 520)
         .onAppear {
             baseID = document.project.surfaces.first?.id
             compID = document.allSurfaces.dropFirst().first?.id
+            if ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT"] != nil { compute() }      // a headless capture shows a result
         }
+    }
+
+    private func compute() {
+        guard baseID != compID, let b = document.surface(baseID), let c = document.surface(compID) else { return }
+        result = VolumeCalculator.gridVolume(base: b, comparison: c)
+        computed = result == nil ? nil : (b, c)
     }
 }
 
@@ -357,7 +368,10 @@ struct AlignmentPropertiesSheet: View {
                 .frame(height: 220)
                 Text("Geometry points: " + g.geometryPoints().map { "\($0.label) \(f.string(for: $0.station))" }.joined(separator: "   ")).font(.caption).foregroundStyle(.secondary)
             } else { Text("Alignment not found") }
-            HStack { Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.cancelAction) }
+            HStack {
+                ReportButtons(document: document, report: { document.alignment(alignmentID).map { .alignment(name: $0.name, geometry: document.cache.geometry(for: $0), project: document.project) } })
+                Spacer(); Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
         }
         .padding(20).frame(minWidth: 640)
     }

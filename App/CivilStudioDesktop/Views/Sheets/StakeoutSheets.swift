@@ -195,6 +195,7 @@ struct StakeoutReportSheet: View {
             HStack {
                 Button("Copy as CSV") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(csv(r, f: f, unit: unit), forType: .string) }.disabled(r.isEmpty)
                 Button("Save CSV…") { saveCSV(csv(r, f: f, unit: unit)) }.disabled(r.isEmpty)
+                ReportPDFButton(document: document, report: { r.isEmpty ? nil : ReportDocument(csv: csv(r, f: f, unit: unit), title: "Stakeout Report", subtitle: set?.name ?? "", drawing: document.project.name) })
                 Button("Delete Record") { if let s = set { commands.deleteStakeoutSet(s.id); setID = nil } }.disabled(set == nil).help("Removes the report entry; the points stay in the drawing")
                 Spacer()
                 Button("Close") { dismiss() }.keyboardShortcut(.defaultAction)

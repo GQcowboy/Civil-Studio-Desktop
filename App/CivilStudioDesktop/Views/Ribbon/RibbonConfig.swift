@@ -126,12 +126,13 @@ extension RibbonConfig {
 enum RibbonCatalog {
     /// The default layout's version: raised each time items join it, with those items listed in `additions`
     /// so that a saved layout made before then receives them once (and keeps them out if they are then removed).
-    static let layoutVersion = 5
+    static let layoutVersion = 6
     static let additions: [Int: [String]] = [
         2: ["cmd.TITLEBLOCK", "ctl.output.add-to-sheet"],
         3: ["cmd.POINTDISPLAY"],
         4: ["cmd.POINTCLOUDEXTRACT", "cmd.FLOORFLATNESS"],
         5: ["app.exportDWG"],
+        6: ["cmd.AGENTCONNECTOR"],
     ]
 
     static let byID: [String: RibbonItemDef] = Dictionary((builtInButtons + builtInControls).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -183,7 +184,8 @@ final class RibbonStore: ObservableObject {
             config = c
             addedAtLaunch = added.compactMap { RibbonCatalog.def($0)?.title }
             // A headless capture shows the result but leaves the preferences as they are.
-            if saved < RibbonCatalog.layoutVersion, ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT"] == nil {
+            let headless = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT"] != nil || ProcessInfo.processInfo.environment["CIVILSTUDIO_AGENT"] != nil
+            if saved < RibbonCatalog.layoutVersion, !headless {
                 if !added.isEmpty, let out = try? JSONEncoder().encode(c) { d.set(out, forKey: RibbonStore.key) }
                 d.set(RibbonCatalog.layoutVersion, forKey: RibbonStore.versionKey)
             }
