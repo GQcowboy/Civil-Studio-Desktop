@@ -40,8 +40,8 @@ struct AttachXrefSheet: View {
                 LabeledContent("File", value: url.path)
                 if let s = summary {
                     LabeledContent("Contents", value: "\(s.entities) entities, \(s.blocks) blocks, \(s.points) points, \(s.surfaces) surfaces, \(s.alignments) alignments, \(s.pipeNetworks) pipe networks · \(s.linearUnit.rawValue)" + (s.linearUnit != document.project.linearUnit ? " (converted to \(document.project.linearUnit.rawValue))" : ""))
-                } else if url.pathExtension.lowercased() == "dxf" {
-                    LabeledContent("Contents", value: "DXF: entities, blocks and layers are referenced")
+                } else if CADFileReader.isCAD(url) {
+                    LabeledContent("Contents", value: "\(url.pathExtension.uppercased()): entities, blocks and layers are referenced")
                 }
                 TextField("Reference name", text: $name)
                 Picker("Reference type", selection: $kind) { ForEach(ExternalReference.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
@@ -67,7 +67,7 @@ struct AttachXrefSheet: View {
         .frame(width: 620)
         .onAppear {
             name = url.deletingPathExtension().lastPathComponent
-            if url.pathExtension.lowercased() != "dxf", let d = try? Data(contentsOf: url) { summary = try? ProjectCodec.summary(of: d) }
+            if !CADFileReader.isCAD(url), let d = try? Data(contentsOf: url) { summary = try? ProjectCodec.summary(of: d) }
             if relativePath == nil { relative = false }
         }
     }
@@ -120,7 +120,7 @@ struct XrefManagerSheet: View {
                 TableColumn("Found at") { x in Text(cache.resolved(x).url?.path ?? "—").foregroundStyle(.secondary) }
             }
             .frame(minHeight: 200)
-            if p.xrefs.isEmpty { Text("No external references. Attach… adds a .civil, .civilstudio or .dxf drawing that stays linked to its file.").font(.caption).foregroundStyle(.secondary) }
+            if p.xrefs.isEmpty { Text("No external references. Attach… adds a .civil, .civilstudio, .dwg or .dxf drawing that stays linked to its file.").font(.caption).foregroundStyle(.secondary) }
             if let x = current {
                 let r = cache.resolved(x)
                 HStack {

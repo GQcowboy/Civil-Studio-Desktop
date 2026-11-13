@@ -9,9 +9,12 @@ import CivilCore
 ///   civilstudio info <file.civil|file.xml>
 ///   civilstudio export-landxml <file.civil> -o out.xml
 ///   civilstudio export-dxf <file.civil> -o out.dxf [--surfaces]
+///   civilstudio export-dwg <file.civil> -o out.dwg [--surfaces]
 ///   civilstudio pointcloud-index <in.las|laz|e57|ply|xyz|pts> [out.copc.laz]
 ///   civilstudio pointcloud-info <file.las|laz>
 ///   civilstudio import-dxf <file.dxf> [-o out.civil]
+///   civilstudio import-dwg <file.dwg> [-o out.civil]     (AutoCAD 2000, 2004, 2010, 2013, 2018)
+///   civilstudio dwg-info <file.dwg>                      (version, sections, object counts)
 ///   civilstudio build-sample <file.civil> -o out.civil
 ///       adds an assembly, corridor, parcels, graded pad and pipe network to a
 ///       drawing that already has a surface and an alignment (demo/verification)
@@ -22,7 +25,7 @@ func fail(_ msg: String) -> Never {
 }
 
 var args = Array(CommandLine.arguments.dropFirst())
-guard let command = args.first else { fail("usage: civilstudio import|info|convert|export-landxml|export-dxf|import-dxf|import-ifc|export-ifc|pointcloud-index|pointcloud-info|build-sample …") }
+guard let command = args.first else { fail("usage: civilstudio import|info|convert|export-landxml|export-dxf|export-dwg|import-dxf|import-ifc|export-ifc|pointcloud-index|pointcloud-info|build-sample …") }
 args.removeFirst()
 
 func option(_ name: String) -> String? {
@@ -69,9 +72,9 @@ func load(into project: inout Project, url: URL) {
             project.add(network: n)
             print("\(url.lastPathComponent) (\(r.schema)): \(r.pipeSegments) pipe segments → \(n.runs.count) runs, \(r.structures) structures, \(r.network.pendingPipeTypes.count) pipe types, \(r.network.pendingStructureTypes.count) structure types" + (r.skipped.isEmpty ? "" : "; skipped \(r.skipped.count)") + (r.warnings.isEmpty ? "" : "\n  " + r.warnings.joined(separator: "\n  ")))
         } catch { fail("IFC read failed: \(error)") }
-    } else if ext == "dxf" {
+    } else if ext == "dxf" || ext == "dwg" {
         do {
-            let r = try DXFReader.read(url: url)
+            let r = try CADFileReader.read(url: url)
             if let u = r.unit, project.bounds == nil { project.setLinearUnit(u) }
             for l in r.layers where project.layer(named: l.name) == nil { project.layers.append(l) }
             for var b in r.blocks { if project.block(named: b.name) != nil { b.name = project.uniqueBlockName(b.name) }; project.blocks.append(b) }
@@ -182,7 +185,7 @@ case "info":
         print("External references: \(project.xrefs.count)")
         let host = URL(fileURLWithPath: path)
         let loader: XrefResolver.Loader = { u in
-            if u.pathExtension.lowercased() == "dxf" { let d = try DXFReader.read(url: u); var q = Project(name: u.lastPathComponent, linearUnit: d.unit ?? .meter); q.layers = d.layers; q.blocks = d.blocks; q.entities = d.entities; return q }
+            if CADFileReader.isCAD(u) { return try CADFileReader.project(url: u) }
             return try ProjectCodec.decode(Data(contentsOf: u))
         }
         for x in project.xrefs {
@@ -257,8 +260,18 @@ case "export-dxf":
     do { try DXFWriter.write(project: project, options: opts).write(toFile: output, atomically: true, encoding: .utf8) } catch { fail("Write failed: \(error.localizedDescription)") }
     print("Wrote \(output)")
 
-case "import-dxf":
-    guard let input = args.first else { fail("usage: civilstudio import-dxf <file.dxf> [-o out.civil]") }
+case "export-dwg":
+    // export-dwg <file.civil|.dxf|.dwg> -o out.dwg [--surfaces]: writes an AutoCAD 2000 drawing.
+    guard let input = args.first, let output = option("-o") else { fail("usage: civilstudio export-dwg <file.civil> -o out.dwg [--surfaces]") }
+    var project = Project()
+    load(into: &project, url: URL(fileURLWithPath: input))
+    var opts = DWGWriter.Options()
+    opts.includeSurfaces = flag("--surfaces")
+    do { try DWGWriter.write(project: project, options: opts).write(to: URL(fileURLWithPath: output)) } catch { fail("Write failed: \(error.localizedDescription)") }
+    print("Wrote \(output)")
+
+case "import-dxf", "import-dwg":
+    guard let input = args.first else { fail("usage: civilstudio import-dwg <file.dwg|file.dxf> [-o out.civil]") }
     var project = Project(name: URL(fileURLWithPath: input).deletingPathExtension().lastPathComponent)
     load(into: &project, url: URL(fileURLWithPath: input))
     if let output = option("-o") {
@@ -294,6 +307,122 @@ case "export-ifc":
     load(into: &project, url: URL(fileURLWithPath: input))
     do { try IFCWriter.write(project: project, options: ifcOptions).write(to: URL(fileURLWithPath: output), atomically: true, encoding: .utf8) } catch { fail("Write failed: \(error.localizedDescription)") }
     print("Wrote \(output): \(project.pipeNetworks.reduce(0) { $0 + $1.runs.count }) pipe runs, \(project.pipeNetworks.reduce(0) { $0 + $1.structures.count }) structures; \(ifcOptions.position.rawValue.lowercased()), in \(ifcOptions.fileUnit(for: project.linearUnit).abbreviation)")
+
+case "dwg-info":
+    // dwg-info <file.dwg>: the DWG version, its sections and how many objects of each kind it holds.
+    guard let first = args.first else { fail("dwg-info: missing file") }
+    do {
+        let data = try Data(contentsOf: URL(fileURLWithPath: first))
+        let c = try DWGContainer(data: data)
+        print("\(URL(fileURLWithPath: first).lastPathComponent): AutoCAD \(c.version.release) (\(c.version.rawValue)), \(c.objectMap.count) objects")
+        for s in c.sections { print("  \(s.name): \(s.size) bytes") }
+        let counts = DWGReader.objectCounts(c)
+        for (name, n) in counts.sorted(by: { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }) { print(String(format: "  %7d  %@", n, name)) }
+    } catch { fail("dwg-info: \(error)") }
+
+case "dwg-handles":
+    // dwg-handles <file.dwg>: every object's handle (hex) and type, for checking against a DXF's handles.
+    guard let first = args.first else { fail("dwg-handles: missing file") }
+    do {
+        let c = try DWGContainer(data: try Data(contentsOf: URL(fileURLWithPath: first)))
+        if flag("--audit") { for line in DWGReader.audit(c) { print(line) } }
+        else { for (handle, name) in DWGReader.objectTypes(c) { print(String(handle, radix: 16, uppercase: true), name) } }
+    } catch { fail("dwg-handles: \(error)") }
+
+case "dwg-check":
+    // dwg-check <file.dwg>: checks an AutoCAD 2000 drawing against what the DWG writer assumes.
+    guard let first = args.first else { fail("dwg-check: missing file") }
+    do {
+        let data = try Data(contentsOf: URL(fileURLWithPath: first))
+        if let n = option("--dump").flatMap({ Int($0) }) { for line in DWGInspector.dump(data, objects: n) { print(line) } }
+        else if DWGContainer.version(of: data) == .r2000 { for line in DWGInspector.check(data) { print(line) } }
+        else { for line in DWGInspector.checkBodies(data) { print(line) } }
+    } catch { fail("dwg-check: \(error)") }
+
+case "dwg-compare":
+    // dwg-compare <a> <b>: compares two drawings as the import reads them, entity by entity (to check a re-saved DWG).
+    guard args.count >= 2 else { fail("usage: civilstudio dwg-compare <first.dwg|.dxf> <second.dwg|.dxf>") }
+    do {
+        let a = try CADFileReader.project(url: URL(fileURLWithPath: args[0])), b = try CADFileReader.project(url: URL(fileURLWithPath: args[1]))
+        /// Geometry with block ids replaced by block names, so two imports can be compared.
+        /// Numbers to 12 significant figures: angles go through degrees on the way in, which moves their last digit.
+        let number = try NSRegularExpression(pattern: "-?[0-9]+\\.[0-9]+(e[-+]?[0-9]+)?")
+        func rounded(_ s: String) -> String {
+            var out = s
+            for m in number.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed() {
+                guard let r = Range(m.range, in: out), let v = Double(out[r]) else { continue }
+                out.replaceSubrange(r, with: v == 0 ? "0" : String(format: "%.12g", v))   // and no telling -0 from 0
+            }
+            return out
+        }
+        func key(_ e: DrawingEntity, _ p: Project) -> String {
+            if case .insert(let id, let placement, let values) = e.geometry { return rounded("insert \(DWGWriter.name(p.block(id: id)?.name ?? "?")) \(placement) \(values.sorted { $0.tag < $1.tag })") }
+            return rounded("\(e.geometry)")
+        }
+        func layer(_ e: DrawingEntity) -> String { DWGWriter.name(e.layer).lowercased() }
+        func same(_ x: [DrawingEntity], _ px: Project, _ y: [DrawingEntity], _ py: Project) -> Int {
+            zip(x, y).filter { key($0, px) == key($1, py) && layer($0) == layer($1) && $0.color == $1.color && $0.elevation == $1.elevation }.count
+        }
+        print("model space: \(a.entities.count) and \(b.entities.count) entities, \(same(a.entities, a, b.entities, b)) identical in order")
+        if flag("--show") {
+            var shown = 0
+            func show(_ x: [DrawingEntity], _ y: [DrawingEntity], _ place: String) {
+                for (e, f) in zip(x, y) where shown < 6 {
+                    if key(e, a) == key(f, b) && layer(e) == layer(f) && e.color == f.color && e.elevation == f.elevation { continue }
+                    shown += 1
+                    print("  \(place): \(e.typeName) layer \(e.layer)|\(f.layer) colour \(String(describing: e.color))|\(String(describing: f.color)) z \(e.elevation)|\(f.elevation)\n    \(key(e, a).prefix(260))\n    \(key(f, b).prefix(260))")
+                }
+            }
+            show(a.entities, b.entities, "model")
+            let other = Dictionary(b.blocks.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { x, _ in x })
+            for block in a.blocks { if let o = other[DWGWriter.name(block.name).lowercased()] { show(block.entities, o.entities, "block") } }
+        }
+        print("layers: \(a.layers.count) and \(b.layers.count); only in the first: \(Set(a.layers.map { DWGWriter.name($0.name).lowercased() }).subtracting(b.layers.map { $0.name.lowercased() }).sorted().prefix(5))")
+        let blocksB = Dictionary(b.blocks.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { x, _ in x })
+        func named(_ block: BlockDefinition) -> BlockDefinition? { blocksB[DWGWriter.name(block.name).lowercased()] }
+        var identical = 0, missing: [String] = [], different: [String] = []
+        for block in a.blocks {
+            guard let other = named(block) else { missing.append(block.name); continue }
+            if block.entities.count == other.entities.count, same(block.entities, a, other.entities, b) == block.entities.count, block.basePoint == other.basePoint, block.attributes.map(\.tag) == other.attributes.map(\.tag) { identical += 1 }
+            else { different.append("\(block.name) (\(block.entities.count) and \(other.entities.count), \(same(block.entities, a, other.entities, b)) identical)") }
+        }
+        if let like = option("--blocks") {
+            for (label, p) in [("first", a), ("second", b)] {
+                for block in p.blocks where block.name.lowercased().contains(like.lowercased()) { print("  \(label): \"\(block.name)\" \(block.entities.count) entities, base \(block.basePoint.x), \(block.basePoint.y)") }
+            }
+        }
+        print("blocks: \(a.blocks.count) and \(b.blocks.count), \(identical) identical; missing from the second: \(missing.prefix(5)); different: \(different.prefix(5))")
+    } catch { fail("dwg-compare: \(error)") }
+
+case "dwg-read":
+    // dwg-read <file.dwg|file.dxf>: what the import makes of a drawing, to compare a DWG with its DXF.
+    guard let first = args.first else { fail("dwg-read: missing file") }
+    do {
+        let url = URL(fileURLWithPath: first)
+        let r = url.pathExtension.lowercased() == "dwg" ? try DWGReader.read(url: url) : try DXFReader.read(url: url)
+        var kinds: [String: Int] = [:]
+        var minX = Double.infinity, minY = Double.infinity, maxX = -Double.infinity, maxY = -Double.infinity
+        func note(_ p: Point2D) { minX = min(minX, p.x); minY = min(minY, p.y); maxX = max(maxX, p.x); maxY = max(maxY, p.y) }
+        func kind(_ e: DrawingEntity) -> String {
+            switch e.geometry {
+            case .line(let a, let b): note(a); note(b); return "line"
+            case .polyline(let v, _): v.forEach { note($0.point) }; return "polyline"
+            case .circle(let c, _): note(c); return "circle"
+            case .arc(let c, _, _, _): note(c); return "arc"
+            case .text(let p, _, _, _): note(p); return "text"
+            case .point(let p): note(p); return "point"
+            case .insert(_, let pl, _): note(pl.position); return "insert"
+            default: return "other"
+            }
+        }
+        for e in r.entities { kinds[kind(e), default: 0] += 1 }
+        let inBlocks = r.blocks.reduce(0) { $0 + $1.entities.count }
+        print("\(r.version): \(r.layers.count) layers, \(r.entities.count) entities, \(r.blocks.count) blocks holding \(inBlocks), \(r.insertCount) inserts")
+        print("  " + kinds.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))
+        if minX.isFinite { print(String(format: "  extents %.3f, %.3f to %.3f, %.3f", minX, minY, maxX, maxY)) }
+        if flag("--layers") { for l in r.layers.sorted(by: { $0.name < $1.name }) { print("  layer \(l.name) colour \(l.color)\(l.isOn ? "" : " off")\(l.isFrozen ? " frozen" : "")\(l.isLocked ? " locked" : "")") } }
+        for w in r.warnings { print("  " + w) }
+    } catch { fail("dwg-read: \(error)") }
 
 case "build-sample":
     guard let path = args.first else { fail("build-sample: missing project") }

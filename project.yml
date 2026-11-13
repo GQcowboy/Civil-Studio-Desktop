@@ -41,6 +41,27 @@ targets:
             CFBundleTypeIconFile: DocumentIcon
             LSHandlerRank: Owner
             LSItemContentTypes: [com.civilstudio.project]
+          - CFBundleTypeName: AutoCAD Drawing
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.autodesk.dwg]
+          - CFBundleTypeName: Drawing Exchange Format
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.autodesk.dxf]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.autodesk.dwg
+            UTTypeDescription: AutoCAD Drawing
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [dwg]
+              public.mime-type: [image/vnd.dwg]
+          - UTTypeIdentifier: com.autodesk.dxf
+            UTTypeDescription: Drawing Exchange Format
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [dxf]
+              public.mime-type: [image/vnd.dxf]
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: com.civilstudio.drawing
             UTTypeDescription: Civil Studio Drawing

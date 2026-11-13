@@ -8,6 +8,11 @@ extension UTType {
     /// The pre-0.2 plain-JSON `.civilstudio` drawing; still opened, and
     /// saved back as JSON so older builds can read it until Save As… .civil.
     static let civilStudioProject = UTType(exportedAs: "com.civilstudio.project")
+    /// AutoCAD drawings, opened as new drawings and never written back.
+    static let dwg = UTType(importedAs: "com.autodesk.dwg")
+    static let dxf = UTType(importedAs: "com.autodesk.dxf")
+    /// The CAD files Import, references and Insert Drawing take.
+    static let cadDrawings: [UTType] = [.dwg, .dxf]
 }
 
 /// The drawing. `ReferenceFileDocument` so the views share one observable
@@ -15,7 +20,7 @@ extension UTType {
 final class ProjectDocument: ReferenceFileDocument, ObservableObject {
     typealias Snapshot = Project
 
-    static var readableContentTypes: [UTType] { [.civilDrawing, .civilStudioProject] }
+    static var readableContentTypes: [UTType] { [.civilDrawing, .civilStudioProject, .dwg, .dxf] }
     static var writableContentTypes: [UTType] { [.civilDrawing, .civilStudioProject] }
 
     @Published var project: Project
@@ -40,8 +45,26 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
 
     init(configuration: ReadConfiguration) throws {
         guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
-        project = try ProjectCodec.decode(data)
+        if configuration.contentType == .dwg || configuration.contentType == .dxf || CADFileReader.isDWG(data) {
+            // A DWG or DXF opens as a new drawing holding its contents; saving asks for a .civil file.
+            let name = (configuration.file.filename ?? configuration.file.preferredFilename).map { ($0 as NSString).deletingPathExtension } ?? "Drawing"
+            do {
+                // A drawing that does not say its unit is taken to be in feet where feet are the custom, else metres.
+                let assumed: LinearUnit = Locale.current.measurementSystem == .us ? .foot : .meter
+                let opened = try CADFileReader.project(data: data, name: name, defaultUnit: assumed)
+                project = opened.project
+                let unitNote = opened.result.unit == nil ? " Its unit is not known, so it is taken to be in \(assumed == .foot ? "feet" : "metres") (Toolspace ▸ Settings ▸ Linear units changes that)." : ""
+                importNote = "Opened \(CADFileReader.describe(data)) \(name): \(opened.result.entities.count) entities on \(opened.result.layers.count) layers, \(opened.result.blocks.count) block definition(s), \(opened.result.insertCount) block reference(s). " + opened.result.warnings.joined(separator: " ") + unitNote + " Save keeps it as a .civil drawing; the original file is not changed."
+            } catch {
+                throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "\(error)", NSLocalizedFailureReasonErrorKey: "\(error)"])
+            }
+        } else {
+            project = try ProjectCodec.decode(data)
+        }
     }
+
+    /// What opening a DWG or DXF brought in, shown on the command line of the new window.
+    var importNote: String?
 
     func snapshot(contentType: UTType) throws -> Project {
         if viewState.blockEdit != nil { throw BlockEditorOpenError() }
@@ -53,6 +76,8 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
     }
 
     func fileWrapper(snapshot: Project, configuration: WriteConfiguration) throws -> FileWrapper {
+        // Only the app's own formats are ever written: a DWG or DXF that was opened is never overwritten.
+        guard configuration.contentType == .civilDrawing || configuration.contentType == .civilStudioProject else { throw CocoaError(.fileWriteUnsupportedScheme) }
         let data = configuration.contentType == .civilStudioProject ? try ProjectCodec.encodeJSON(snapshot) : try ProjectCodec.encode(snapshot)
         return FileWrapper(regularFileWithContents: data)
     }

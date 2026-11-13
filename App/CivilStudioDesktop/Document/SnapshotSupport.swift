@@ -34,7 +34,7 @@ enum SnapshotSupport {
             if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_IMPORT"] {
                 let url = URL(fileURLWithPath: path)
                 switch url.pathExtension.lowercased() {
-                case "dxf": document.commands.importDXF(from: url)
+                case "dxf", "dwg": document.commands.importDXF(from: url)
                 case "ifc": document.commands.importIFC(from: url)
                 default: document.commands.importLandXML(from: url)
                 }

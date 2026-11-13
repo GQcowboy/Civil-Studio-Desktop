@@ -101,8 +101,9 @@ station tracker in the status bar.
   Coordinates are written **northing easting [elevation]**.
 - **Point files**: PENZD and PNEZD, space or comma delimited, descriptions in
   quotes; ENZ comma delimited (LIDAR). Sample files in `Help/Civil Tutorials/`.
-- **DWG**: the native container. Reading DWG needs the ODA/RealDWG libraries and
-  is out of scope for the first macOS slice.
+- **DWG**: the native container. Read natively since round 14 (AutoCAD 2000 to
+  2018) and written as AutoCAD 2000 since round 15, both from the published
+  description of the format rather than the ODA/RealDWG libraries.
 
 ## 6. What Civil Studio Desktop recreates first
 
@@ -180,6 +181,8 @@ transparent commands…). The third slice recreates that command layer:
 | View: ZOOM (All/Center/Extents/Previous/Window/Object/scale), PAN, REGEN, U/UNDO/REDO, SELECT, PROPERTIES, OSNAP/DSETTINGS, ORTHO | `ZoomRequest` handled by the plan canvas; one undo step per command (`ProjectDocument` transactions) |
 | Grading Elevation Editor panorama (`AeccEditFeatureElevs`: Station, Elevation, Length, Grade Ahead, Grade Back; Zoom To, Raise/Lower, Raise/Lower Incrementally, Set Increment, Flatten, Insert/Delete Elevation Point, Elevations From Surface, Reverse, Show Grade Breaks Only, Unselect All), Quick Elevation Edit (`AeccQuickEditFeatureElevs`), `AeccFeatureElevsFromSurf`, `AeccRaiseLowerFeatures`, `AeccSetFeatureGrade`; Create Feature Lines dialog (site, name, erase existing entities, assign elevations from surface/value, intermediate grade break points, weed points) | `SuperlineElevationEditorSheet` with the same columns and toolbar (grade edits on a selected row apply to all selected rows), `QUICKELEVATIONEDIT`, `ELEVATIONSFROMSURFACE`, `RAISELOWER`, `SETGRADE`; `CreateSuperlinesFromObjectsSheet` with those options (`FeatureLine.weed`, `insertIntermediatePoints`) |
 | `Create Feature Lines from Objects`, `Create Parcel from Objects`, `Create Alignment from Objects` (ribbon split buttons) | `FEATURELINEFROMOBJECTS`, `PARCELFROMOBJECTS`, `ALIGNMENTFROMOBJECTS` (polyline arcs become alignment curves with their PI and radius) |
+| DWG (`OPEN`, `INSERT`, `XATTACH` of `.dwg`; the AcDb object database stored as bit-packed objects in a sectioned, compressed container; AC1015 to AC1032) | `DWGContainer` (version, 2000 section locators, 2004+ header decryption, page map, section map, page decompression, object map) and `DWGReader` (object heads, common entity and table data, per-entity geometry, text and handle streams, ownership) feeding `DXFReader.finish`; `CADFileReader` picks DWG or DXF by content; File ▸ Open, Insert ▸ DWG / DXF, external references and Insert Drawing as Block take `.dwg`; the original file is never written. Not modelled: AC1021 (2007) and R14 or older, Civil 3D (Aecc) custom objects, annotation objects, paper space. |
+| DWG output (`SAVEAS` AutoCAD 2000 DWG, `WBLOCK`; AcDb objects written to the AC1015 container: file header with section locators, header variables, classes, objects, object map, second header, each with its CRC) | `DWGSchema` (each record as typed fields that read and write it, proved bit for bit on real drawings by `DWGInspector`/`dwg-check`), `DWGWriter` (the tables, dictionaries, styles and layouts every drawing has, then layers, linetypes, block definitions, inserts with attributes and model space entities; civil objects as AutoCAD geometry like the DXF export), Output ▸ Export DWG, `EXPORTDWG`, `-EXPORTDWG`, `civilstudio export-dwg`. Not modelled: saving a document as DWG (Save stays `.civil`), Aecc objects, later DWG versions, paper space content, hatches, dimensions, text styles. Not verified in AutoCAD or Civil 3D (neither runs on the Mac). |
 | DXFIN / DXFOUT (`AcDgnIO`-style interchange); AutoCAD writes CRLF ASCII (ANSI code page before 2007) or binary DXF, with most geometry inside block references | `DXFWriter` (R12 AC1009: LAYER/LTYPE tables, LINE, POLYLINE/VERTEX with bulges, CIRCLE, ARC, POINT, TEXT, XLINE, RAY; COGO points, parcels, feature lines (3D polylines), alignments and optionally surfaces as 3DFACE) and `DXFReader` (unicode-scalar tokenizer for CRLF/CR/LF, UTF-8 → CP1252 → Latin-1 → UTF-16 decoding, binary DXF one- and two-byte codes; LINE, LWPOLYLINE, POLYLINE/VERTEX, CIRCLE, ARC, POINT, TEXT/ATTRIB, MTEXT, XLINE, RAY, SOLID, 3DFACE (+ surfaces), HATCH boundaries, DIMENSION blocks, INSERT expansion with arrays and mirrored OCS, SPLINE/ELLIPSE approximated, paper space skipped, `$INSUNITS`) |
 
 Civil 3D spreads the AutoCAD panels over its Home and Modify tabs; Civil
@@ -196,4 +199,4 @@ objects is limited to the feature-line commands; undo is one step per command
 
 Still deferred: pressure networks, survey database, labels/styles system,
 plan production (sheets, view frames), intersections and superelevation,
-DWG I/O, blocks, hatches and dimensions.
+hatches and dimensions.

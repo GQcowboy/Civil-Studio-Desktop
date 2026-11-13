@@ -32,6 +32,31 @@ public enum DXFReader {
 
     public struct Pair { public var code: Int; public var value: String }
 
+    /// Drawings older than AutoCAD 2007 spell a character outside their code page as \U+XXXX (UTF-16, so
+    /// some take two). This puts the characters back.
+    public static func unescapeUnicode(_ s: String) -> String {
+        guard s.contains("\\U+") else { return s }
+        var units: [UInt16] = []
+        let u = Array(s.utf16)
+        var i = 0
+        func hex(_ c: UInt16) -> UInt16? {
+            switch c {
+            case 48...57: return c - 48
+            case 65...70: return c - 55
+            case 97...102: return c - 87
+            default: return nil
+            }
+        }
+        while i < u.count {
+            if u[i] == 92, i + 6 < u.count, u[i + 1] == 85, u[i + 2] == 43,
+               let a = hex(u[i + 3]), let b = hex(u[i + 4]), let c = hex(u[i + 5]), let d = hex(u[i + 6]) {
+                units.append(a << 12 | b << 8 | c << 4 | d)
+                i += 7
+            } else { units.append(u[i]); i += 1 }
+        }
+        return String(decoding: units, as: UTF16.self)
+    }
+
     // MARK: Entry points
 
     public static func read(url: URL, expandInserts: Bool = false) throws -> Result {
@@ -80,7 +105,7 @@ public enum DXFReader {
         while i + 1 < lines.count {
             var codeText = lines[i].trimmingCharacters(in: .whitespaces)
             if codeText.hasPrefix("\u{FEFF}") { codeText.removeFirst() }
-            if let code = Int(codeText) { pairs.append(Pair(code: code, value: lines[i + 1])) }
+            if let code = Int(codeText) { pairs.append(Pair(code: code, value: unescapeUnicode(lines[i + 1]))) }
             i += 2
         }
         return pairs
@@ -133,7 +158,7 @@ public enum DXFReader {
                 while end < bytes.count, bytes[end] != 0 { end += 1 }
                 let s = String(decoding: bytes[i..<end], as: UTF8.self)
                 i = min(end + 1, bytes.count)
-                pairs.append(Pair(code: code, value: s))
+                pairs.append(Pair(code: code, value: unescapeUnicode(s)))
             }
             if i >= bytes.count { break }
         }
@@ -265,6 +290,14 @@ public enum DXFReader {
                 k += 1
             }
         }
+        return finish(ctx, modelSpace: modelSpace, expandInserts: expandInserts)
+    }
+
+    /// Turns the blocks and model-space entities gathered in a context into
+    /// the result: block definitions, converted entities, 3DFACE surfaces and
+    /// the layers used. DWG import gathers the same things from a binary
+    /// drawing and finishes here too.
+    static func finish(_ ctx: Context, modelSpace: [Raw], expandInserts: Bool) -> Result {
         ctx.result.blockCount = ctx.blocks.count
 
         // Named blocks become definitions (ids first, so nested references resolve).

@@ -11,7 +11,7 @@ import CivilCore
 final class XAttachCommand: CadCommand {
     static let names = ["XATTACH", "XA", "ATTACH", "CLASSICXATTACH"]
     static let title = "Attach External Reference"
-    static let help = "Attaches another .civil, .civilstudio or .dxf drawing as a read-only external reference"
+    static let help = "Attaches another .civil, .civilstudio, .dwg or .dxf drawing as a read-only external reference"
     func begin(_ ctx: CommandContext) -> CommandStep { ctx.document.commands.attachXref(kind: .attach); return .done }
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
 }

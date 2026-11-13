@@ -82,6 +82,7 @@ extension RibbonBar {
             else if let pid = document.project.sites.flatMap(\.parcels).first?.id { commands.present(.parcelReport(pid)) }
         case "sheet.stakeoutReport": commands.present(.stakeoutReport)
         case "app.exportLandXML": commands.exportLandXML()
+        case "app.exportDWG": commands.exportDWG()
         case "app.exportDXF": commands.exportDXF()
         case "app.exportIFC": commands.exportIFC()
         default:

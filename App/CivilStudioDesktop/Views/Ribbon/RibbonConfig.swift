@@ -126,11 +126,12 @@ extension RibbonConfig {
 enum RibbonCatalog {
     /// The default layout's version: raised each time items join it, with those items listed in `additions`
     /// so that a saved layout made before then receives them once (and keeps them out if they are then removed).
-    static let layoutVersion = 4
+    static let layoutVersion = 5
     static let additions: [Int: [String]] = [
         2: ["cmd.TITLEBLOCK", "ctl.output.add-to-sheet"],
         3: ["cmd.POINTDISPLAY"],
         4: ["cmd.POINTCLOUDEXTRACT", "cmd.FLOORFLATNESS"],
+        5: ["app.exportDWG"],
     ]
 
     static let byID: [String: RibbonItemDef] = Dictionary((builtInButtons + builtInControls).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })

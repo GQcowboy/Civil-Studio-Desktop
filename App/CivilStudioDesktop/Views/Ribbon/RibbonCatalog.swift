@@ -119,7 +119,7 @@ extension RibbonCatalog {
         b("app.attachPdf", "Place PDF", "doc.richtext"),
         b("app.replaceSelectedPdf", "Re-place", "arrow.triangle.2.circlepath"),
         b("insert.pdf.underlays", "Underlays", "square.stack"),
-        b("app.importDXF", "DXF", "doc.richtext"),
+        b("app.importDXF", "DWG / DXF", "doc.richtext"),
         b("app.importIFC", "IFC", "cube.transparent"),
         b("app.attachPointCloud", "Point Cloud", "aqi.medium"),
         b("sheet.setLocation", "Set Location", "mappin.and.ellipse"),
@@ -191,7 +191,8 @@ extension RibbonCatalog {
         b("cmd.SENDTOBACK", "Send to Back", "square.3.stack.3d.bottom.filled"),
         b("cmd.DRAWORDER", "Draw Order…", "square.3.stack.3d"),
         b("app.exportLandXML", "Export to LandXML", "square.and.arrow.up"),
-        b("app.exportDXF", "Export to DXF", "doc.richtext"),
+        b("app.exportDWG", "Export DWG", "doc.badge.arrow.up"),
+        b("app.exportDXF", "Export DXF", "doc.richtext"),
         b("app.exportIFC", "Export to IFC", "cube.transparent"),
         b("cmd.CUI", "Customize Ribbon", "slider.horizontal.3"),
         b("cmd.SHEETS", "Plan Sheets", "doc.richtext"),
@@ -617,6 +618,7 @@ extension RibbonCatalog {
         var p: [RibbonPanelConfig] = []
         p.append(panel("output.export", "Export", [
             i("app.exportLandXML", large: true),
+            i("app.exportDWG", large: true),
             i("app.exportDXF", large: true),
             i("app.exportIFC", large: true),
             i("app.exportPoints", large: true, symbol: "list.number"),

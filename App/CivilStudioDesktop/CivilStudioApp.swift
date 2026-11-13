@@ -51,12 +51,14 @@ struct ImportExportMenu: View {
             .disabled(document == nil)
         Button("Import LandXML…") { document?.commands.importLandXML() }
             .disabled(document == nil)
-        Button("Import DXF…") { document?.commands.importDXF() }
+        Button("Import DWG or DXF…") { document?.commands.importDXF() }
             .disabled(document == nil)
         Button("Import IFC (pipe networks)…") { document?.commands.importIFC() }
             .disabled(document == nil)
         Divider()
         Button("Export to LandXML…") { document?.commands.exportLandXML() }
+            .disabled(document == nil)
+        Button("Export to DWG…") { document?.commands.exportDWG() }
             .disabled(document == nil)
         Button("Export to DXF…") { document?.commands.exportDXF() }
             .disabled(document == nil)

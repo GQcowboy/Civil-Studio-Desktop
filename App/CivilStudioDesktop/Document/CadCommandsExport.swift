@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 import CivilCore
 
 // Command-line forms of the import and export dialogs, for scripts:
-// -EXPORTIFC, -EXPORTPOINTS and -IMPORTPOINTS take a typed path (a bare file
-// name is next to the drawing) and their options as keywords.
+// -EXPORTIFC, -EXPORTDWG, -EXPORTPOINTS and -IMPORTPOINTS take a typed path
+// (a bare file name is next to the drawing) and their options as keywords.
 
 /// A typed path: absolute, ~ expanded, or a file name next to the drawing.
 func typedFileURL(_ text: String, _ ctx: CommandContext) -> URL? {
@@ -132,6 +132,43 @@ final class ImportPointsCLICommand: CadCommand {
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { ctx.error("Could not read \(url.lastPathComponent)."); return .done }
             let f = format ?? PointFileFormat.detect(text, among: PointFormatStore.shared.custom)
             ctx.document.commands.importPoints(from: url, format: f, intoNewGroup: url.deletingPathExtension().lastPathComponent)
+            return .done
+        default:
+            return .done
+        }
+    }
+}
+
+/// EXPORTDWG: the drawing as an AutoCAD drawing, asking where to save it.
+final class ExportDWGCommand: CadCommand {
+    static let names = ["EXPORTDWG", "DWGOUT", "SAVEASDWG"]
+    static let title = "Export to DWG"
+    static let help = "Saves the drawing as an AutoCAD 2000 DWG, which every AutoCAD since opens"
+    func begin(_ ctx: CommandContext) -> CommandStep { ctx.document.commands.exportDWG(); return .done }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
+}
+
+/// -EXPORTDWG: the drawing to the DWG file whose path is typed.
+final class ExportDWGCLICommand: CadCommand {
+    static let names = ["-EXPORTDWG", "-DWGOUT"]
+    static let title = "Export to DWG (command line)"
+    static let help = "Saves the drawing as an AutoCAD 2000 DWG at the path typed; Surfaces adds the surfaces' triangles as 3D faces"
+    private var surfaces = false
+
+    private func pathPrompt() -> CommandStep {
+        .prompt(Prompt(message: "Enter the DWG file path (surfaces \(surfaces ? "included" : "left out"))", kind: .text, options: [PromptOption("S", "Surfaces")]))
+    }
+    func begin(_ ctx: CommandContext) -> CommandStep { pathPrompt() }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        switch input {
+        case .keyword("S"):
+            surfaces.toggle()
+            return pathPrompt()
+        case .text(let t):
+            if var url = typedFileURL(t, ctx) {
+                if url.pathExtension.isEmpty { url.appendPathExtension("dwg") }
+                ctx.document.commands.exportDWG(to: url, surfaces: surfaces)
+            }
             return .done
         default:
             return .done

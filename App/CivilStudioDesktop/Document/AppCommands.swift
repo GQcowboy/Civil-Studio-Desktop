@@ -205,16 +205,20 @@ final class AppCommands: ObservableObject {
 
     func importDXF() {
         let panel = NSOpenPanel()
-        panel.title = "Import DXF"
-        panel.allowedContentTypes = [UTType(filenameExtension: "dxf") ?? .data]
+        panel.title = "Import DWG or DXF"
+        panel.message = "AutoCAD drawings (2000 to 2018 DWG) and DXF: layers, blocks and entities are added to this drawing"
+        panel.allowedContentTypes = UTType.cadDrawings
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         importDXF(from: url)
     }
 
+    /// Adds a DWG or DXF drawing's layers, blocks and entities to this drawing.
     func importDXF(from url: URL) {
         do {
-            let r = try DXFReader.read(url: url)
+            let data = try Data(contentsOf: url)
+            let kind = CADFileReader.describe(data)
+            let r = try CADFileReader.read(data: data)
             document.mutate("Import DXF") { p in
                 if let u = r.unit, p.bounds == nil { p.setLinearUnit(u) }
                 for l in r.layers where p.layer(named: l.name) == nil { p.layers.append(l) }
@@ -227,13 +231,14 @@ final class AppCommands: ObservableObject {
                     p.surfaces.append(s)
                 }
             }
-            var msg = "DXF \(url.lastPathComponent) (\(r.version)): \(r.entities.count) entities from \(r.layers.count) layers, \(r.blocks.count) block definition(s), \(r.insertCount) block reference(s)\(r.surfaces.isEmpty ? "" : ", \(r.surfaces.count) surface(s) from 3D faces")."
+            var msg = "\(kind) \(url.lastPathComponent): \(r.entities.count) entities from \(r.layers.count) layers, \(r.blocks.count) block definition(s), \(r.insertCount) block reference(s)\(r.surfaces.isEmpty ? "" : ", \(r.surfaces.count) surface(s) from 3D faces")."
             if !r.warnings.isEmpty { msg += " " + r.warnings.joined(separator: " ") }
             vs.log(msg)
             document.engine.log(msg)
             vs.zoomExtentsRequested += 1
         } catch {
-            vs.log("DXF import failed: \(error)")
+            vs.log("Import failed: \(error)")
+            document.engine.log("Import of \(url.lastPathComponent) failed: \(error)")
         }
     }
 
@@ -347,6 +352,36 @@ final class AppCommands: ObservableObject {
             try DXFWriter.write(project: project).write(to: url, atomically: true, encoding: .utf8)
             vs.log("Exported DXF to \(url.lastPathComponent) (entities, blocks, COGO points, parcels, superlines, alignments)." + (project.xrefs.isEmpty ? "" : " External references are not written; bind them first to include them."))
         } catch { vs.log("Export failed: \(error.localizedDescription)") }
+    }
+
+    /// Writes the drawing as an AutoCAD 2000 DWG, which every AutoCAD since opens; asks where when no file is given.
+    func exportDWG(to file: URL? = nil, surfaces: Bool = false) {
+        var url = file
+        var options = DWGWriter.Options()
+        options.includeSurfaces = surfaces
+        if url == nil {
+            let panel = NSSavePanel()
+            panel.title = "Export to DWG"
+            panel.message = "Saves an AutoCAD 2000 drawing: layers, blocks and entities, with COGO points, parcels, superlines and alignments as AutoCAD objects."
+            panel.allowedContentTypes = [UTType(filenameExtension: "dwg") ?? .data]
+            panel.nameFieldStringValue = "\(project.name).dwg"
+            let faces = NSButton(checkboxWithTitle: "Include surfaces as 3D faces", target: nil, action: nil)
+            faces.isEnabled = !project.surfaces.isEmpty
+            let holder = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 32))
+            faces.frame = NSRect(x: 16, y: 6, width: 300, height: 20)
+            holder.addSubview(faces)
+            panel.accessoryView = holder
+            guard panel.runModal() == .OK else { return }
+            options.includeSurfaces = faces.state == .on
+            url = panel.url
+        }
+        guard let url else { return }
+        do {
+            let out = DWGWriter.export(project: project, options: options)
+            try out.data.write(to: url, options: .atomic)
+            let msg = "Exported DWG (AutoCAD 2000 format) to \(url.lastPathComponent): \(out.layers) layer\(out.layers == 1 ? "" : "s"), \(out.blocks) block\(out.blocks == 1 ? "" : "s"), \(out.entities) model space entit\(out.entities == 1 ? "y" : "ies")." + (project.xrefs.isEmpty ? "" : " External references are not written; bind them first to include them.")
+            vs.log(msg); document.engine.log(msg)
+        } catch { vs.log("Export failed: \(error.localizedDescription)"); document.engine.log("Export failed: \(error.localizedDescription)") }
     }
 
     /// Runs a CAD command by name (ribbon and menu buttons).
@@ -868,7 +903,7 @@ final class AppCommands: ObservableObject {
     func importBlockFromFile() -> UUID? {
         let panel = NSOpenPanel()
         panel.title = "Insert Drawing as Block"
-        panel.allowedContentTypes = [.civilDrawing, .civilStudioProject, UTType(filenameExtension: "dxf") ?? .data]
+        panel.allowedContentTypes = [.civilDrawing, .civilStudioProject] + UTType.cadDrawings
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         return importBlock(from: url)
@@ -878,11 +913,8 @@ final class AppCommands: ObservableObject {
     func importBlock(from url: URL) -> UUID? {
         do {
             let source: Project
-            if url.pathExtension.lowercased() == "dxf" {
-                let r = try DXFReader.read(url: url)
-                var p = Project(name: url.deletingPathExtension().lastPathComponent, linearUnit: r.unit ?? project.linearUnit)
-                p.layers = r.layers; p.blocks = r.blocks; p.entities = r.entities
-                source = p
+            if CADFileReader.isCAD(url) {
+                source = try CADFileReader.project(url: url, defaultUnit: project.linearUnit)
             } else {
                 source = try ProjectCodec.decode(Data(contentsOf: url))
             }
@@ -950,7 +982,7 @@ final class AppCommands: ObservableObject {
     func attachXref(kind: ExternalReference.Kind) {
         let panel = NSOpenPanel()
         panel.title = kind == .overlay ? "Overlay External Reference" : "Attach External Reference"
-        panel.allowedContentTypes = [.civilDrawing, .civilStudioProject, UTType(filenameExtension: "dxf") ?? .data]
+        panel.allowedContentTypes = [.civilDrawing, .civilStudioProject] + UTType.cadDrawings
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         if url.standardizedFileURL == document.fileURL?.standardizedFileURL { vs.log("A drawing cannot reference itself."); return }
@@ -1010,7 +1042,7 @@ final class AppCommands: ObservableObject {
     func browseXrefPath(_ id: UUID) {
         let panel = NSOpenPanel()
         panel.title = "Locate Reference"
-        panel.allowedContentTypes = [.civilDrawing, .civilStudioProject, UTType(filenameExtension: "dxf") ?? .data]
+        panel.allowedContentTypes = [.civilDrawing, .civilStudioProject] + UTType.cadDrawings
         guard panel.runModal() == .OK, let url = panel.url else { return }
         if let rel = ExternalReference.relativePath(of: url, to: document.fileURL), project.xref(id: id)?.isRelative == true { setXrefPath(id, path: rel) } else { setXrefPath(id, path: url.path) }
     }

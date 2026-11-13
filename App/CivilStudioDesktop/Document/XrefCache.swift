@@ -27,14 +27,10 @@ final class XrefCache: ObservableObject {
 
     // MARK: Loading
 
-    /// Reads a `.civil`, `.civilstudio` or `.dxf` drawing.
-    static func load(_ url: URL) throws -> Project {
-        if url.pathExtension.lowercased() == "dxf" {
-            let r = try DXFReader.read(url: url)
-            var p = Project(name: url.deletingPathExtension().lastPathComponent, linearUnit: r.unit ?? .meter)
-            p.layers = r.layers; p.blocks = r.blocks; p.entities = r.entities; p.surfaces = r.surfaces
-            return p
-        }
+    /// Reads a `.civil`, `.civilstudio`, `.dwg` or `.dxf` drawing. A CAD file with no unit of its own
+    /// is taken to be in the host drawing's unit.
+    static func load(_ url: URL, hostUnit: LinearUnit = .meter) throws -> Project {
+        if CADFileReader.isCAD(url) { return try CADFileReader.project(url: url, defaultUnit: hostUnit) }
         return try ProjectCodec.decode(try Data(contentsOf: url))
     }
 
@@ -42,7 +38,7 @@ final class XrefCache: ObservableObject {
         let key = url.standardizedFileURL.path
         let modified = (try? FileManager.default.attributesOfItem(atPath: key))?[.modificationDate] as? Date
         if let e = sources[key], e.modified == modified { return e.project }
-        let p = try XrefCache.load(url)
+        let p = try XrefCache.load(url, hostUnit: document.project.linearUnit)
         sources[key] = SourceEntry(modified: modified, project: p)
         watch(key)
         return p

@@ -96,12 +96,160 @@ chain of points, radii, angles between lines, areas, a point's elevation and
 station/offset (the Inquiry Tool), or hovers in Quick mode to read the length
 of the object under the cursor and the gaps to its neighbours. Modify commands accept Civil 3D objects as well as plain
 entities (move a parcel, mirror COGO points, offset an alignment, break a
-feature line). Insert ▸ DXF and Output ▸ Export to DXF exchange drawings with
-AutoCAD; `docs/scripts/cad-demo.txt` is a complete command script.
+feature line). Insert ▸ DWG / DXF and Output ▸ Export DWG and Export DXF exchange
+drawings with AutoCAD; `docs/scripts/cad-demo.txt` is a complete command script.
+
+## DWG import
+
+AutoCAD drawings are read natively, with no converter and no third-party
+library: **AutoCAD 2000, 2004, 2010, 2013 and 2018 DWG** (AC1015, AC1018,
+AC1024, AC1027, AC1032; 2018 is what AutoCAD and Civil 3D 2018 to 2025
+save). A DWG comes in the same way its DXF would, through four doors:
+
+- **File ▸ Open** (or dropping a `.dwg` on the app, or Open With): the
+  drawing opens as a new drawing holding its layers, blocks and entities.
+  The original is never written: Save asks for a `.civil` file. The unit is
+  read from an AutoCAD 2000 drawing that says feet, metres or US survey feet
+  (so a drawing exported here keeps its unit); otherwise the drawing is taken
+  to be in feet where feet are the custom and metres elsewhere (Toolspace ▸
+  Settings ▸ Linear units changes it).
+- **Insert ▸ DWG / DXF** (Import DWG or DXF…): adds the drawing to the one
+  that is open.
+- **External references** (`XATTACH`): a `.dwg` attaches as a read-only
+  reference and reloads when its file changes, like a `.civil` or `.dxf`.
+- **Insert Drawing as Block**, and `civilstudio import-dwg <file.dwg>
+  [-o out.civil]`.
+
+`IO/DWGContainer.swift` opens the file: the 2000 layout with its sections at
+file offsets, or the 2004-and-later layout (a header XORed with a fixed byte
+stream, a page map, a section map, and pages packed with a copy-and-literal
+compression and headed by an address-masked header), down to the object map
+and the object data. `IO/DWGReader.swift` decodes the bit-packed objects
+(layers, block records and every entity's common data and geometry,
+including the separate text and handle streams of 2010 and later), sorts
+entities into model space and their blocks by owner, and hands DXF-style
+groups to the conversion DXF import already uses (`DXFReader.finish`), so
+both formats share one path from there: LINE, POINT, CIRCLE, ARC, ELLIPSE,
+TEXT, MTEXT, ATTRIB, INSERT and MINSERT with attributes, LWPOLYLINE, 2D and
+3D POLYLINE, SPLINE, SOLID, TRACE, 3DFACE, RAY, XLINE, HATCH boundaries and
+dimensions through their anonymous blocks. True colours map to the nearest
+basic colour index. Anonymous blocks share a name in a drawing's block table
+("*U", "*X"), so they are told apart by handle and each insert draws its own
+block, and text written as `\U+XXXX` (how drawings before AutoCAD 2007 spell
+a character outside their code page) is read as that character, in DXF too. Written from the published description of the format
+(the Open Design Specification for .dwg files).
+
+Not read: AutoCAD 2007 DWG (AC1021, a different container) and R14 or older,
+which say so and ask for a resave; **Civil 3D objects** (surfaces,
+alignments, pipe networks and the rest are custom objects only Civil 3D can
+decode: bring those across with LandXML); leaders, multileaders, tables,
+images, wipeouts, 3D solids and viewports (counted as skipped); linetypes,
+lineweights and text styles; paper space; password-protected drawings.
+Writing is covered in [DWG export](#dwg-export) below.
+
+Checked on 61 real drawings: all 59 in a readable version come in whole
+(every entity read, each on a layer of its drawing and under a known owner),
+and the drawings that also exist as DXF give the same layers, blocks and
+entities either way. `civilstudio dwg-info <file.dwg>` lists a drawing's
+version, sections and object counts, and `dwg-read <file.dwg|file.dxf>`
+what the import makes of it. `DWGTests` covers the bit codes, page
+decompression and object map with hand-made data, and reads every drawing in
+a folder named by `CIVILSTUDIO_DWG_SAMPLES` (no DWG files are in the repo).
+
+## DWG export
+
+**Output ▸ Export DWG** (File ▸ Export to DWG…, or `EXPORTDWG` / `DWGOUT`)
+saves the drawing as an **AutoCAD 2000 DWG** (AC1015), written natively like
+the reader, with no converter and no third-party library. AutoCAD 2000 is the
+format every AutoCAD since opens, and its container is the plain one
+(sections at file offsets, nothing compressed or scrambled), so it is the one
+that can be written with confidence. `-EXPORTDWG` takes a typed path for
+scripts (Surfaces adds the surfaces), and `civilstudio export-dwg <in> -o
+out.dwg [--surfaces]` does it from the shell, also straight from a `.dxf` or
+another `.dwg`.
+
+What goes in is what the DXF export writes, at full precision (DXF rounds to
+six decimals; a DWG holds the coordinates exactly):
+
+- **Layers** with colour, on/off, frozen, locked and linetype; the linetypes
+  Continuous, DASHED, HIDDEN, CENTER, PHANTOM and DOT.
+- **Block definitions** with their entities and attribute definitions, and
+  **inserts** with scale, rotation and attribute values (a value whose block
+  has no definition for it is kept as an invisible attribute).
+- **Entities**: LINE, LWPOLYLINE (arc segments as bulges), CIRCLE, ARC,
+  POINT, TEXT, XLINE, RAY, ATTDEF, each with its layer, colour, linetype and
+  elevation.
+- **Civil objects as AutoCAD geometry**: COGO points as a POINT and a TEXT
+  label on `COGO Points`, parcels as closed polylines on `Parcels`,
+  superlines as 3D polylines on `Feature Lines`, alignments as polylines
+  with arcs on `Alignments`, and, when ticked in the save panel, surfaces as
+  3D faces on `Surface-<name>`.
+
+Text outside Windows Latin is written as `\U+XXXX`, which AutoCAD reads (and
+both importers here now read back); characters AutoCAD refuses in a layer or
+block name become underscores. Not written: Civil 3D objects as such (a
+surface or an alignment arrives as lines, not as an object Civil 3D can edit:
+use LandXML for that), profiles, corridors and pipe networks, external
+references, PDF underlays, point clouds, plan sheets (the file has an empty
+Layout1), text styles other than Standard, hatches and dimensions. The
+drawing's own file stays `.civil`: Save does not write DWG, and exporting a
+drawing that was opened from a DWG writes what the import kept, not the
+original file.
+
+`IO/DWGSchema.swift` describes each record (the header variables and every
+kind of object) as a list of typed fields that both reads the record and
+writes it; `IO/DWGWriter.swift` builds the objects every drawing has (the ten
+tables, the named-object dictionaries, layer 0, the Standard text and
+dimension styles, model and paper space with their layouts), the drawing's
+own layers, blocks and entities, the object map, both file headers, and every
+checksum. How it was checked:
+
+- **Against real drawings, before writing any.** `civilstudio dwg-check
+  <file.dwg>` reads each record of a real drawing with its description, which
+  must use the record up exactly and write the same bits back. On the 24
+  AutoCAD 2000 drawings on hand that is the header variables and 35,721
+  objects of 28 kinds with no difference, and 117,347 object checksums
+  reproduced; the entity descriptions were then run over the 35 drawings in
+  2004 to 2018 format as well (246,156 lines, polylines, inserts, text,
+  points, arcs, circles, faces and vertices, all bit for bit), since the
+  AutoCAD 2000 samples hold few kinds of entity. The same drawings settled
+  the details the samples could not: a table's record count is a long (seen
+  on drawings with 259 to 310,280 records), a block record lists its inserts
+  as soft pointers, and text carries a closing zero byte in the 2004 and
+  later formats but not in the 2000 one.
+- **On what it writes.** `dwg-check` on an exported file must find every
+  object exact and every checksum right, and `dwg-compare <a> <b>` compares
+  two drawings entity by entity. Each of the 59 readable real drawings was
+  read, written as a DWG and read again. All 59 came back with the same
+  layers, blocks and entities (142,927 in model space and 5,875 block
+  definitions), each compared to twelve significant figures; the only
+  differences anywhere are the last digits of 31 arc angles in two drawings
+  (the reader takes angles through degrees, which can move the sixteenth
+  digit) and the sign of a zero bulge. That comparison also found a fault in
+  the reader, now fixed: see anonymous blocks under DWG import.
+- `DWGWriterTests` covers the bit writer against the reader, the checksum,
+  a round trip of a drawing with one of everything (coordinates must come
+  back exactly), the civil objects against the DXF export, the file's
+  structure, awkward names and text, and a drawing large enough to span
+  several runs of the object map.
+
+**Not checked: an exported DWG has not been opened in AutoCAD or Civil 3D**,
+because neither runs on this Mac. Everything above shows the file is built
+the way real ones are and reads back whole here; it does not prove AutoCAD
+accepts it. If AutoCAD reports a problem, `RECOVER` usually opens such a
+file, and the DXF export remains the fallback.
+
+`docs/scripts/dwg-export-demo.txt` draws a block with an attribute, inserts
+it, adds layers, a polyline with an arc, a circle, an arc, a construction
+line and text, and exports the lot with `-EXPORTDWG`; the second picture is
+that file opened again with File ▸ Open.
+
+![Export to DWG](docs/screenshots/dwg-export.png)
+![The exported DWG opened again](docs/screenshots/dwg-export-reopened.png)
 
 ## DXF import
 
-Insert ▸ DXF (or `civilstudio import-dxf`) reads ASCII DXF with any line
+Insert ▸ DWG / DXF (or `civilstudio import-dxf`) reads ASCII DXF with any line
 endings and code page, and binary DXF, from R12 through AutoCAD 2018
 (AC1032). Block definitions are expanded through INSERT (nested, arrayed,
 scaled, rotated, mirrored), dimensions through their anonymous blocks, hatch
@@ -185,7 +333,9 @@ building pad and a storm network (plus a few plain entities) to a drawing that
 has a surface and an alignment; `info` then prints corridor and grading
 volumes, pipe runs and structures and the entity/layer counts. `export-dxf <in>
 -o out.dxf [--surfaces]` and `import-dxf <in.dxf> [-o out.civil]` convert
-to and from DXF; `import-ifc <in.ifc> [-o out]` and `export-ifc <in> -o out.ifc [--position drawing|map|local] [--units drawing|metres]`
+to and from DXF, and `export-dwg <in> -o out.dwg [--surfaces]` and `import-dwg`
+to and from DWG (`dwg-info`, `dwg-read`, `dwg-check` and `dwg-compare` inspect
+drawings); `import-ifc <in.ifc> [-o out]` and `export-ifc <in> -o out.ifc [--position drawing|map|local] [--units drawing|metres]`
 do the same for pipe networks.
 
 ## Surfaces, survey points and the Design and Survey tabs
