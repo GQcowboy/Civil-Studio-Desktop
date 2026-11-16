@@ -99,7 +99,7 @@ final class ReportTests: XCTestCase {
         let network = PipeNetwork(name: "Storm")
         p.pipeNetworks = [network]
         XCTAssertFalse(p.isHidden(base.id)); XCTAssertTrue(p.hidden.isEmpty)
-        XCTAssertEqual(p.switchables.map(\.kind), ["surface", "surface", "pipe network"])
+        XCTAssertEqual(p.switchables.map(\.kind), ["point group", "surface", "surface", "pipe network"])
 
         // Switched off: kept in the drawing, remembered when it is saved.
         p.setHidden([top.id, network.id], true)
@@ -120,7 +120,8 @@ final class ReportTests: XCTestCase {
         // By name, by kind, or everything.
         XCTAssertEqual(p.switchables(matching: "fg").map(\.id), [top.id])
         XCTAssertEqual(p.switchables(matching: "Surfaces").count, 2)
-        XCTAssertEqual(p.switchables(matching: "*").count, 2)
+        XCTAssertEqual(p.switchables(matching: "*").count, 3)                                      // two surfaces and the group of every point
+        XCTAssertEqual(p.switchables(matching: "point groups").map(\.name), ["_All Points"])
         XCTAssertTrue(p.switchables(matching: "nothing").isEmpty)
 
         // What is hidden does not stop it being used: volumes still come out.

@@ -1,0 +1,1181 @@
+{
+ "source": {
+  "agency": "Mid State Concrete Products, Santa Maria, Ca",
+  "notes": "Both PDFs are pages from a precast manufacturer's product catalog (Mid-State Concrete Products LLC, 1625-C East Donovan Road, Santa Maria, CA 93454), not a public agency's standard details; the title blocks carry only the manufacturer's name. Some sheets name the agency standard they are built to (SLO / San Luis Obispo County, Caltrans, Santa Barbara County). drainage_structures = catalog pages 44-58 (15 PDF pages); sanitary_sewer = catalog pages 106-115 (10 PDF pages). Pages without drawings: drainage 1 (catch basins intro), 2 (catch basin specifications), 7 (curb inlets intro), 8 (curb inlet specifications); sanitary 1 (manholes intro: standard diameters 36, 48, 60, 72 and 96 in, ASTM C-478), 2 (manhole specifications), 3 (T-LOCK PVC protective lining). Neither file contains pipe bedding / trench sections, cleanouts, headwalls, laterals, collars or drop-manhole details. Depth ranges are not printed; sections stack (heights are in other_dimensions), so typical_depth_ft is null throughout. Several title blocks print a foot mark where inches are meant; 'detail' keeps the printed text. All catalog dimensions are stated as +/- and not for construction unless verified."
+ },
+ "structures": [
+  {
+   "file": "drainage_structures",
+   "page": 3,
+   "detail": "SQUARE CATCH BASINS (REV. 08/08), 12\" x 12\" SECTION",
+   "name": "Square catch basin 12x12",
+   "category": "Catch Basin",
+   "plan_shape": "rectangular",
+   "inside_length_in": 12,
+   "inside_width_in": 12,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 4,
+   "base_thickness_in": 4,
+   "top_slab_thickness_in": null,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "grate",
+    "size_in": "12x12 nominal (matches box opening; grate not separately dimensioned)",
+    "frame_height_in": null,
+    "material": "Galv. steel angle frame cast into top section; options: traffic / non-traffic grates, ADA and bicycle-proof traffic grates, galv. steel solid traffic / non-traffic covers"
+   },
+   "pipe_connections": "Standard knockout 1 each side: max 7-1/2 in, min 6 in. Custom holes available.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar",
+   "variants": [],
+   "other_dimensions": {
+    "outside_width": "1'-8\" (20 in)",
+    "top_section_height": "36 in max",
+    "riser_section_height": "36 in max",
+    "base_section_height": "variable to 36 in",
+    "top_and_riser_weight": "267 lb/ft",
+    "base_weight": "139 lb + 267 lb/ft"
+   },
+   "notes": "Stackable TOP / RISER / BASE sections; also available as one-piece \"BOX\" with frame cast into top. Standard heights 12 in to 48 in stocked. Base height printed as \"Variable to 36'\" (foot mark; taken as 36 in). A second inside dimension of 11 in is printed at the base floor (inside 1'-0\" is printed on the riser).",
+   "confidence": "high",
+   "unclear": ""
+  },
+  {
+   "file": "drainage_structures",
+   "page": 3,
+   "detail": "SQUARE CATCH BASINS (REV. 08/08), 18\" x 18\" SECTION",
+   "name": "Square catch basin 18x18",
+   "category": "Catch Basin",
+   "plan_shape": "rectangular",
+   "inside_length_in": 18,
+   "inside_width_in": 18,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 5,
+   "base_thickness_in": 5,
+   "top_slab_thickness_in": null,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "grate",
+    "size_in": "18x18 nominal (matches box opening; grate not separately dimensioned)",
+    "frame_height_in": null,
+    "material": "Galv. steel angle frame cast into top section; options: traffic / non-traffic grates, ADA and bicycle-proof traffic grates, galv. steel solid traffic / non-traffic covers"
+   },
+   "pipe_connections": "Standard knockout 1 each side: max 13 in, min 6 in. Custom holes available.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar",
+   "variants": [],
+   "other_dimensions": {
+    "outside_width": "2'-4\" (28 in)",
+    "top_section_height": "36 in max",
+    "riser_section_height": "36 in max",
+    "base_section_height": "variable to 36 in",
+    "top_and_riser_weight": "479 lb/ft",
+    "base_weight": "340 lb + 479 lb/ft"
+   },
+   "notes": "Stackable TOP / RISER / BASE sections; also available as one-piece \"BOX\" with frame cast into top. Standard heights 12 in to 48 in stocked.",
+   "confidence": "high",
+   "unclear": ""
+  },
+  {
+   "file": "drainage_structures",
+   "page": 3,
+   "detail": "SQUARE CATCH BASINS (REV. 08/08), 24\" x 24\" SECTION",
+   "name": "Square catch basin 24x24",
+   "category": "Catch Basin",
+   "plan_shape": "rectangular",
+   "inside_length_in": 24,
+   "inside_width_in": 24,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": null,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "grate",
+    "size_in": "24x24 nominal (matches box opening; grate not separately dimensioned)",
+    "frame_height_in": null,
+    "material": "Galv. steel angle frame cast into top section; options: traffic / non-traffic grates, ADA and bicycle-proof traffic grates, galv. steel solid traffic / non-traffic covers"
+   },
+   "pipe_connections": "Standard knockout 1 each side: max 19 in, min 8 in. Custom holes available.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar",
+   "variants": [],
+   "other_dimensions": {
+    "outside_width": "3'-0\" (36 in)",
+    "top_section_height": "48 in max",
+    "riser_section_height": "48 in max",
+    "base_section_height": "variable to 48 in",
+    "top_and_riser_weight": "750 lb/ft",
+    "base_weight": "675 lb + 750 lb/ft"
+   },
+   "notes": "Stackable TOP / RISER / BASE sections; also available as one-piece \"BOX\" with frame cast into top. Standard heights 12 in to 48 in stocked.",
+   "confidence": "high",
+   "unclear": ""
+  },
+  {
+   "file": "drainage_structures",
+   "page": 3,
+   "detail": "SQUARE CATCH BASINS (REV. 08/08), 36\" x 36\" SECTION",
+   "name": "Square catch basin 36x36",
+   "category": "Catch Basin",
+   "plan_shape": "rectangular",
+   "inside_length_in": 36,
+   "inside_width_in": 36,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": null,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "grate",
+    "size_in": "36x36 nominal (matches box opening; grate not separately dimensioned)",
+    "frame_height_in": null,
+    "material": "Galv. steel angle frame cast into top section; options: traffic / non-traffic grates, ADA and bicycle-proof traffic grates, galv. steel solid traffic / non-traffic covers"
+   },
+   "pipe_connections": "Standard knockout 1 each side: max 32 in, min 12 in. Custom holes available.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar",
+   "variants": [],
+   "other_dimensions": {
+    "outside_width": "4'-0\" (48 in)",
+    "top_section_height": "48 in max",
+    "riser_section_height": "48 in max",
+    "base_section_height": "variable to 48 in",
+    "top_and_riser_weight": "1,050 lb/ft",
+    "base_weight": "1,200 lb + 1,050 lb/ft"
+   },
+   "notes": "Stackable TOP / RISER / BASE sections; also available as one-piece \"BOX\" with frame cast into top. Standard heights 12 in to 48 in stocked.",
+   "confidence": "high",
+   "unclear": ""
+  },
+  {
+   "file": "drainage_structures",
+   "page": 3,
+   "detail": "SQUARE CATCH BASINS (REV. 08/08), 48\" x 48\" SECTION",
+   "name": "Square catch basin 48x48",
+   "category": "Catch Basin",
+   "plan_shape": "rectangular",
+   "inside_length_in": 48,
+   "inside_width_in": 48,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": null,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "grate",
+    "size_in": "48x48 nominal (matches box opening; grate not separately dimensioned)",
+    "frame_height_in": null,
+    "material": "Galv. steel angle frame cast into top section; options: traffic / non-traffic grates, ADA and bicycle-proof traffic grates, galv. steel solid traffic / non-traffic covers"
+   },
+   "pipe_connections": "Standard knockout 1 each side: max 42 in, min 18 in. Custom holes available.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar",
+   "variants": [],
+   "other_dimensions": {
+    "outside_width": "5'-1\" (61 in)",
+    "top_section_height": "48 in max",
+    "riser_section_height": "48 in max",
+    "base_section_height": "variable to 48 in",
+    "top_and_riser_weight": "1,350 lb/ft",
+    "base_weight": "1,875 lb + 1,350 lb/ft"
+   },
+   "notes": "Stackable TOP / RISER / BASE sections; also available as one-piece \"BOX\" with frame cast into top. Standard heights 12 in to 48 in stocked. Outside width is printed 5'-1\" although 48 + 6 + 6 = 60 in (the 48x48 storm drain manhole box on page 6 prints 5').",
+   "confidence": "medium",
+   "unclear": "Outside width 5'-1\" vs 5'-0\": printed value looks like a drafting slip; not resolvable from the sheet."
+  },
+  {
+   "file": "drainage_structures",
+   "page": 4,
+   "detail": "24' x 36\" CATCH BASIN (REV. 09/07)",
+   "name": "Catch basin 24x36",
+   "category": "Catch Basin",
+   "plan_shape": "rectangular",
+   "inside_length_in": 36,
+   "inside_width_in": 24,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": null,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "grate",
+    "size_in": "24x36 nominal (two-panel grate shown)",
+    "frame_height_in": null,
+    "material": "Galv. steel angle frame cast into top section; options: traffic / non-traffic grates, ADA and bicycle-proof traffic grates, galv. steel solid traffic / non-traffic covers"
+   },
+   "pipe_connections": "Standard knockouts: 1 ea. side wall max 32 in / min 12 in, and 1 ea. end wall max 19 in / min 8 in. Custom holes available.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar",
+   "variants": [],
+   "other_dimensions": {
+    "outside_plan": "4' x 3' (48 x 36 in)",
+    "top_section_height": "48 in max",
+    "riser_section_height": "48 in max",
+    "base_section_height": "variable to 48 in",
+    "top_and_riser_weight": "900 lb/ft",
+    "base_weight": "900 lb + 900 lb/ft",
+    "lifting_pins": "2t x 3-3/8"
+   },
+   "notes": "Title block prints 24' (foot mark) for 24 in. One-piece \"BOX\" option available. Heights shown are nominal; actual dimensions vary to allow a 1/2 in mortar or sealant joint. All dimensions +/-, verify before construction.",
+   "confidence": "high",
+   "unclear": ""
+  },
+  {
+   "file": "drainage_structures",
+   "page": 5,
+   "detail": "36' x 78' CATCH BASIN (REV. 09/07)",
+   "name": "Catch basin 36x78",
+   "category": "Catch Basin",
+   "plan_shape": "rectangular",
+   "inside_length_in": 78,
+   "inside_width_in": 36,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": null,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "grate",
+    "size_in": "36x78 nominal (three-panel grate shown)",
+    "frame_height_in": null,
+    "material": "Galv. steel angle frame cast into top section; options: traffic / non-traffic grates, ADA and bicycle-proof traffic grates, galv. steel solid traffic / non-traffic covers"
+   },
+   "pipe_connections": "Standard knockouts: 2 ea. side wall and 1 ea. end wall, max 32 in / min 12 in. Custom holes available.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar",
+   "variants": [],
+   "other_dimensions": {
+    "outside_plan": "7'-6\" x 4' (90 x 48 in)",
+    "top_section_height": "48 in max",
+    "riser_section_height": "48 in max",
+    "base_section_height": "variable to 48 in",
+    "top_and_riser_weight": "1,575 lb/ft",
+    "base_weight": "2,250 lb + 1,575 lb/ft",
+    "lifting_pins": "2t x 3-3/8"
+   },
+   "notes": "Title block prints 36' x 78' (foot marks) for 36 in x 78 in. Heights shown are nominal; actual dimensions vary to allow a 1/2 in mortar or sealant joint. All dimensions +/-, verify before construction.",
+   "confidence": "high",
+   "unclear": ""
+  },
+  {
+   "file": "drainage_structures",
+   "page": 6,
+   "detail": "48' x 48\" STORM DRAIN MANHOLE (REV. 09/07)",
+   "name": "Storm drain manhole 48x48 box base with transition top",
+   "category": "Manhole",
+   "plan_shape": "rectangular",
+   "inside_length_in": 48,
+   "inside_width_in": 48,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": 14,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": "flat top",
+    "height_in": 14,
+    "top_opening_in": 48
+   },
+   "frame_cover_or_grate": {
+    "type": "solid cover",
+    "size_in": null,
+    "frame_height_in": null,
+    "material": "not specified on this sheet"
+   },
+   "pipe_connections": "Standard knockout 1 each side: max 42 in, min 18 in.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar",
+   "variants": [
+    {
+     "label": "Transition top, 48 in opening",
+     "cone": {
+      "type": "flat top",
+      "height_in": 14,
+      "top_opening_in": 48
+     }
+    },
+    {
+     "label": "Transition top, 36 in opening",
+     "cone": {
+      "type": "flat top",
+      "height_in": 14,
+      "top_opening_in": 36
+     }
+    },
+    {
+     "label": "Transition top, 24 in opening (also available in 8 in slab)",
+     "cone": {
+      "type": "flat top",
+      "height_in": 14,
+      "top_opening_in": 24
+     },
+     "top_slab_thickness_in": "14 or 8"
+    }
+   ],
+   "other_dimensions": {
+    "outside_plan": "5' x 5' (60 x 60 in)",
+    "base_box_height": "3'-10\" (46 in) overall incl. 6 in floor",
+    "base_box_weight": "5,260 lb",
+    "riser_section_height": "48 in max",
+    "riser_weight": "1,350 lb/ft",
+    "transition_top_slab": "5' square x 1'-2\" thick, 2,060 lb",
+    "manhole_shafting_above": "round shafting variable to 48 in per section, 1,060 lb/ft (matches 48 in dia manhole shafting)",
+    "lifting_pins": "2t x 3-3/8"
+   },
+   "notes": "Square box base with square transition slab to round manhole shafting above. Title block prints 48' (foot mark) for 48 in. ",
+   "confidence": "high",
+   "unclear": ""
+  },
+  {
+   "file": "drainage_structures",
+   "page": 9,
+   "detail": "3 AC CURB INLET (REV. 09/07)",
+   "name": "3 AC curb inlet 36x36",
+   "category": "Inlet",
+   "plan_shape": "rectangular",
+   "inside_length_in": 36,
+   "inside_width_in": 36,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": null,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "curb opening",
+    "size_in": "curb opening 8-1/2 in high across front; 24 dia access cover (flange up) in curb top",
+    "frame_height_in": null,
+    "material": "Cast iron frame and cover (cover available in concrete or cast iron); 2-1/2 x 2-1/2 x 1/4 nosing angle; 3/4 in guard bar optional"
+   },
+   "pipe_connections": "Standard knockout 1 each side: max 32 in, min 12 in.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar",
+   "variants": [],
+   "other_dimensions": {
+    "outside_plan": "4' x 4' (48 x 48 in)",
+    "curb_top_height": "1'-5 1/2\" (17.5 in)",
+    "curb_top_weight": "1,680 lb",
+    "curb_opening_height": "8 1/2 in",
+    "riser_section_height": "48 in max",
+    "riser_weight": "1,050 lb/ft",
+    "base_section_height": "variable to 48 in",
+    "base_weight": "1,200 lb + 1,050 lb/ft",
+    "lifting_pins": "2t x 3-3/8"
+   },
+   "notes": "Curb-opening inlet top with normal and depressed gutter flow lines shown; anchor bolt for nosing. Heights shown are nominal; actual dimensions vary to allow a 1/2 in mortar or sealant joint. All dimensions +/-, verify before construction.",
+   "confidence": "high",
+   "unclear": ""
+  },
+  {
+   "file": "drainage_structures",
+   "page": 10,
+   "detail": "C-3 CURB INLET SLO Standard (REV. 09/07)",
+   "name": "C-3 curb inlet (SLO standard) 36x36 with 24x36 grate",
+   "category": "Inlet",
+   "plan_shape": "rectangular",
+   "inside_length_in": 36,
+   "inside_width_in": 36,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": null,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "grate",
+    "size_in": "24x36",
+    "frame_height_in": null,
+    "material": "\"Bicycle Proof\" steel grate & frame Type 24-13, traffic and non-traffic; plus curb opening behind grate with 2-1/2 x 2-1/2 x 1/4 nosing angle"
+   },
+   "pipe_connections": "Standard knockout 1 each side: max 32 in, min 12 in.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar",
+   "variants": [],
+   "other_dimensions": {
+    "outside_plan": "4' x 4' (48 x 48 in)",
+    "curb_top_height_back": "1'-6 1/2\" (18.5 in)",
+    "curb_top_height_front": "1'-1 1/4\" (13.25 in)",
+    "curb_top_dim_10_1/2": "10 1/2 in (vertical dimension at curb face / grate seat)",
+    "curb_back_width": "1' (12 in)",
+    "curb_top_weight": "1,320 lb",
+    "riser_section_height": "48 in max",
+    "riser_weight": "1,050 lb/ft",
+    "base_section_height": "variable to 48 in",
+    "base_weight": "1,200 lb + 1,050 lb/ft",
+    "lifting_pins": "2t x 3-3/8"
+   },
+   "notes": "Combination grate + curb opening top, grate sloped toward curb. Heights shown are nominal; actual dimensions vary to allow a 1/2 in mortar or sealant joint. All dimensions +/-, verify before construction.",
+   "confidence": "high",
+   "unclear": "Exact extent of the 10 1/2 in dimension (curb opening height vs. depth to grate seat) is not clear from the section."
+  },
+  {
+   "file": "drainage_structures",
+   "page": 11,
+   "detail": "G2 DRAINAGE INLET (REV. 09/07)",
+   "name": "G2 drainage inlet 36x36 with 24x36 grate",
+   "category": "Inlet",
+   "plan_shape": "rectangular",
+   "inside_length_in": 36,
+   "inside_width_in": 36,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": null,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "grate",
+    "size_in": "24x36",
+    "frame_height_in": null,
+    "material": "\"Bicycle Proof\" steel grate & frame Type 24-13, traffic and non-traffic"
+   },
+   "pipe_connections": "Standard knockout 1 each side: max 32 in, min 12 in.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar",
+   "variants": [],
+   "other_dimensions": {
+    "outside_plan": "4' x 4' (48 x 48 in)",
+    "top_section_height": "1'-1\" (13 in)",
+    "top_weight": "1,520 lb",
+    "riser_section_height": "48 in max",
+    "riser_weight": "1,050 lb/ft",
+    "base_section_height": "variable to 48 in",
+    "base_weight": "1,200 lb + 1,050 lb/ft",
+    "lifting_pins": "2t x 3-3/8"
+   },
+   "notes": "Flat grated top reducing 36x36 box to a 24x36 grate set to one side. Heights shown are nominal; actual dimensions vary to allow a 1/2 in mortar or sealant joint. All dimensions +/-, verify before construction.",
+   "confidence": "high",
+   "unclear": ""
+  },
+  {
+   "file": "drainage_structures",
+   "page": 12,
+   "detail": "GT4 CURB INLET Cal Trans Standard (REV. 09/07)",
+   "name": "GT4 curb inlet (Caltrans) 36x78 with two 24 in grates",
+   "category": "Inlet",
+   "plan_shape": "rectangular",
+   "inside_length_in": 78,
+   "inside_width_in": 36,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": null,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "grate",
+    "size_in": "two grates side by side, 24 in wide (Type 24-13); length of each not dimensioned",
+    "frame_height_in": null,
+    "material": "\"Bicycle Proof\" steel grate & frame Type 24-13, traffic and non-traffic; I-beam centre support; curb opening with 2-1/2 x 2-1/2 x 1/4 nosing angle"
+   },
+   "pipe_connections": "Standard knockouts: 2 ea. side wall and 1 ea. end wall, max 32 in / min 12 in.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar",
+   "variants": [],
+   "other_dimensions": {
+    "outside_plan": "7'-6\" x 4' (90 x 48 in)",
+    "curb_top_height_back": "1'-6 1/2\" (18.5 in)",
+    "curb_top_height_front": "1'-1 1/4\" (13.25 in)",
+    "curb_top_dims": "8 in and 10 1/2 in at curb face",
+    "curb_top_weight": "2,040 lb",
+    "riser_section_height": "48 in max",
+    "riser_weight": "1,575 lb/ft",
+    "base_section_height": "variable to 48 in",
+    "base_weight": "2,250 lb + 1,575 lb/ft",
+    "lifting_pins": "2t x 3-3/8"
+   },
+   "notes": "Double-grate combination curb inlet top on the 36x78 box. Heights shown are nominal; actual dimensions vary to allow a 1/2 in mortar or sealant joint. All dimensions +/-, verify before construction.",
+   "confidence": "high",
+   "unclear": "Grate length per panel not printed (two panels span roughly the 6'-6\" inside length); what the 8 in dimension spans at the curb face is not clear."
+  },
+  {
+   "file": "drainage_structures",
+   "page": 13,
+   "detail": "SAN LUIS OBISPO COUNTY STANDARD (REV. 09/07)",
+   "name": "SLO County two-chamber catch basin 36x78 with 24x36 grate and 24 in manhole",
+   "category": "Catch Basin",
+   "plan_shape": "rectangular",
+   "inside_length_in": 78,
+   "inside_width_in": 36,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": 10.5,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "grate",
+    "size_in": "24x36 grate over 3'x3' lid opening; plus 24 dia manhole cover over 2' lid opening",
+    "frame_height_in": null,
+    "material": "24 x 36 Bicycle Proof steel grate & cast-in frame Type 24-13 (traffic grate); cast iron frame and cover SBF-1900; curb top assembly GO/C-3"
+   },
+   "pipe_connections": "Standard knockout (end wall): max 32 in, min 12 in. 6 in PVC elbow through the chamber divider wall. Four 6 in diameter holes in the floor of each chamber.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar; 6 in PVC between chambers",
+   "variants": [],
+   "other_dimensions": {
+    "outside_plan": "7'-6\" x 4' (90 x 48 in)",
+    "base_height": "4'-2\" (50 in) incl. 6 in floor",
+    "base_weight": "9,320 lb",
+    "lid": "10 1/2 in thick, 2,640 lb, with 2' round and 3' x 3' openings",
+    "grade_rings": "6 in and 3 in, as required",
+    "curb_top_assembly_GO/C-3": "17 1/4 in high at back, 1' at front",
+    "overall_height_as_drawn": "approx. 7' (printed +/- 7')",
+    "divider_pvc_dims": "6 in, 1' and 3'-6\" printed at the 6 in PVC elbow",
+    "floor_holes": "6 in diameter, 4 per chamber",
+    "lifting_pins": "2 tons x 3-3/8"
+   },
+   "notes": "Two-chambered box: one chamber under the grate, one under the manhole cover, joined by a 6 in PVC elbow through the divider. Heights shown are nominal; actual dimensions vary to allow a 1/2 in mortar or sealant joint. All dimensions +/-, verify before construction.",
+   "confidence": "medium",
+   "unclear": "Individual chamber lengths and divider wall thickness are not dimensioned (78 in is the overall inside length including the divider). The 6 in / 1' / 3'-6\" dimensions at the PVC elbow are printed without clear extents."
+  },
+  {
+   "file": "drainage_structures",
+   "page": 14,
+   "detail": "TWO CHAMBERED 36\" x 78' CATCH BASIN (REV. 11/07)",
+   "name": "Two-chamber catch basin 36x78 with 24x24 grate and 24 in manhole",
+   "category": "Catch Basin",
+   "plan_shape": "rectangular",
+   "inside_length_in": 78,
+   "inside_width_in": 36,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": 10.5,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "grate",
+    "size_in": "24x24 grate on a 24x24 riser over 2'x2' lid opening; plus 24 dia manhole cover over 2' lid opening",
+    "frame_height_in": null,
+    "material": "24 x 24 Bicycle Proof steel grate & frame Type 24-13, galv. angle frame cast into top section; cast iron frame and cover SBF-1900"
+   },
+   "pipe_connections": "Standard knockout (end wall): max 32 in, min 12 in. 6 in PVC elbow through the chamber divider wall. Four 6 in diameter holes in the floor of each chamber.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar; 6 in PVC between chambers",
+   "variants": [],
+   "other_dimensions": {
+    "outside_plan": "7'-6\" x 4' (90 x 48 in)",
+    "base_height": "4'-2\" (50 in) incl. 6 in floor",
+    "base_weight": "9,320 lb",
+    "lid": "10 1/2 in thick (front view), 2,640 lb, with 2' round and 2' x 2' openings",
+    "lid_end_view_dim": "1'-0 1/8\" (12.125 in)",
+    "end_elevation_dim": "4'-8\" (56 in)",
+    "grate_riser": "2' inside with 6 in walls (3' outside), variable height",
+    "grade_rings": "6 in and 3 in, as required",
+    "divider_pvc_dims": "6 in, 1' and 3'-6\" printed at the 6 in PVC elbow",
+    "floor_holes": "6 in diameter, 4 per chamber",
+    "lifting_pins": "2 tons x 3-3/8"
+   },
+   "notes": "Same base as the San Luis Obispo County Standard box (page 13) with a 24x24 grated riser instead of the curb top. Title block prints 78' (foot mark) for 78 in. Heights shown are nominal; actual dimensions vary to allow a 1/2 in mortar or sealant joint. All dimensions +/-, verify before construction.",
+   "confidence": "medium",
+   "unclear": "Lid thickness is printed 10 1/2 in in one view and 1'-0 1/8\" in the end view; what the 4'-8\" end-elevation dimension spans is not clear. Chamber lengths / divider thickness not dimensioned."
+  },
+  {
+   "file": "drainage_structures",
+   "page": 15,
+   "detail": "Type C Modified Drop Inlet Santa Barbara County (REV. 08/08)",
+   "name": "Type C modified drop inlet (Santa Barbara County) 36x36",
+   "category": "Inlet",
+   "plan_shape": "rectangular",
+   "inside_length_in": 36,
+   "inside_width_in": 36,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": 6,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "solid cover",
+    "size_in": "24 dia (2' opening in top slab)",
+    "frame_height_in": null,
+    "material": "SBF 1530 frame and cover, bolt-down (drawn with a diamond pattern)"
+   },
+   "pipe_connections": "Custom holes per job requirements; custom precast flow invert available. Side inflow through the 4 in gap between the raised top slab and the riser.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar; 3 in x 10 in galv. pipe nipples with cast-in galv. pipe caps and cast-in pipe sleeves at the four corners",
+   "variants": [],
+   "other_dimensions": {
+    "outside_plan": "4' x 4' (48 x 48 in)",
+    "top_slab": "4' x 4' x 6 in thick",
+    "side_opening_height": "4 in (top slab stands on four pipe nipples)",
+    "riser_section_height": "1'-5 1/4\" (17.25 in)",
+    "base_inside_height": "3' (36 in) above 6 in floor",
+    "overall_height_as_drawn": "5'-9 3/8\" (69.375 in)",
+    "lifting_pins": "2t x 3-3/8"
+   },
+   "notes": "Drop inlet whose top slab is raised 4 in on galvanized pipe legs so water enters around the perimeter; steps and ladders available. Heights shown are nominal; actual dimensions vary to allow a 1/2 in mortar or sealant joint. All dimensions +/-, verify before construction.",
+   "confidence": "high",
+   "unclear": "Whether the SBF 1530 cover is a solid lid or a grate is not stated (it is called \"Frame and Cover\")."
+  },
+  {
+   "file": "sanitary_sewer",
+   "page": 4,
+   "detail": "36' DIAMETER MANHOLE (REV. 09/07)",
+   "name": "Precast manhole 36 in dia",
+   "category": "Manhole",
+   "plan_shape": "round",
+   "inside_length_in": null,
+   "inside_width_in": null,
+   "inside_diameter_in": 36,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": null,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": "eccentric",
+    "height_in": 24,
+    "top_opening_in": 24
+   },
+   "frame_cover_or_grate": {
+    "type": "solid cover",
+    "size_in": "24 dia",
+    "frame_height_in": null,
+    "material": "Cast iron frame and cover per specifications; grade rings 3 in and 6 in as required"
+   },
+   "pipe_connections": "Custom holes per job requirements; flexible pipe-to-manhole connectors; custom precast flow invert available.",
+   "materials": "Precast (wet cast) reinforced concrete to ASTM C-478, 4000 psi min; rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; monolithic base; T-LOCK PVC protective lining by special order",
+   "variants": [
+    {
+     "label": "Eccentric cone, 24 in tall",
+     "cone": {
+      "type": "eccentric",
+      "height_in": 24,
+      "top_opening_in": 24
+     }
+    },
+    {
+     "label": "Eccentric flat top, 24 in opening 6 in from edge (580 lb)",
+     "cone": {
+      "type": "flat top",
+      "height_in": null,
+      "top_opening_in": 24
+     }
+    },
+    {
+     "label": "Concentric flat top, 24 in opening (580 lb)",
+     "cone": {
+      "type": "flat top",
+      "height_in": null,
+      "top_opening_in": 24
+     }
+    }
+   ],
+   "other_dimensions": {
+    "outside_diameter": "4' (48 in)",
+    "ext_base_diameter": "5'-0\" (60 in)",
+    "base_section_wall_height": "26 in above 6 in slab",
+    "ext_base_weight": "1,940 lb",
+    "shaft_section_heights": "12, 18, 24 in standard; custom available",
+    "shafting_and_cone_weight": "680 lb/ft",
+    "flat_top_weight": "580 lb",
+    "lifting_pins": "2t x 3-3/8"
+   },
+   "notes": "Concentric cone NOT available for 36 in diameter. Steps and ladders available. Custom flat-top configurations (e.g. rectangular hatch) available. Title block prints 36' (foot mark) for 36 in.",
+   "confidence": "high",
+   "unclear": "Flat top thickness is not dimensioned."
+  },
+  {
+   "file": "sanitary_sewer",
+   "page": 5,
+   "detail": "48\" DIAMETER MANHOLE (REV. 09/07)",
+   "name": "Precast manhole 48 in dia",
+   "category": "Manhole",
+   "plan_shape": "round",
+   "inside_length_in": null,
+   "inside_width_in": null,
+   "inside_diameter_in": 48,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": 10,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": "eccentric",
+    "height_in": 24,
+    "top_opening_in": 24
+   },
+   "frame_cover_or_grate": {
+    "type": "solid cover",
+    "size_in": "24 dia",
+    "frame_height_in": null,
+    "material": "Cast iron frame and cover per specifications; grade rings 3 in and 6 in as required"
+   },
+   "pipe_connections": "Custom holes per job requirements; flexible pipe-to-manhole connectors; custom precast flow invert available.",
+   "materials": "Precast (wet cast) reinforced concrete to ASTM C-478, 4000 psi min; rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; monolithic base; T-LOCK PVC protective lining by special order",
+   "variants": [
+    {
+     "label": "Eccentric cone, 24 in or 32 in tall",
+     "cone": {
+      "type": "eccentric",
+      "height_in": "24 or 32",
+      "top_opening_in": 24
+     }
+    },
+    {
+     "label": "Concentric cone, 24 in or 36 in tall",
+     "cone": {
+      "type": "concentric",
+      "height_in": "24 or 36",
+      "top_opening_in": 24
+     }
+    },
+    {
+     "label": "Eccentric flat top, 10 in thick, 24 in opening 6 in from edge (2,020 lb)",
+     "cone": {
+      "type": "flat top",
+      "height_in": 10,
+      "top_opening_in": 24
+     }
+    },
+    {
+     "label": "Concentric flat top, 10 in thick, 24 in opening (2,020 lb)",
+     "cone": {
+      "type": "flat top",
+      "height_in": 10,
+      "top_opening_in": 24
+     }
+    }
+   ],
+   "other_dimensions": {
+    "outside_diameter": "5' (60 in)",
+    "ext_base_diameter": "6' (72 in), 6 in projection beyond wall",
+    "base_section_wall_height": "2'-6\" (30 in) above 6 in slab",
+    "ext_base_weight": "sanitary sewer 6,400 lb; storm drain 5,780 lb",
+    "shaft_section_heights": "12, 16, 18, 24, 30, 32, 36, 48 in standard; custom available",
+    "shafting_and_cone_weight": "1,060 lb/ft",
+    "flat_top_weight": "2,020 lb",
+    "lifting_pins": "2t x 3-3/8"
+   },
+   "notes": "Eccentric and concentric cones available. 24 in dia opening standard on flat tops, other sizes available. Steps and ladders available.",
+   "confidence": "high",
+   "unclear": ""
+  },
+  {
+   "file": "sanitary_sewer",
+   "page": 6,
+   "detail": "48' x 48\" STORM DRAIN MANHOLE (REV. 09/07)",
+   "name": "Storm drain manhole 48x48 box base with transition top",
+   "category": "Manhole",
+   "plan_shape": "rectangular",
+   "inside_length_in": 48,
+   "inside_width_in": 48,
+   "inside_diameter_in": null,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 6,
+   "top_slab_thickness_in": 14,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": "flat top",
+    "height_in": 14,
+    "top_opening_in": 48
+   },
+   "frame_cover_or_grate": {
+    "type": "solid cover",
+    "size_in": null,
+    "frame_height_in": null,
+    "material": "not specified on this sheet"
+   },
+   "pipe_connections": "Standard knockout 1 each side: max 42 in, min 18 in.",
+   "materials": "Precast reinforced concrete, 4000 psi min at 28 days (Type II / Type I-II low alkali Portland cement, ASTM C150); rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; tongue and groove joints sealed with mastic tape, rolled mastic or mortar",
+   "variants": [
+    {
+     "label": "Transition top, 48 in opening",
+     "cone": {
+      "type": "flat top",
+      "height_in": 14,
+      "top_opening_in": 48
+     }
+    },
+    {
+     "label": "Transition top, 36 in opening",
+     "cone": {
+      "type": "flat top",
+      "height_in": 14,
+      "top_opening_in": 36
+     }
+    },
+    {
+     "label": "Transition top, 24 in opening (also available in 8 in slab)",
+     "cone": {
+      "type": "flat top",
+      "height_in": 14,
+      "top_opening_in": 24
+     },
+     "top_slab_thickness_in": "14 or 8"
+    }
+   ],
+   "other_dimensions": {
+    "outside_plan": "5' x 5' (60 x 60 in)",
+    "base_box_height": "3'-10\" (46 in) overall incl. 6 in floor",
+    "base_box_weight": "5,260 lb",
+    "riser_section_height": "48 in max",
+    "riser_weight": "1,350 lb/ft",
+    "transition_top_slab": "5' square x 1'-2\" thick, 2,060 lb",
+    "manhole_shafting_above": "round shafting variable to 48 in per section, 1,060 lb/ft (matches 48 in dia manhole shafting)",
+    "lifting_pins": "2t x 3-3/8"
+   },
+   "notes": "Square box base with square transition slab to round manhole shafting above. Title block prints 48' (foot mark) for 48 in. Same sheet as drainage_structures page 6 (catalog page 49 repeated as page 111).",
+   "confidence": "high",
+   "unclear": ""
+  },
+  {
+   "file": "sanitary_sewer",
+   "page": 7,
+   "detail": "60' DIAMETER MANHOLE (REV. 09/07)",
+   "name": "Precast manhole 60 in dia",
+   "category": "Manhole",
+   "plan_shape": "round",
+   "inside_length_in": null,
+   "inside_width_in": null,
+   "inside_diameter_in": 60,
+   "wall_thickness_in": 6,
+   "base_thickness_in": 8,
+   "top_slab_thickness_in": 12,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": "eccentric",
+    "height_in": 36,
+    "top_opening_in": 24
+   },
+   "frame_cover_or_grate": {
+    "type": "solid cover",
+    "size_in": "24 dia",
+    "frame_height_in": null,
+    "material": "Cast iron frame and cover per specifications; grade rings 3 in and 6 in as required"
+   },
+   "pipe_connections": "Custom holes per job requirements; flexible pipe-to-manhole connectors; custom precast flow invert available.",
+   "materials": "Precast (wet cast) reinforced concrete to ASTM C-478, 4000 psi min; rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; monolithic base; T-LOCK PVC protective lining by special order",
+   "variants": [
+    {
+     "label": "Eccentric cone, 36 in tall (5 in vertical lip at base)",
+     "cone": {
+      "type": "eccentric",
+      "height_in": 36,
+      "top_opening_in": 24
+     }
+    },
+    {
+     "label": "Eccentric flat top, 12 in thick, 24 in opening (3,600 lb)",
+     "cone": {
+      "type": "flat top",
+      "height_in": 12,
+      "top_opening_in": 24
+     }
+    },
+    {
+     "label": "Concentric flat top, 12 in thick, 24 in opening (3,600 lb)",
+     "cone": {
+      "type": "flat top",
+      "height_in": 12,
+      "top_opening_in": 24
+     }
+    }
+   ],
+   "other_dimensions": {
+    "outside_diameter": "6' (72 in)",
+    "ext_base_diameter": "7' (84 in), 6 in projection beyond wall",
+    "base_section_wall_height": "4' max (48 in) above 8 in slab",
+    "ext_base_weight": "sanitary sewer 12,000 lb; storm drain 9,900 lb",
+    "shaft_section_heights": "12, 18, 24, 36 in standard; custom available",
+    "shafting_and_cone_weight": "1,320 lb/ft",
+    "flat_top_weight": "3,600 lb",
+    "lifting_pins": "4t x 3-3/4"
+   },
+   "notes": "Concentric cone NOT available for 60 in diameter. Steps and ladders available. Title block prints 60' (foot mark) for 60 in.",
+   "confidence": "high",
+   "unclear": ""
+  },
+  {
+   "file": "sanitary_sewer",
+   "page": 8,
+   "detail": "72\" DIAMETER MANHOLE (REV. 09/07)",
+   "name": "Precast manhole 72 in dia",
+   "category": "Manhole",
+   "plan_shape": "round",
+   "inside_length_in": null,
+   "inside_width_in": null,
+   "inside_diameter_in": 72,
+   "wall_thickness_in": 7,
+   "base_thickness_in": 8,
+   "top_slab_thickness_in": 12,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": "flat top",
+    "height_in": 12,
+    "top_opening_in": 24
+   },
+   "frame_cover_or_grate": {
+    "type": "solid cover",
+    "size_in": "24 dia",
+    "frame_height_in": null,
+    "material": "Cast iron frame and cover per specifications; grade rings 3 in and 6 in as required"
+   },
+   "pipe_connections": "Custom holes per job requirements; flexible pipe-to-manhole connectors; custom precast flow invert available.",
+   "materials": "Precast (wet cast) reinforced concrete to ASTM C-478, 4000 psi min; rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; monolithic base; T-LOCK PVC protective lining by special order",
+   "variants": [
+    {
+     "label": "Eccentric flat top, 24 in opening 7 in from edge",
+     "cone": {
+      "type": "flat top",
+      "height_in": 12,
+      "top_opening_in": 24
+     }
+    },
+    {
+     "label": "Concentric flat top, 24 in opening",
+     "cone": {
+      "type": "flat top",
+      "height_in": 12,
+      "top_opening_in": 24
+     }
+    }
+   ],
+   "other_dimensions": {
+    "outside_diameter": "7'-2\" (86 in)",
+    "ext_base_diameter": "8'-2\" (98 in)",
+    "base_section_wall_height": "4'-2\" max (50 in) above 8 in slab",
+    "ext_base_weight": "5,300 lb + 1,810 lb/ft",
+    "shaft_section_heights": "12, 18, 24, 36, 48 in standard; custom available",
+    "shafting_weight": "1,810 lb/ft",
+    "flat_top_weight": "5,600 lb",
+    "lifting_pins": "4t x 3-3/4"
+   },
+   "notes": "NO CONES AVAILABLE for 72 in; flat top only (custom openings available). Steps and ladders available.",
+   "confidence": "high",
+   "unclear": ""
+  },
+  {
+   "file": "sanitary_sewer",
+   "page": 9,
+   "detail": "96' DIAMETER MANHOLE (REV. 09/07)",
+   "name": "Precast manhole 96 in dia with octagonal base",
+   "category": "Manhole",
+   "plan_shape": "round",
+   "inside_length_in": null,
+   "inside_width_in": null,
+   "inside_diameter_in": 96,
+   "wall_thickness_in": 9,
+   "base_thickness_in": 12,
+   "top_slab_thickness_in": 12,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": "flat top",
+    "height_in": 12,
+    "top_opening_in": 24
+   },
+   "frame_cover_or_grate": {
+    "type": "solid cover",
+    "size_in": "24 dia",
+    "frame_height_in": null,
+    "material": "Cast iron frame and cover per specifications; grade rings 3 in and 6 in as required"
+   },
+   "pipe_connections": "Custom holes where required.",
+   "materials": "Precast (wet cast) reinforced concrete to ASTM C-478, 4000 psi min; rebar ASTM A-706/A-615 Gr 40 and 60; polypropylene fibers; monolithic base; T-LOCK PVC protective lining by special order",
+   "variants": [
+    {
+     "label": "Eccentric flat top, 24 in opening 9 in from edge",
+     "cone": {
+      "type": "flat top",
+      "height_in": 12,
+      "top_opening_in": 24
+     }
+    },
+    {
+     "label": "Concentric flat top, 24 in opening",
+     "cone": {
+      "type": "flat top",
+      "height_in": 12,
+      "top_opening_in": 24
+     }
+    }
+   ],
+   "other_dimensions": {
+    "outside_diameter": "9'-6\" (114 in)",
+    "oct_base": "separate octagonal slab, 10'-6\" (126 in) across flats, 11'-4 3/8\" across corners, 4'-4 1/4\" side length",
+    "oct_base_thickness": "12 in slab, 17 in overall including raised seat",
+    "oct_base_weight": "18,000 lb",
+    "bottom_shaft_section_height": "48 in max",
+    "shaft_section_heights": "12, 18, 24, 36, 48 in standard; custom available",
+    "shafting_weight": "3,020 lb/ft",
+    "flat_top_weight": "13,000 lb",
+    "lifting_pins": "4t x 5-1/2"
+   },
+   "notes": "NO CONES AVAILABLE for 96 in; flat top only. Base is a separate octagonal slab rather than a monolithic extended base. Steps and ladders available. Title block prints 96' (foot mark) for 96 in.",
+   "confidence": "high",
+   "unclear": ""
+  },
+  {
+   "file": "sanitary_sewer",
+   "page": 10,
+   "detail": "MANHOLE INVERTS CONFIGURTIONS (REV. 03/08)",
+   "name": "Manhole invert channel configurations",
+   "category": "Other",
+   "plan_shape": "round",
+   "inside_length_in": null,
+   "inside_width_in": null,
+   "inside_diameter_in": null,
+   "wall_thickness_in": null,
+   "base_thickness_in": null,
+   "top_slab_thickness_in": null,
+   "typical_depth_ft": {
+    "min": null,
+    "max": null
+   },
+   "sump_depth_in": null,
+   "cone": {
+    "type": null,
+    "height_in": null,
+    "top_opening_in": null
+   },
+   "frame_cover_or_grate": {
+    "type": "none",
+    "size_in": null,
+    "frame_height_in": null,
+    "material": null
+   },
+   "pipe_connections": "Outlet at 0 deg. Four layouts shown: straight through (180 -> 0); tee (90 and 270 -> 0); cross (90, 180, 270 -> 0); wye (180 plus two angled branches each side -> 0).",
+   "materials": "Precast flow invert cast in manhole base",
+   "variants": [],
+   "other_dimensions": {
+    "angle_convention": "0 deg = outlet, 90 / 180 / 270 deg marked around the base"
+   },
+   "notes": "Any configuration available on request. No dimensions printed. Title is misspelled on the sheet (CONFIGURTIONS).",
+   "confidence": "high",
+   "unclear": ""
+  }
+ ]
+}

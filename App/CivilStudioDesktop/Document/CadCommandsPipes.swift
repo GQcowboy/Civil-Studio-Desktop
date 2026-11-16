@@ -227,6 +227,14 @@ final class PlaceStructureCommand: CadCommand {
                 if fixedRotation == nil {
                     let other = vi + 1 < pts.count ? pts[vi + 1].plan : (vi > 0 ? pts[vi - 1].plan : nil)
                     if let o = other { rot = (o - loc).angle * 180 / .pi }
+                    // A fitting, valve or hydrant from a library is turned so its ports meet the pipes
+                    // either side of it: a bend follows the run whichever way the run turns.
+                    if t.mount == .pipe || !t.solids.isEmpty {
+                        var leaving: [Double] = []
+                        if vi > 0 { leaving.append((pts[vi - 1].plan - loc).angle * 180 / .pi) }
+                        if vi + 1 < pts.count { leaving.append((pts[vi + 1].plan - loc).angle * 180 / .pi) }
+                        if let fitted = t.rotation(fitting: leaving) { rot = fitted }
+                    }
                 }
                 attached = n.runs[b.ri].name
                 pipeType = proj.pipeCatalog.type(id: n.runs[b.ri].pipeTypeID)

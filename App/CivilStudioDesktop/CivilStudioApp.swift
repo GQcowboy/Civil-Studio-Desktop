@@ -4,14 +4,15 @@ import CivilCore
 struct CivilStudioApp: App {
     @ObservedObject private var theme = ThemeStore.shared
 
-    init() { AgentConnector.shared.startIfEnabled() }
+    init() { AgentConnector.shared.startIfEnabled(); EscapeKey.install() }
 
     var body: some Scene {
         DocumentGroup(newDocument: { ProjectDocument() }) { config in
             MainWindow()
                 .environmentObject(config.document)
                 .frame(minWidth: 1100, minHeight: 700)
-                .onAppear { theme.apply(); config.document.fileURL = config.fileURL }
+                // The headless hook is armed here, once the document knows its file: it only drives a document named on the command line.
+                .onAppear { theme.apply(); config.document.fileURL = config.fileURL; SnapshotSupport.armIfRequested(document: config.document) }
                 .onChange(of: config.fileURL) { _, u in config.document.fileURL = u }
         }
         .commands {

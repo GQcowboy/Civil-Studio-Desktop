@@ -143,14 +143,51 @@ final class PlanNSView: NSView {
     override var isFlipped: Bool { false }
     override var acceptsFirstResponder: Bool { true }
 
+    /// Times the passes of a redraw while a benchmark runs (`benchmark(frames:)`); nil otherwise.
+    final class PassClock {
+        private(set) var totals: [(String, Double)] = []
+        private var last = CFAbsoluteTimeGetCurrent()
+        var counts: [String: Int] = [:]
+        func start() { last = CFAbsoluteTimeGetCurrent() }
+        func lap(_ name: String) {
+            let now = CFAbsoluteTimeGetCurrent()
+            if let i = totals.firstIndex(where: { $0.0 == name }) { totals[i].1 += now - last } else { totals.append((name, now - last)) }
+            last = now
+        }
+    }
+    private var passClock: PassClock?
+
+    /// Redraws the whole view `frames` times into a bitmap at the screen's resolution and says how long a
+    /// redraw takes and where the time goes. For `@bench` in headless scripts.
+    func benchmark(frames: Int) -> String {
+        guard let rep = bitmapImageRepForCachingDisplay(in: bounds) else { return "no bitmap" }
+        let n = max(1, frames)
+        contentDirty = true
+        cacheDisplay(in: bounds, to: rep)                       // warm the caches
+        let clock = PassClock(); passClock = clock
+        let t0 = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<n { contentDirty = true; cacheDisplay(in: bounds, to: rep) }
+        let full = (CFAbsoluteTimeGetCurrent() - t0) / Double(n) * 1000
+        passClock = nil
+        // With the drawing unchanged: what a mouse move costs.
+        let t1 = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<n { cacheDisplay(in: bounds, to: rep) }
+        let over = (CFAbsoluteTimeGetCurrent() - t1) / Double(n) * 1000
+        let parts = clock.totals.map { String(format: "%@ %.2f", $0.0, $0.1 / Double(n) * 1000) }.joined(separator: ", ")
+        let counts = clock.counts.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")
+        return String(format: "%.2f ms a full redraw, %.2f ms with the drawing unchanged, at %d x %d pixels (%@)%@", full, over, rep.pixelsWide, rep.pixelsHigh, parts, counts.isEmpty ? "" : "; " + counts)
+    }
+
     private func subscribe() {
         cancellables.removeAll()
         guard let doc = document else { return }
-        doc.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
-        doc.viewState.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
-        doc.engine.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
-        doc.pointClouds.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
-        ThemeStore.shared.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.needsDisplay = true }.store(in: &cancellables)
+        // Any change to the drawing, to what is shown, to a command or to the theme may change the drawing as
+        // drawn. The crosshair's position is not one of these (`ViewState.cursor` is its own object).
+        doc.objectWillChange.sink { [weak self] _ in self?.contentChanged() }.store(in: &cancellables)
+        doc.viewState.objectWillChange.sink { [weak self] _ in self?.contentChanged() }.store(in: &cancellables)
+        doc.engine.objectWillChange.sink { [weak self] _ in self?.contentChanged() }.store(in: &cancellables)
+        doc.pointClouds.objectWillChange.sink { [weak self] _ in self?.contentChanged() }.store(in: &cancellables)
+        ThemeStore.shared.objectWillChange.sink { [weak self] _ in self?.contentChanged() }.store(in: &cancellables)
     }
 
     override func updateTrackingAreas() {
@@ -256,8 +293,87 @@ final class PlanNSView: NSView {
 
     // MARK: Drawing
 
+    /// The drawing as it was last drawn, kept as a bitmap. Moving the mouse (the crosshair, snaps, a rubber
+    /// band, a selection window) repaints only what lies over the drawing; the drawing itself is drawn again
+    /// when it, the view or what is shown changes.
+    private struct ContentKey: Equatable { var scale: CGFloat; var center: Point2D; var width: Int; var height: Int; var raster: CGFloat }
+    private var contentBitmap: CGContext?
+    private var contentImage: CGImage?
+    private var contentKey: ContentKey?
+    private var contentDirty = true
+    /// Above zero while the mouse is only moving over the drawing: redraws asked for then keep the drawing's bitmap.
+    private var cursorOnlyDepth = 0
+
+    /// Every other request to redraw means the drawing may have changed.
+    override var needsDisplay: Bool {
+        get { super.needsDisplay }
+        set { if newValue, cursorOnlyDepth == 0 { contentDirty = true }; super.needsDisplay = newValue }
+    }
+
+    /// Another screen (its resolution or its colours): the bitmap is made again to match.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        contentBitmap = nil; contentImage = nil
+        needsDisplay = true
+    }
+
+    /// Runs changes that only move what is drawn over the drawing (the cursor, a snap marker, a drag).
+    private func cursorOnly(_ body: () -> Void) { cursorOnlyDepth += 1; body(); cursorOnlyDepth -= 1 }
+
+    /// The drawing, what is shown or the theme changed: the drawing is drawn again, whatever the mouse is doing.
+    private func contentChanged() {
+        if Thread.isMainThread { contentDirty = true; super.needsDisplay = true }
+        else { DispatchQueue.main.async { [weak self] in self?.contentDirty = true; self?.needsDisplay = true } }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext, let doc = document else { return }
+        if !didInitialZoom, doc.xrefs.bounds != nil { zoomExtents() }
+        // A sheet viewport draws straight onto the page, as vectors.
+        guard plot == nil else { drawContent(ctx, doc, target: nil); return }
+        let raster = window?.backingScaleFactor ?? 2
+        let key = ContentKey(scale: scale, center: center, width: Int((bounds.width * raster).rounded()), height: Int((bounds.height * raster).rounded()), raster: raster)
+        if contentDirty || contentImage == nil || contentKey != key { renderContent(doc, key) }
+        if let image = contentImage {
+            ctx.saveGState()
+            ctx.setBlendMode(.copy); ctx.interpolationQuality = .none
+            ctx.draw(image, in: bounds)
+            ctx.restoreGState()
+            passClock?.start()
+        } else {
+            drawContent(ctx, doc, target: nil)
+        }
+        drawOverlay(ctx, doc)
+    }
+
+    /// Draws the drawing into the kept bitmap, at the screen's resolution and in its colour space.
+    private func renderContent(_ doc: ProjectDocument, _ key: ContentKey) {
+        contentImage = nil                       // nothing else holds the pixels while they are redrawn
+        contentKey = nil
+        guard key.width > 0, key.height > 0, key.width * key.height <= 80_000_000 else { contentBitmap = nil; return }
+        if contentBitmap == nil || contentBitmap?.width != key.width || contentBitmap?.height != key.height {
+            let space = window?.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+            contentBitmap = CGContext(data: nil, width: key.width, height: key.height, bitsPerComponent: 8, bytesPerRow: key.width * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+                ?? CGContext(data: nil, width: key.width, height: key.height, bitsPerComponent: 8, bytesPerRow: key.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        }
+        guard let c = contentBitmap, let data = c.data else { return }
+        let target = PixelTarget(pixels: data.assumingMemoryBound(to: UInt32.self), width: key.width, height: key.height, scale: key.raster, space: c.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!)
+        c.saveGState()
+        c.scaleBy(x: key.raster, y: key.raster)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+        drawContent(c, doc, target: target)
+        NSGraphicsContext.restoreGraphicsState()
+        c.restoreGState()
+        contentImage = c.makeImage()
+        contentKey = key
+        contentDirty = false
+    }
+
+    /// The drawing itself: map, underlays, surfaces, linework, points and the civil objects.
+    private func drawContent(_ ctx: CGContext, _ doc: ProjectDocument, target: PixelTarget?) {
         let vs = doc.viewState
         let project = doc.project
         // On paper nothing is selected and the page shows through.
@@ -266,10 +382,11 @@ final class PlanNSView: NSView {
             ctx.setFillColor(theme.background.cgColor)
             ctx.fill(bounds)
         }
-        if !didInitialZoom, doc.xrefs.bounds != nil { zoomExtents() }
+        let clock = passClock; clock?.start()
 
         if plot?.showMap ?? true { drawBackgroundMap(ctx, project) }
         if plot == nil { drawGrid(ctx) }
+        clock?.lap("background")
         // Underlays (PDF sheets, point clouds, references) in draw order: lower
         // values first, so DRAWORDER Front/Back works across the three kinds.
         let hidden = doc.hiddenRefs       // hidden for now (Hide, Isolate) and switched off in the Prospector
@@ -279,6 +396,7 @@ final class PlanNSView: NSView {
             drawPointClouds(ctx, doc, order: o, hidden: hidden)
             drawXrefs(ctx, doc, order: o, hidden: hidden)
         }
+        clock?.lap("underlays")
 
         for s in project.surfaces where !project.isHidden(s.id) {
             let selected = selection?.surfaceID == s.id
@@ -292,7 +410,9 @@ final class PlanNSView: NSView {
             drawContours(ctx, doc.cache.contours(for: s), selected: true)
             drawSurfaceBoundary(ctx, s)
         }
+        clock?.lap("surfaces")
         drawEntities(ctx, project, hidden: Set(hidden.compactMap(\.drawingID)))
+        clock?.lap("linework")
         // Hidden civil objects (HIDEOBJECTS) are dropped from what the passes see.
         let sites: [Site] = project.sites.map { site in
             guard !hidden.isEmpty else { return site }
@@ -303,7 +423,12 @@ final class PlanNSView: NSView {
         }
         if vs.showParcels { for site in sites { drawParcels(ctx, site, selection: selection) } }
         if vs.showFeatureLines { for site in sites { drawFeatureLinesAndGrading(ctx, site, doc: doc, selection: selection) } }
-        if vs.showPoints { drawPoints(ctx, hidden.isEmpty ? project.points : project.points.filter { !hidden.contains(.cogoPoint($0.id)) }, project: project, selection: selection, labels: vs.showPointLabels) }
+        clock?.lap("sites")
+        if vs.showPoints, !project.points.isEmpty {
+            // The eye on a point group is worked into the list; what is hidden for now (Hide, Isolate) is asked point by point.
+            drawPoints(ctx, pointList(for: project, key: "drawing", stamp: doc.projectGeneration), project: project, hidden: vs.hiddenRefs, selection: selection, labels: vs.showPointLabels, target: target)
+        }
+        clock?.lap("points")
         if plot == nil, let r = project.floorReports.first(where: { $0.id == vs.shownFloorReportID }) { drawFloorReport(ctx, r) }
         if vs.showCorridors {
             for c in project.corridors where !project.isHidden(c.id) { drawCorridor(ctx, c, model: doc.cache.corridorModel(for: c, project: project), selected: selection?.corridorID == c.id, sections: vs.showCorridorSections) }
@@ -323,8 +448,16 @@ final class PlanNSView: NSView {
                 drawPipeNetwork(ctx, m, selection: selection)
             }
         }
+        clock?.lap("civil objects")
         // A plan sheet stops here: no selection, grips, previews or screen furniture on paper.
-        guard plot == nil else { return }
+    }
+
+    /// What lies over the drawing on screen: sheet frames, highlights, grips, previews, the snap marker and
+    /// the scale bar. Drawn on every redraw.
+    private func drawOverlay(_ ctx: CGContext, _ doc: ProjectDocument) {
+        let vs = doc.viewState
+        let project = doc.project
+        let clock = passClock
         vs.planVisibleBounds = visibleWorld
         if vs.showSheetFrames { drawSheetFrames(ctx, doc) }
         drawQuickProfile(ctx, doc)
@@ -354,6 +487,7 @@ final class PlanNSView: NSView {
         }
         drawScaleBar(ctx, unit: project.linearUnit)
         if doc.xrefs.bounds == nil { drawEmptyHint(ctx) }
+        clock?.lap("overlay")
     }
 
     private func drawEmptyHint(_ ctx: CGContext) {
@@ -589,7 +723,7 @@ final class PlanNSView: NSView {
                 path.addLines(between: clip.map(toView)); path.closeSubpath()
                 if x.clip?.inverted == true { path.addRect(bounds.insetBy(dx: -2, dy: -2)); ctx.addPath(path); ctx.clip(using: .evenOdd) } else { ctx.addPath(path); ctx.clip() }
             }
-            for p in r.allProjects {
+            for (pi, p) in r.allProjects.enumerated() {
                 for s in p.surfaces where !p.isHidden(s.id) {
                     if vs.showTinEdges { drawTin(ctx, s, selected: false) }
                     if vs.showContours { drawContours(ctx, doc.cache.contours(for: s), selected: false) }
@@ -597,7 +731,10 @@ final class PlanNSView: NSView {
                 drawEntities(ctx, p)
                 if vs.showParcels { for site in p.sites { drawParcels(ctx, site, selection: nil) } }
                 if vs.showFeatureLines { for var site in p.sites { site.gradingGroups = []; drawFeatureLinesAndGrading(ctx, site, doc: doc, selection: nil) } }
-                if vs.showPoints { drawPoints(ctx, p.points, project: p, selection: nil, labels: vs.showPointLabels) }
+                if vs.showPoints, !p.points.isEmpty {
+                    // No pixel target: a reference is faded and may be clipped, which only the context knows.
+                    drawPoints(ctx, pointList(for: p, key: "\(x.id.uuidString)/\(pi)", stamp: referenceStamp(p)), project: p, hidden: [], selection: nil, labels: vs.showPointLabels, target: nil)
+                }
                 for a in p.alignments { drawAlignment(ctx, a, geometry: doc.cache.geometry(for: a), selected: false, unit: p.linearUnit, showStations: false) }
                 if vs.showPipeNetworks { for n in p.pipeNetworks { drawPipeNetwork(ctx, n, selection: nil, project: p) } }
             }
@@ -1236,63 +1373,92 @@ final class PlanNSView: NSView {
         text.draw(at: CGPoint(x: c.x - size.width / 2, y: c.y - size.height / 2))
     }
 
+    /// The points of a drawing ready to draw, kept until the drawing changes: this drawing's by its
+    /// generation, a reference's by a fingerprint of its points.
+    private var pointLists: [String: (stamp: Int, list: PointDrawList)] = [:]
+
+    private func pointList(for project: Project, key: String, stamp: Int) -> PointDrawList {
+        if let e = pointLists[key], e.stamp == stamp { return e.list }
+        if pointLists.count > 24 { pointLists.removeAll() }
+        let list = PointDrawList(project: project)
+        pointLists[key] = (stamp, list)
+        return list
+    }
+
+    private func referenceStamp(_ p: Project) -> Int {
+        var h = Hasher()
+        var sum = 0.0, letters = 0
+        for pt in p.points { sum += pt.location.x + pt.location.y + pt.location.z; letters &+= pt.rawDescription.utf8.count }
+        h.combine(p.points.count); h.combine(p.points.first?.id); h.combine(p.points.last?.id); h.combine(sum); h.combine(letters)
+        h.combine(p.pointGroups); h.combine(p.pointDisplay); h.combine(p.hidden)
+        return h.finalize()
+    }
+
     /// Points with the markers and labels of their styles (the point's own, its point group's, or the
     /// drawing's default). `project` is the drawing the points belong to: this one, or a reference's.
-    private func drawPoints(_ ctx: CGContext, _ points: [CogoPoint], project: Project, selection: Selection?, labels: Bool) {
+    /// On screen each marker style is drawn once and stamped at its points; on paper markers stay vectors.
+    private func drawPoints(_ ctx: CGContext, _ list: PointDrawList, project: Project, hidden: Set<EntityRef>, selection: Selection?, labels: Bool, target: PixelTarget?) {
         let visible = CGRect(origin: .zero, size: bounds.size).insetBy(dx: -40, dy: -40)
-        let resolver = PointDisplayResolver(project: project)
         let display = project.pointDisplay
-        let table = project.layerTable
         let raster = plot?.rasterScale ?? window?.backingScaleFactor ?? 2
         let s = Double(scale)
+        let cx = center.x, cy = center.y, mx = Double(bounds.midX), my = Double(bounds.midY)
+        let minX = Double(visible.minX), maxX = Double(visible.maxX), minY = Double(visible.minY), maxY = Double(visible.maxY)
 
-        // Markers, grouped by style and colour so each group is one path.
-        struct Batch { var style: PointStyle; var color: Int; var places: [CGPoint] = [] }
-        var batches: [String: Batch] = [:]
-        var shown: [(CogoPoint, CGPoint, CGFloat)] = []
-        for p in points {
-            let v = toView(p.location.plan)
-            guard visible.contains(v) else { continue }
-            if shown.count >= 20000 { break }
-            let style = resolver.style(for: p)
-            let color = style.color ?? (p.layer.isEmpty ? -1 : (table[p.layer.lowercased()]?.color ?? -1))
-            let key = "\(style.id.uuidString)/\(color)"
-            batches[key, default: Batch(style: style, color: color)].places.append(v)
-            shown.append((p, v, CGFloat(style.screenSize(scale: s))))
+        // Where each point lands, by marker style and colour.
+        var places = [[CGPoint]](repeating: [], count: list.batches.count)
+        var shown: [(Int, CGPoint)] = []
+        for (i, item) in list.items.enumerated() {
+            let vx = (item.x - cx) * s + mx, vy = (item.y - cy) * s + my
+            guard vx >= minX, vx <= maxX, vy >= minY, vy <= maxY else { continue }
+            if !hidden.isEmpty, hidden.contains(.cogoPoint(list.ids[i])) { continue }
+            if shown.count >= 250_000 { break }
+            let v = CGPoint(x: vx, y: vy)
+            places[Int(item.batch)].append(v)
+            shown.append((i, v))
         }
-        for b in batches.values {
-            let color = b.color < 0 ? theme.pointMarker : theme.aci(b.color)
-            PointMarkerRenderer.draw(b.style, display: display, at: b.places, size: CGFloat(b.style.screenSize(scale: s)), color: color, raster: raster, in: ctx)
+        let sizes = list.batches.map { CGFloat($0.style.screenSize(scale: s)) }
+        passClock?.lap("point setup")
+        let space = target?.space ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        for (b, batch) in list.batches.enumerated() where !places[b].isEmpty {
+            let color = batch.color < 0 ? theme.pointMarker : theme.aci(batch.color)
+            if plot == nil, let stamp = PointMarkerRenderer.stamp(batch.style, display: display, size: sizes[b], color: color, raster: raster, space: space) {
+                PointMarkerRenderer.stamp(stamp, at: places[b], raster: raster, target: target, in: ctx)
+            } else {
+                PointMarkerRenderer.draw(batch.style, display: display, at: places[b], size: sizes[b], color: color, raster: raster, in: ctx)
+            }
         }
+        passClock?.lap("point markers")
+        passClock?.counts["points shown"] = shown.count
 
         if labels {
             let defaultColor = theme.isDark ? NSColor(calibratedWhite: 0.85, alpha: 1) : theme.dim
-            var attrs: [UUID: [NSAttributedString.Key: Any]] = [:]
-            var heights: [UUID: CGFloat] = [:]
-            var drawn = 0
-            for (p, v, markerSize) in shown {
+            var heights = [CGFloat?](repeating: nil, count: list.labelStyles.count)
+            var drawn = 0, inked = -1
+            ctx.textMatrix = .identity
+            for (i, v) in shown {
                 if drawn >= 5000 { break }
-                let style = resolver.labelStyle(for: p)
+                let item = list.items[i], li = Int(item.label)
+                let style = list.labelStyles[li]
                 guard style.isVisible, !style.components.isEmpty else { continue }
                 let h: CGFloat
-                if let known = heights[style.id] { h = known } else {
+                if let known = heights[li] { h = known } else {
                     // Labels are left out when they would pile up (zoomed far out) or be too small to read.
                     var size = CGFloat(style.screenHeight(scale: s))
                     if style.hideWhenZoomedOut, scale <= 1.5 { size = 0 }
                     if size < 2.5 { size = 0 }
-                    heights[style.id] = size; h = size
-                    attrs[style.id] = [.font: PointMarkerRenderer.labelFont(style, height: max(size, 1)), .foregroundColor: style.color.map { theme.aci($0) } ?? defaultColor]
+                    heights[li] = size; h = size
                 }
-                guard h > 0, let a = attrs[style.id] else { continue }
-                let lines = style.lines(for: p)
-                guard !lines.isEmpty else { continue }
-                let text = NSAttributedString(string: lines.joined(separator: "\n"), attributes: a)
-                text.draw(at: PointMarkerRenderer.labelOrigin(style, at: v, block: text.size(), markerSize: markerSize, textHeight: h))
+                guard h > 0, let label = list.label(i, in: project.points) else { continue }
+                if inked != li { ctx.setFillColor((style.color.map { theme.aci($0) } ?? defaultColor).cgColor); inked = li }
+                PointLabelLayout.draw(label, style: style, at: v, markerSize: sizes[Int(item.batch)], height: h, in: ctx)
                 drawn += 1
             }
+            passClock?.counts["labels"] = drawn
         }
-        if case .point(let id) = selection, let hit = shown.first(where: { $0.0.id == id }) {
-            let r = max(7, hit.2 / 2 + 3)
+        passClock?.lap("point labels")
+        if case .point(let id) = selection, let hit = shown.first(where: { list.ids[$0.0] == id }) {
+            let r = max(7, sizes[Int(list.items[hit.0].batch)] / 2 + 3)
             ctx.setStrokeColor(NSColor.systemBlue.cgColor); ctx.setLineWidth(1.5)
             ctx.strokeEllipse(in: CGRect(x: hit.1.x - r, y: hit.1.y - r, width: 2 * r, height: 2 * r))
         }
@@ -1602,16 +1768,34 @@ final class PlanNSView: NSView {
             ctx.saveGState()
             ctx.translateBy(x: v.x, y: v.y); ctx.rotate(by: CGFloat(s.rotation * .pi / 180))
             let rect = CGRect(x: -l, y: -w, width: 2 * l, height: 2 * w)
-            if fp.round || t?.category == .null { ctx.fillEllipse(in: rect); ctx.strokeEllipse(in: rect) } else { ctx.fill(rect); ctx.stroke(rect) }
-            if let top = t?.parts.first.flatMap({ proj.structureCatalog.part(id: $0.partID) }), max(l, w) > 6 {
+            if let t, !t.solids.isEmpty, t.parts.isEmpty, max(CGFloat(fp.length), CGFloat(fp.width)) * scale > 8 {
+                // A catalog part with a shape of its own is drawn as that shape once it is big enough to make out.
+                CatalogSolidDrawing.draw(t.solids, .fromAbove, in: ctx, scale: scale, fill: theme.background.cgColor, stroke: stroke.cgColor, lineWidth: sel ? 1.6 : 1)
+            } else if fp.round || t?.category == .null { ctx.fillEllipse(in: rect); ctx.strokeEllipse(in: rect) } else {
+                // The body is its largest part, where the catalog puts it and turned as the catalog turns it
+                // (a headwall set square to its pipe), not the box around every part.
+                let placed = (t?.parts ?? []).compactMap { pl in proj.structureCatalog.part(id: pl.partID).map { ($0, pl) } }
+                if let (body, pl) = placed.max(by: { $0.0.footprint.length * $0.0.footprint.width < $1.0.footprint.length * $1.0.footprint.width }), pl.rotation != 0 || pl.offsetX != 0 || pl.offsetY != 0 {
+                    let bl = max(CGFloat(body.footprint.length / 2) * scale, 3), bw = max(CGFloat(body.footprint.width / 2) * scale, 3)
+                    ctx.saveGState()
+                    ctx.translateBy(x: CGFloat(pl.offsetX) * scale, y: CGFloat(pl.offsetY) * scale); ctx.rotate(by: CGFloat(pl.rotation * .pi / 180))
+                    let r = CGRect(x: -bl, y: -bw, width: 2 * bl, height: 2 * bw)
+                    ctx.fill(r); ctx.stroke(r)
+                    ctx.restoreGState()
+                } else { ctx.fill(rect); ctx.stroke(rect) }
+            }
+            if let pl = t?.parts.first, let top = proj.structureCatalog.part(id: pl.partID), max(l, w) > 6 {
                 let tl = CGFloat(top.footprint.length / 2) * scale, tw = CGFloat(top.footprint.width / 2) * scale
                 let inner = CGRect(x: -tl, y: -tw, width: 2 * tl, height: 2 * tw)
+                ctx.saveGState()
+                ctx.translateBy(x: CGFloat(pl.offsetX) * scale, y: CGFloat(pl.offsetY) * scale); ctx.rotate(by: CGFloat(pl.rotation * .pi / 180))
                 ctx.setLineWidth(0.6)
                 if top.shape.isRound { ctx.strokeEllipse(in: inner) }
                 else {
                     ctx.stroke(inner)
                     if top.shape == .grate { for k in 1..<4 { let x = -tl + inner.width * CGFloat(k) / 4; ctx.move(to: CGPoint(x: x, y: -tw)); ctx.addLine(to: CGPoint(x: x, y: tw)) }; ctx.strokePath() }
                 }
+                ctx.restoreGState()
             }
             if max(l, w) > 6 {
                 ctx.setLineWidth(1); ctx.move(to: CGPoint(x: l, y: 0)); ctx.addLine(to: CGPoint(x: l + 6, y: 0)); ctx.strokePath()
@@ -1938,7 +2122,10 @@ final class PlanNSView: NSView {
     override func otherMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
     override func otherMouseUp(with event: NSEvent) { panStart = nil }
 
-    override func mouseDragged(with event: NSEvent) {
+    /// A drag moves the view (drawn again at its new place), a selection window or a grip (drawn over it).
+    override func mouseDragged(with event: NSEvent) { cursorOnly { trackDrag(event) } }
+
+    private func trackDrag(_ event: NSEvent) {
         let v = convert(event.locationInWindow, from: nil)
         if let start = panStart {
             center = Point2D(x: panStartCenter.x - (v.x - start.x) / scale, y: panStartCenter.y - (v.y - start.y) / scale)
@@ -2026,7 +2213,10 @@ final class PlanNSView: NSView {
         currentSnap = CommandSupport.snap(near: w, tolerance: 10 / Double(scale), modes: eng.osnapModes, base: base, doc)
     }
 
-    override func mouseMoved(with event: NSEvent) {
+    /// Moving the mouse changes only what is drawn over the drawing: the crosshair, snaps, a rubber band.
+    override func mouseMoved(with event: NSEvent) { cursorOnly { trackMouse(event) } }
+
+    private func trackMouse(_ event: NSEvent) {
         if let doc = document {
             let v0 = convert(event.locationInWindow, from: nil)
             if gripSticky, hotGrip != nil {
@@ -2059,10 +2249,12 @@ final class PlanNSView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
-        document?.viewState.cursorWorld = nil
-        mouseWorld = nil
-        currentSnap = nil
-        needsDisplay = true
+        cursorOnly {
+            document?.viewState.cursorWorld = nil
+            mouseWorld = nil
+            currentSnap = nil
+            needsDisplay = true
+        }
     }
 
     private var controlWasDown = false

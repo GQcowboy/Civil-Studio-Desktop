@@ -458,7 +458,8 @@ enum CommandSupport {
         }
         // Civil objects: vertices and nodes.
         if modes.contains(.node) || modes.contains(.endpoint) {
-            if doc.viewState.showPoints { for pt in p.points where near(Bounds2D(points: [pt.location.plan])) && !hidden.contains(.cogoPoint(pt.id)) { add(pt.location.plan, .node, 0) } }
+            // The box test comes first and builds nothing: with thousands of points this runs on every mouse move.
+            if doc.viewState.showPoints { for pt in p.points where abs(pt.location.x - c.x) <= tol && abs(pt.location.y - c.y) <= tol && !hidden.contains(.cogoPoint(pt.id)) { add(pt.location.plan, .node, 0) } }
             if doc.viewState.showPipeNetworks { for n in p.pipeNetworks { for s in n.structures where near(Bounds2D(points: [s.location])) && !hidden.contains(.structure(network: n.id, structure: s.id)) { add(s.location, .node, 0) } } }
         }
         if doc.viewState.showPipeNetworks {

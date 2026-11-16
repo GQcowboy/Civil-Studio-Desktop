@@ -9,7 +9,7 @@ enum SheetKind: Identifiable {
     case createAssembly, createCorridor, createParcel, createFeatureLine, createGrading, createPipeNetwork, corridorVolumes(UUID), parcelReport(UUID)
     case layerProperties, draftingSettings, customizeRibbon, planSheets, newSheet
     case elevationEditor(site: UUID, line: UUID), superlinesFromObjects
-    case pipeRunElevations(network: UUID, run: UUID), pipeCatalog, structureCatalog, takeoff
+    case pipeRunElevations(network: UUID, run: UUID), pipeCatalog, structureCatalog, catalogLibraries, takeoff
     case createPointGroup, descriptionKeys, setLocation
     case insertBlock, editAttributes(UUID), blockAttributes(UUID)
     case attachXref(URL, ExternalReference.Kind), xrefManager
@@ -55,6 +55,7 @@ enum SheetKind: Identifiable {
         case .pipeRunElevations(_, let r): return "pipeRunElevations:\(r)"
         case .pipeCatalog: return "pipeCatalog"
         case .structureCatalog: return "structureCatalog"
+        case .catalogLibraries: return "catalogLibraries"
         case .takeoff: return "takeoff"
         case .createPointGroup: return "createPointGroup"
         case .descriptionKeys: return "descriptionKeys"
@@ -1201,6 +1202,20 @@ final class AppCommands: ObservableObject {
         vs.selectedRefs.removeAll { vs.hiddenRefs.contains($0) }
         if let sel = vs.selection, let r = EntityRef(sel), vs.hiddenRefs.contains(r) { vs.selection = nil }
         vs.log("\(refs.count) object(s) hidden (\(vs.hiddenRefs.count) in all). Modify ▸ End Object Isolation shows them again.")
+    }
+
+    /// Leaves only a point group's points showing: the other points are hidden for now, like Hide Objects,
+    /// and End Object Isolation brings them back. (The eyes cannot say this: a point in two groups is drawn
+    /// only while both are on.)
+    func showOnlyPoints(of group: PointGroup) {
+        if project.isOff(group.id) { setHidden([group.id], false, what: "Point group \(group.name)") }
+        let m = PointGroupMatcher(group)
+        let others = project.points.filter { !m.contains($0, description: $0.rawDescription.uppercased()) }.map { EntityRef.cogoPoint($0.id) }
+        guard !others.isEmpty else { vs.log("Every point is in \(group.name).") ; return }
+        vs.hiddenRefs.formUnion(others)
+        vs.selectedRefs.removeAll { vs.hiddenRefs.contains($0) }
+        let message = "Only the points of \(group.name) are showing (\(others.count) hidden). Modify ▸ End Object Isolation shows the rest again."
+        vs.log(message); document.engine.log(message)
     }
 
     /// ISOLATEOBJECTS: everything but the objects disappears.

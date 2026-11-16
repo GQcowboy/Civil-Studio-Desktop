@@ -141,15 +141,18 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
     // MARK: Hidden objects
 
     private var switchedOffMemo: (generation: Int, refs: Set<EntityRef>)?
+    /// What crosses each profile showing, found once per state of the drawing (see `profileCrossings`).
+    var crossingMemo: (generation: Int, found: [String: [ProfileCrossing]]) = (-1, [:])
 
     /// What is switched off in the Prospector, as the references the views draw and pick by: a network is its
-    /// pipes and structures, a block is every reference to it in model space. (Surfaces and corridors have no
+    /// pipes and structures, a block is every reference to it in model space, a point group is its points. (Surfaces and corridors have no
     /// reference; the views ask `project.isHidden` for those.)
     var switchedOffRefs: Set<EntityRef> {
         if let m = switchedOffMemo, m.generation == projectGeneration { return m.refs }
         let p = project, off = p.hidden.ids
         var refs: Set<EntityRef> = []
         if !off.isEmpty {
+            for id in p.pointIDsHiddenByGroups { refs.insert(.cogoPoint(id)) }
             for x in p.xrefs where off.contains(x.id) { refs.insert(.xref(x.id)) }
             for c in p.pointClouds where off.contains(c.id) { refs.insert(.pointCloud(c.id)) }
             for a in p.alignments where off.contains(a.id) { refs.insert(.alignment(a.id)) }
@@ -163,6 +166,24 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
         }
         switchedOffMemo = (projectGeneration, refs)
         return refs
+    }
+
+    private var groupCountMemo: (generation: Int, counts: [UUID: Int])?
+    /// How many points each point group has, counted once per state of the drawing (the Prospector shows
+    /// the counts, and is drawn far more often than the points change).
+    func pointCount(in group: PointGroup) -> Int {
+        if let m = groupCountMemo, m.generation == projectGeneration { return m.counts[group.id] ?? 0 }
+        let p = project
+        let matchers = p.pointGroups.map(PointGroupMatcher.init)
+        var counts = [Int](repeating: 0, count: matchers.count)
+        let asksText = matchers.contains { $0.matchesText }
+        for pt in p.points {
+            let text = asksText ? pt.rawDescription.uppercased() : ""
+            for (i, m) in matchers.enumerated() where m.contains(pt, description: text) { counts[i] += 1 }
+        }
+        let byID = Dictionary(zip(p.pointGroups.map(\.id), counts), uniquingKeysWith: { a, _ in a })
+        groupCountMemo = (projectGeneration, byID)
+        return byID[group.id] ?? 0
     }
 
     /// Everything not to draw or pick: hidden for now (Hide Objects, Isolate) and switched off in the Prospector.
@@ -214,6 +235,22 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
     /// The alignment whose profile view should show: the selected one, or the
     /// baseline of the selected corridor, or the reference alignment of the
     /// selected pipe network.
+    /// What the profile view is showing, as a name its zoom and pan are kept under: a quick profile (by its
+    /// line), else the alignment in context.
+    var profileSubject: String? {
+        if let qp = viewState.quickProfile {
+            let a = qp.path.points.first, b = qp.path.points.last
+            return String(format: "quick %.4f %.4f %.4f %.4f %.4f", qp.length, a?.x ?? 0, a?.y ?? 0, b?.x ?? 0, b?.y ?? 0)
+        }
+        return contextAlignmentID?.uuidString
+    }
+
+    /// The profile view's zoom and pan, when it is for what the view is showing now.
+    var profileViewport: ProfileViewport? {
+        guard let v = viewState.profileViewport, v.subject == profileSubject else { return nil }
+        return v
+    }
+
     var contextAlignmentID: UUID? {
         guard let sel = viewState.selection else { return nil }
         if let a = sel.alignmentID { return a }

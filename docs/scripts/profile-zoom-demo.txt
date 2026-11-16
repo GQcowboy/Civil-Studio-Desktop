@@ -1,0 +1,15 @@
+# Profile view zoom and pan (run on a drawing with an alignment that has profiles, such as the CLI
+# build-sample drawing): select the alignment, zoom 3x about a spot in the profile view, drag it,
+# zoom in and back out (the same stations come back), try to drag it out of sight (it stops with the
+# end of the profile in the middle), show everything again, then make a quick profile along the
+# selected alignment and zoom that (its zoom is its own: the alignment profile keeps none).
+# @profilezoom factor[,fx,fy], @profilepan dx,dy and @profilefit log the stations and elevations on screen.
+@select alignment
+@profilezoom 3,0.5,0.65
+@profilepan 0.08,0
+@profilezoom 2
+@profilezoom 0.5
+@profilepan -5,0
+@profilefit
+CREATEQUICKPROFILE
+@profilezoom 3,0.7,0.6

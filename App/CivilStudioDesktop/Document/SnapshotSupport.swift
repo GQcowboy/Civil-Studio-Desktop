@@ -20,6 +20,18 @@ enum SnapshotSupport {
         // An untitled "Drawing1" restored from autosave can appear next to the
         // document given on the command line; only the named document is driven.
         if document.project.name == "Drawing1", document.project.bounds == nil, CommandLine.arguments.count > 1 { return }
+        // Never a drawing the run did not name: the system can reopen the user's own document beside it (or
+        // instead of it, when no file is given), and a script must not run in that.
+        let named = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }.map { URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath().path }
+        if let url = document.fileURL {
+            guard named.contains(url.standardizedFileURL.resolvingSymlinksInPath().path) else {
+                FileHandle.standardError.write(Data("snapshot: left alone a document that was not named on the command line\n".utf8))
+                return
+            }
+        } else if document.project.bounds != nil || !document.project.pipeNetworks.isEmpty || !document.project.pdfUnderlays.isEmpty {
+            FileHandle.standardError.write(Data("snapshot: left alone an untitled document that already has a drawing in it\n".utf8))
+            return
+        }
         armed = true
         let title = document.project.name
         // The layout goes first so a 3D pane exists by the time the script runs.
@@ -185,6 +197,29 @@ enum SnapshotSupport {
                         default: break
                         }
                         return at.flatMap { c.screenPoint(of: $0) }
+                    }
+                    if line.hasPrefix("@profilezoom ") || line.hasPrefix("@profilepan ") || line == "@profilefit" {
+                        // The profile view: "@profilezoom factor[,fx,fy]" zooms about a spot given as fractions of
+                        // the view's width and height (its middle when left out), "@profilepan dx,dy" drags it by
+                        // fractions of the view, "@profilefit" shows everything; each logs the stations on screen.
+                        func view(in v: NSView?) -> ProfileNSView? {
+                            guard let v else { return nil }
+                            if let c = v as? ProfileNSView { return c }
+                            for s in v.subviews { if let c = view(in: s) { return c } }
+                            return nil
+                        }
+                        let nums = line.split(separator: " ", maxSplits: 1).dropFirst().first.map { $0.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) } } ?? []
+                        if let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.first(where: { $0.isVisible }), let c = view(in: w.contentView) {
+                            if line.hasPrefix("@profilezoom "), let f = nums.first {
+                                c.zoom(by: f, at: CGPoint(x: c.bounds.width * (nums.count >= 3 ? nums[1] : 0.5), y: c.bounds.height * (nums.count >= 3 ? nums[2] : 0.5)))
+                            } else if line.hasPrefix("@profilepan "), nums.count >= 2 {
+                                c.pan(by: CGSize(width: c.bounds.width * nums[0], height: c.bounds.height * nums[1]))
+                            } else if line == "@profilefit" { c.zoomExtents() }
+                            if let r = c.visibleRanges {
+                                document.engine.log(String(format: "script: %@: zoom %.3f, stations %.2f to %.2f, elevations %.2f to %.2f", line, Double(document.profileViewport?.zoom ?? 1.0), r.stations.lowerBound, r.stations.upperBound, r.elevations.lowerBound, r.elevations.upperBound))
+                            } else { document.engine.log("script: \(line): the profile view shows nothing") }
+                        } else { document.engine.log("script: \(line): no profile view") }
+                        continue
                     }
                     if line.hasPrefix("@wheel3d ") {
                         // Same for the 3D model view; logs the camera distance. "@wheel3d n,fx,fy" or
@@ -439,10 +474,59 @@ enum SnapshotSupport {
                         } else { document.engine.log("script: @pcselect needs four numbers") }
                         continue
                     }
+                    if line.hasPrefix("@bench") {
+                        // "@bench [frames]" times full redraws of the plan view and logs where the time goes.
+                        let frames = Int(line.dropFirst("@bench".count).trimmingCharacters(in: .whitespaces)) ?? 20
+                        let content = (NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.first(where: { $0.isVisible }))?.contentView
+                        func planView(in v: NSView?) -> PlanNSView? {
+                            guard let v else { return nil }
+                            if let p = v as? PlanNSView { return p }
+                            for c in v.subviews { if let p = planView(in: c) { return p } }
+                            return nil
+                        }
+                        if line.hasPrefix("@benchmove"), let plan = planView(in: content), let w = plan.window {
+                            // "@benchmove [moves]" moves the mouse across the plan view and times each move with
+                            // everything it sets off: snaps, the redraw, and the panels that follow the cursor.
+                            let n = max(1, Int(line.dropFirst("@benchmove".count).trimmingCharacters(in: .whitespaces)) ?? 40)
+                            let b = plan.bounds
+                            func move(_ i: Int) {
+                                let p = CGPoint(x: b.width * (0.3 + 0.4 * CGFloat(i) / CGFloat(n)), y: b.height * (0.45 + 0.1 * CGFloat(i % 7) / 7))
+                                if let e = NSEvent.mouseEvent(with: .mouseMoved, location: plan.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0) { plan.mouseMoved(with: e) }
+                                RunLoop.current.run(mode: .default, before: Date())
+                                w.displayIfNeeded()
+                            }
+                            move(0)
+                            let t0 = CFAbsoluteTimeGetCurrent()
+                            for i in 1...n { move(i) }
+                            document.engine.log(String(format: "benchmove: %d points, %.2f ms a mouse move%@", document.project.points.count, (CFAbsoluteTimeGetCurrent() - t0) / Double(n) * 1000, document.engine.isActive ? " with a command running" : ""))
+                            continue
+                        }
+                        if let plan = planView(in: content) { document.engine.log("bench: \(document.project.points.count) points, " + plan.benchmark(frames: frames)) }
+                        else { document.engine.log("script: @bench needs the plan view") }
+                        continue
+                    }
+                    if line == "@escape" || line == "@active" {
+                        // "@escape" takes the keyboard away from the plan view (as a click in the Toolspace or the
+                        // Properties panel does) and presses Escape as a real key event; "@active" then logs
+                        // whether a command is still running.
+                        if line == "@active" { document.engine.log("script: a command is \(document.engine.isActive ? "still running" : "not running")"); continue }
+                        if let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.first(where: { $0.isVisible }) {
+                            w.makeFirstResponder(nil)
+                            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53) {
+                                document.engine.log("script: Escape pressed with the keyboard away from the plan view (a command is \(document.engine.isActive ? "running" : "not running"))")
+                                NSApp.postEvent(e, atStart: false)
+                            }
+                        }
+                        continue
+                    }
                     if line.hasPrefix("@select ") {
                         if line.hasSuffix(" xref"), let x = document.project.xrefs.first { document.viewState.selectedRefs = [.xref(x.id)]; continue }
                         if line.hasSuffix(" pdf"), let u = document.project.pdfUnderlays.first { document.viewState.selectedRefs = [.pdf(u.id)]; continue }
                         if line.hasSuffix(" pointcloud"), let c = document.project.pointClouds.first { document.viewState.selectedRefs = [.pointCloud(c.id)]; continue }
+                        // "@select alignment" picks the first alignment as the Toolspace does, so the profile view shows it.
+                        if line.hasSuffix(" alignment"), let a = document.project.alignments.first { document.viewState.selection = .alignment(a.id); continue }
+                        // "@select last" picks the entity drawn last, for the commands that convert a selection.
+                        if line.hasSuffix(" last") { document.viewState.selectedRefs = document.project.entities.last.map { [.drawing($0.id)] } ?? []; continue }
                         document.viewState.selectedRefs = CommandSupport.refs(in: Bounds2D(minX: -1e12, minY: -1e12, maxX: 1e12, maxY: 1e12), crossing: true, document)
                         continue
                     }
@@ -499,6 +583,7 @@ enum SnapshotSupport {
             case "pipeRunElevations": if let n = p.pipeNetworks.first, let r = n.runs.first { document.commands.present(.pipeRunElevations(network: n.id, run: r.id)) }
             case "pipeCatalog": document.commands.present(.pipeCatalog)
             case "structureCatalog": document.commands.present(.structureCatalog)
+            case "catalogLibraries": document.commands.present(.catalogLibraries)
             case "takeoff": document.commands.present(.takeoff)
             case "volumes": document.commands.present(.volumes)
             case "createSurface": document.commands.present(.createSurface)

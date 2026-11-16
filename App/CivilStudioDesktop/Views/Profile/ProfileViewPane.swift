@@ -5,6 +5,13 @@ import CivilCore
 
 /// Profile view: station along X, elevation (vertically exaggerated) along Y,
 /// with the grid, EG and layout profiles and PVIs of the selected alignment.
+/// It zooms and pans as the plan view does: the wheel or a pinch zooms about
+/// the cursor, ⌥-drag or a middle-button drag pans, a two-finger scroll pans
+/// (or zooms, per View ▸ Navigation), and the button in its header, or a
+/// double-click of the middle button, shows the whole profile again.
+/// Pipes, structures, superlines, other alignments, lot lines and linework
+/// are drawn where they cross the profile's line; the Crossings menu in the
+/// header chooses which kinds, for the drawing.
 struct ProfileViewPane: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
@@ -15,6 +22,22 @@ struct ProfileViewPane: View {
                 Text(title).font(.caption).fontWeight(.semibold)
                 Spacer()
                 AddToSheetMenu(document: document, grab: .profile).font(.caption).controlSize(.small)
+                Menu("Crossings") {
+                    ForEach(ProfileCrossing.Kind.allCases, id: \.self) { kind in
+                        Toggle(kind.title, isOn: Binding(get: { document.project.profileCrossingKinds.contains(kind) }, set: { on in
+                            document.mutate(on ? "Show Profile Crossings" : "Hide Profile Crossings") { if on { $0.profileCrossingKinds.insert(kind) } else { $0.profileCrossingKinds.remove(kind) } }
+                        }))
+                    }
+                }
+                .menuStyle(.borderlessButton).fixedSize().font(.caption).controlSize(.small)
+                .help("What is drawn where it crosses the profile: pipes at their invert, structures the line passes through, superlines at their elevation, other alignments, lot lines and linework")
+                if let v = document.profileViewport {
+                    Text(v.zoom >= 10 ? String(format: "%.0f×", v.zoom) : String(format: "%.1f×", v.zoom)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Button { viewState.profileViewport = nil } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }
+                    .buttonStyle(.borderless).disabled(document.profileViewport == nil)
+                    .help("Show the whole profile (or double-click the middle button). Scroll or pinch zooms, ⌥-drag or middle-drag pans.")
+                    .accessibilityLabel("Show the whole profile")
                 if let qp = viewState.quickProfile {
                     Text("\(qp.surfaces.count) surface\(qp.surfaces.count == 1 ? "" : "s"), \(qp.cloud.count) cloud points").font(.caption).foregroundStyle(.secondary)
                     Button { document.commands.clearQuickProfile() } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless).help("Close the quick profile")
@@ -77,6 +100,107 @@ final class ProfileNSView: NSView {
         func x(_ s: Double) -> CGFloat { plot.minX + CGFloat((s - staRange.lowerBound) / max(staRange.upperBound - staRange.lowerBound, 1e-9)) * plot.width }
         func y(_ z: Double) -> CGFloat { plot.minY + CGFloat((z - elevRange.lowerBound) / max(elevRange.upperBound - elevRange.lowerBound, 1e-9)) * plot.height }
         func station(atX x: CGFloat) -> Double { staRange.lowerBound + Double((x - plot.minX) / max(plot.width, 1)) * (staRange.upperBound - staRange.lowerBound) }
+        func elevation(atY y: CGFloat) -> Double { elevRange.lowerBound + Double((y - plot.minY) / max(plot.height, 1)) * (elevRange.upperBound - elevRange.lowerBound) }
+        var stationSpan: Double { staRange.upperBound - staRange.lowerBound }
+        var elevationSpan: Double { elevRange.upperBound - elevRange.lowerBound }
+    }
+
+    // MARK: Zoom and pan
+
+    static let zoomLimits = 0.5...2000.0
+
+    /// The fitted axes as the viewport shows them: the same plot, a smaller (or shifted) stretch of stations and
+    /// elevations. Zooming scales both axes alike, so the vertical exaggeration stays what it is set to.
+    private func viewed(_ fit: Frame) -> Frame {
+        guard let v = document?.profileViewport else { return fit }
+        let sc = (fit.staRange.lowerBound + fit.staRange.upperBound) / 2 + v.station
+        let zc = (fit.elevRange.lowerBound + fit.elevRange.upperBound) / 2 + v.elevation
+        let sh = fit.stationSpan / v.zoom / 2, zh = fit.elevationSpan / v.zoom / 2
+        return Frame(staRange: (sc - sh)...(sc + sh), elevRange: (zc - zh)...(zc + zh), plot: fit.plot)
+    }
+
+    /// Stores a viewport, keeping its middle over the profile (it cannot be panned out of sight) and dropping
+    /// it altogether when it is the fitted view again.
+    private func setViewport(zoom: Double, station: Double, elevation: Double, fit: Frame) {
+        guard let doc = document, let subject = doc.profileSubject else { return }
+        let z = min(max(zoom, ProfileNSView.zoomLimits.lowerBound), ProfileNSView.zoomLimits.upperBound)
+        let s = min(max(station, -fit.stationSpan / 2), fit.stationSpan / 2)
+        let e = min(max(elevation, -fit.elevationSpan / 2), fit.elevationSpan / 2)
+        let fitted = abs(z - 1) < 1e-6 && abs(s) < fit.stationSpan * 1e-6 && abs(e) < fit.elevationSpan * 1e-6
+        let next = fitted ? nil : ProfileViewport(subject: subject, zoom: z, station: s, elevation: e)
+        if doc.viewState.profileViewport != next { doc.viewState.profileViewport = next }
+        needsDisplay = true
+    }
+
+    /// Zooms by a factor, keeping the station and elevation under `anchor` where they are.
+    func zoom(by factor: Double, at anchor: CGPoint) {
+        guard factor > 0, factor != 1, let fit = currentFrame(fitted: true), let doc = document else { return }
+        let before = viewed(fit)
+        let s0 = before.station(atX: anchor.x), z0 = before.elevation(atY: anchor.y)
+        let old = doc.profileViewport
+        let zoom = min(max((old?.zoom ?? 1) * factor, ProfileNSView.zoomLimits.lowerBound), ProfileNSView.zoomLimits.upperBound)
+        // The same spot on screen, at the new zoom, with the middle where it was: move the middle by the difference.
+        let fx = Double((anchor.x - fit.plot.midX) / max(fit.plot.width, 1)), fy = Double((anchor.y - fit.plot.midY) / max(fit.plot.height, 1))
+        let sMid = (fit.staRange.lowerBound + fit.staRange.upperBound) / 2, zMid = (fit.elevRange.lowerBound + fit.elevRange.upperBound) / 2
+        setViewport(zoom: zoom, station: s0 - fx * fit.stationSpan / zoom - sMid, elevation: z0 - fy * fit.elevationSpan / zoom - zMid, fit: fit)
+    }
+
+    /// Pans by a distance on screen (points): what is under the cursor follows it.
+    func pan(by d: CGSize) {
+        guard let fit = currentFrame(fitted: true), let doc = document else { return }
+        let now = viewed(fit), old = doc.profileViewport
+        setViewport(zoom: old?.zoom ?? 1,
+                    station: (old?.station ?? 0) - Double(d.width) * now.stationSpan / Double(max(fit.plot.width, 1)),
+                    elevation: (old?.elevation ?? 0) - Double(d.height) * now.elevationSpan / Double(max(fit.plot.height, 1)), fit: fit)
+    }
+
+    /// The whole profile again.
+    func zoomExtents() { document?.viewState.profileViewport = nil; needsDisplay = true }
+
+    /// The stations and elevations on screen, for the log of a headless check.
+    var visibleRanges: (stations: ClosedRange<Double>, elevations: ClosedRange<Double>)? { currentFrame().map { ($0.staRange, $0.elevRange) } }
+
+    /// Wheel, trackpad and pinch as in the plan view: a mouse wheel zooms a fixed step per notch; a two-finger
+    /// scroll pans, or zooms when View ▸ Navigation says so; ⌘ flips that for one gesture.
+    override func scrollWheel(with event: NSEvent) {
+        let precise = event.hasPreciseScrollingDeltas
+        var zooms = !precise || ThemeStore.shared.scrollWheel == .zoom
+        if event.modifierFlags.contains(.command) { zooms.toggle() }
+        if zooms {
+            let flip: CGFloat = event.isDirectionInvertedFromDevice ? -1 : 1
+            let factor: CGFloat
+            if precise {
+                factor = pow(1.004, event.scrollingDeltaY * flip)
+            } else {
+                var notches = event.deltaY * flip
+                if notches == 0 { notches = event.scrollingDeltaY * flip > 0 ? 1 : (event.scrollingDeltaY * flip < 0 ? -1 : 0) }
+                factor = pow(1.25, max(-4, min(4, notches)))
+            }
+            zoom(by: Double(factor), at: convert(event.locationInWindow, from: nil))
+        } else {
+            let k: CGFloat = precise ? 1 : 10
+            pan(by: CGSize(width: event.scrollingDeltaX * k, height: -event.scrollingDeltaY * k))
+        }
+    }
+
+    override func magnify(with event: NSEvent) {
+        zoom(by: Double(1 + event.magnification), at: convert(event.locationInWindow, from: nil))
+    }
+
+    private var panLast: CGPoint?
+
+    override func otherMouseDown(with event: NSEvent) {
+        if event.clickCount == 2 { panLast = nil; zoomExtents(); return }
+        panLast = convert(event.locationInWindow, from: nil)
+    }
+    override func otherMouseDragged(with event: NSEvent) { dragPan(event) }
+    override func otherMouseUp(with event: NSEvent) { panLast = nil }
+
+    private func dragPan(_ event: NSEvent) {
+        guard let last = panLast else { return }
+        let v = convert(event.locationInWindow, from: nil)
+        pan(by: CGSize(width: v.x - last.x, height: v.y - last.y))
+        panLast = v
     }
 
     /// Pipe networks shown on this alignment's profile: those referencing it,
@@ -85,7 +209,24 @@ final class ProfileNSView: NSView {
         doc.project.pipeNetworks.filter { $0.referenceAlignmentID == aid || doc.viewState.selection?.networkID == $0.id }
     }
 
-    private func frame(for a: Alignment, geometry g: AlignmentGeometry, exaggeration: Double) -> Frame? {
+    /// What crosses the profile showing, found from the plan.
+    func crossings(_ doc: ProjectDocument) -> [ProfileCrossing] { doc.showingProfileCrossings }
+
+    private func crossingStyle(_ doc: ProjectDocument) -> ProfileCrossingStyle {
+        var selected = Set(doc.viewState.selectedRefs.map { ref -> UUID in
+            switch ref {
+            case .drawing(let id), .cogoPoint(let id), .alignment(let id), .xref(let id), .pdf(let id), .pointCloud(let id): return id
+            case .parcel(_, let id), .featureLine(_, let id), .structure(_, let id), .pipeRun(_, let id): return id
+            }
+        })
+        switch doc.viewState.selection {
+        case .pipe(_, let id)?, .structure(_, let id)?, .featureLine(_, let id)?, .parcel(_, let id)?, .entity(let id)?: selected.insert(id)
+        default: break
+        }
+        return .screen(selected: selected)
+    }
+
+    private func frame(for a: Alignment, geometry g: AlignmentGeometry, exaggeration: Double, fitted: Bool = false) -> Frame? {
         var zmin = Double.infinity, zmax = -Double.infinity
         for p in a.profiles {
             for s in ProfileGeometry.samples(of: p, interval: 5) { zmin = min(zmin, s.elevation); zmax = max(zmax, s.elevation) }
@@ -96,6 +237,8 @@ final class ProfileNSView: NSView {
                 for r in n.runs { for v in r.points { zmin = min(zmin, v.z) } }
             }
         }
+        // A pipe crossing a little below the profiles is part of the picture.
+        if let doc = document { ProfileCrossingDrawing.widen(&zmin, &zmax, for: crossings(doc), unit: doc.project.linearUnit) }
         if !zmin.isFinite { zmin = 0; zmax = 10 }
         if zmax - zmin < 1 { zmax = zmin + 1 }
         let plot = CGRect(x: margin.width, y: margin.height, width: bounds.width - margin.width - 16, height: bounds.height - margin.height - 12)
@@ -108,11 +251,13 @@ final class ProfileNSView: NSView {
         let neededZSpan = Double(plot.height) * unitsPerPixel / exaggeration
         let zSpan = max(zmax - zmin, neededZSpan)
         let zc = (zmin + zmax) / 2
-        return Frame(staRange: g.startingStation...(g.startingStation + staSpan), elevRange: (zc - zSpan / 2)...(zc + zSpan / 2), plot: plot)
+        let fit = Frame(staRange: g.startingStation...(g.startingStation + staSpan), elevRange: (zc - zSpan / 2)...(zc + zSpan / 2), plot: plot)
+        return fitted ? fit : viewed(fit)
     }
 
-    private func frame(forQuick qp: QuickProfile, exaggeration: Double) -> Frame? {
+    private func frame(forQuick qp: QuickProfile, exaggeration: Double, fitted: Bool = false) -> Frame? {
         var (zmin, zmax) = qp.elevationRange.map { ($0.lowerBound, $0.upperBound) } ?? (0, 10)
+        if qp.elevationRange != nil, let doc = document { ProfileCrossingDrawing.widen(&zmin, &zmax, for: crossings(doc), unit: doc.project.linearUnit) }
         if zmax - zmin < 1 { zmax = zmin + 1 }
         let plot = CGRect(x: margin.width, y: margin.height, width: bounds.width - margin.width - 16, height: bounds.height - margin.height - 12)
         guard plot.width > 10, plot.height > 10 else { return nil }
@@ -121,7 +266,8 @@ final class ProfileNSView: NSView {
         let neededZSpan = Double(plot.height) * unitsPerPixel / exaggeration
         let zSpan = max(zmax - zmin, neededZSpan)
         let zc = (zmin + zmax) / 2
-        return Frame(staRange: 0...staSpan, elevRange: (zc - zSpan / 2)...(zc + zSpan / 2), plot: plot)
+        let fit = Frame(staRange: 0...staSpan, elevRange: (zc - zSpan / 2)...(zc + zSpan / 2), plot: plot)
+        return fitted ? fit : viewed(fit)
     }
 
     /// The quick profile: cloud points first (scan colour or class colour),
@@ -151,10 +297,15 @@ final class ProfileNSView: NSView {
                 for smp in run.dropFirst() { ctx.addLine(to: CGPoint(x: fr.x(smp.offset), y: fr.y(smp.elevation))) }
                 ctx.strokePath()
             }
-            if let last = line.runs.last?.last {
-                NSAttributedString(string: line.name, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: base]).draw(at: CGPoint(x: min(fr.x(last.offset) + 4, fr.plot.maxX - 80), y: fr.y(last.elevation) + 4 + CGFloat(i) * 2))
+            if let end = line.runs.last?.last {
+                // The name sits at the line's end, or where the line leaves the right of a zoomed view.
+                var at = (offset: end.offset, elevation: end.elevation)
+                if end.offset > fr.staRange.upperBound, let z = qp.elevations(at: fr.staRange.upperBound).first(where: { $0.0 == line.name })?.1 { at = (fr.staRange.upperBound, z) }
+                NSAttributedString(string: line.name, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: base]).draw(at: CGPoint(x: min(fr.x(at.offset) + 4, fr.plot.maxX - 80), y: fr.y(at.elevation) + 4 + CGFloat(i) * 2))
             }
         }
+        let crossing = crossings(doc)
+        ProfileCrossingDrawing.draw(crossing, in: ctx, plot: fr.plot, x: fr.x, y: fr.y, style: crossingStyle(doc))
         ctx.restoreGState()
         if qp.surfaces.isEmpty && qp.cloud.isEmpty { hint(ctx, "Nothing along the line: no surface covers it and no cloud points fall in the slab.") }
         if let h = doc.viewState.hoveredStation, fr.staRange.contains(h) {
@@ -165,6 +316,7 @@ final class ProfileNSView: NSView {
             for (name, z) in qp.elevations(at: h) { lines.append(String(format: "%@: %.3f", name, z)) }
             let near = qp.cloud.filter { abs($0.offset - h) <= max(qp.length / 400, 0.1) }
             if let lo = near.map(\.z).min(), let hi = near.map(\.z).max() { lines.append(String(format: "cloud: %.2f – %.2f (%d pts)", lo, hi, near.count)) }
+            for c in crossing where abs(fr.x(c.station) - x) <= 5 { lines.append(c.readout(unit: unit)) }
             let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: ThemeStore.shared.canvas.foreground]
             let s = NSAttributedString(string: lines.joined(separator: "\n"), attributes: attrs)
             let size = s.size()
@@ -182,12 +334,12 @@ final class ProfileNSView: NSView {
     }
 
     /// The axes of what is showing: the quick profile, or the alignment's profiles.
-    private func currentFrame() -> Frame? {
+    private func currentFrame(fitted: Bool = false) -> Frame? {
         guard let doc = document else { return nil }
-        if let qp = doc.viewState.quickProfile { return frame(forQuick: qp, exaggeration: doc.viewState.profileExaggeration) }
+        if let qp = doc.viewState.quickProfile { return frame(forQuick: qp, exaggeration: doc.viewState.profileExaggeration, fitted: fitted) }
         guard let aid = doc.contextAlignmentID, let a = doc.alignment(aid) else { return nil }
         let g = doc.cache.geometry(for: a)
-        return g.length > 0 ? frame(for: a, geometry: g, exaggeration: doc.viewState.profileExaggeration) : nil
+        return g.length > 0 ? frame(for: a, geometry: g, exaggeration: doc.viewState.profileExaggeration, fitted: fitted) : nil
     }
 
     private func station(at event: NSEvent, _ fr: Frame) -> Double {
@@ -217,12 +369,14 @@ final class ProfileNSView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if panLast != nil { dragPan(event); return }
         guard let s = rangeDragStart, let fr = currentFrame(), let doc = document else { return }
         let e = station(at: event, fr)
         doc.viewState.profileRangeDrag = min(s, e)...max(s, e)
     }
 
     override func mouseUp(with event: NSEvent) {
+        if panLast != nil { panLast = nil; return }
         guard let s = rangeDragStart, let fr = currentFrame(), let doc = document else { return }
         rangeDragStart = nil
         let e = station(at: event, fr)
@@ -251,6 +405,9 @@ final class ProfileNSView: NSView {
         let unit = doc.project.linearUnit
         drawGrid(ctx, fr, unit: unit)
         if a.profiles.isEmpty { hint(ctx, "No profiles. Use Home ▸ Profile (Create Surface Profile) or Profile Creation Tools.") }
+        // Zoomed in, the profiles run past the axes: nothing is drawn outside the plot.
+        ctx.saveGState()
+        ctx.clip(to: fr.plot)
         for p in a.profiles {
             let selected: Bool = { if case .profile(_, let pid) = doc.viewState.selection { return pid == p.id } else { return false } }()
             drawProfile(ctx, p, fr, selected: selected)
@@ -258,6 +415,8 @@ final class ProfileNSView: NSView {
         if doc.viewState.showPipeNetworks {
             for n in networks(for: aid, doc: doc) { drawNetwork(ctx, n, geometry: g, fr, selection: doc.viewState.selection, doc: doc) }
         }
+        let crossing = crossings(doc)
+        ProfileCrossingDrawing.draw(crossing, in: ctx, plot: fr.plot, x: fr.x, y: fr.y, style: crossingStyle(doc))
         if let cid = doc.viewState.selection?.corridorID, let m = doc.corridorModel(cid) {
             // Corridor datum/top at the baseline across stations as dotted lines (ETW elevations).
             ctx.setStrokeColor(NSColor.systemYellow.withAlphaComponent(0.6).cgColor); ctx.setLineWidth(1)
@@ -274,12 +433,14 @@ final class ProfileNSView: NSView {
             }
             ctx.setLineDash(phase: 0, lengths: [])
         }
+        ctx.restoreGState()
         if let h = doc.viewState.hoveredStation, fr.staRange.contains(h) {
             let x = fr.x(h)
             ctx.setStrokeColor(NSColor.systemYellow.withAlphaComponent(0.8).cgColor); ctx.setLineWidth(1)
             ctx.move(to: CGPoint(x: x, y: fr.plot.minY)); ctx.addLine(to: CGPoint(x: x, y: fr.plot.maxY)); ctx.strokePath()
             var lines = [StationFormatter(unit: unit).string(for: h)]
             for p in a.profiles { if let z = ProfileGeometry.elevation(of: p, at: h) { lines.append(String(format: "%@: %.3f", p.name, z)) } }
+            for c in crossing where abs(fr.x(c.station) - x) <= 5 { lines.append(c.readout(unit: unit)) }
             let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: ThemeStore.shared.canvas.foreground]
             let s = NSAttributedString(string: lines.joined(separator: "\n"), attributes: attrs)
             let size = s.size()
@@ -328,7 +489,20 @@ final class ProfileNSView: NSView {
     }
 
     private func drawProfile(_ ctx: CGContext, _ p: Profile, _ fr: Frame, selected: Bool) {
-        let samples = ProfileGeometry.samples(of: p, interval: max((fr.staRange.upperBound - fr.staRange.lowerBound) / 800, 0.25))
+        var samples: [ProfileSample]
+        if p.kind == .layout, document?.profileViewport != nil, let lo = p.pvis.map(\.station).min(), let hi = p.pvis.map(\.station).max() {
+            // Zoomed in: the stretch on screen is sampled as finely as it is drawn, and the rest only at its
+            // PVIs and curve ends, so a curve stays smooth however far in the view is.
+            let step = max(fr.stationSpan / 800, 1e-4)
+            var stations = p.pvis.flatMap { $0.curveLength > 0 ? [$0.station - $0.curveLength / 2, $0.station, $0.station + $0.curveLength / 2] : [$0.station] }
+            var st = max(lo, fr.staRange.lowerBound - step)
+            let end = min(hi, fr.staRange.upperBound + step)
+            while st <= end { stations.append(st); st += step }
+            stations = Array(Set(stations.filter { $0 >= lo && $0 <= hi }.map { ($0 * 1e6).rounded() / 1e6 })).sorted()
+            samples = stations.compactMap { at in ProfileGeometry.elevation(of: p, at: at).map { ProfileSample(station: at, elevation: $0) } }
+        } else {
+            samples = ProfileGeometry.samples(of: p, interval: max(fr.stationSpan / 800, 0.25))
+        }
         guard let first = samples.first else { return }
         let base = p.kind == .surface ? NSColor(calibratedRed: 0.35, green: 0.8, blue: 0.35, alpha: 1) : NSColor(calibratedRed: 0.35, green: 0.6, blue: 1, alpha: 1)
         ctx.setStrokeColor((selected ? base : base.withAlphaComponent(0.85)).cgColor)
@@ -361,7 +535,9 @@ final class ProfileNSView: NSView {
             }
         }
         let nameAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: base]
-        let last = samples[samples.count - 1]
+        // The name sits at the profile's end, or where the profile leaves the right of a zoomed view.
+        var last = samples[samples.count - 1]
+        if last.station > fr.staRange.upperBound, let z = ProfileGeometry.elevation(of: p, at: fr.staRange.upperBound) { last = ProfileSample(station: fr.staRange.upperBound, elevation: z) }
         NSAttributedString(string: p.name, attributes: nameAttrs).draw(at: CGPoint(x: min(fr.x(last.station) + 4, fr.plot.maxX - 80), y: fr.y(last.elevation) + 4))
     }
 
@@ -407,7 +583,9 @@ final class ProfileNSView: NSView {
             let width = t.map { proj.structureCatalog.footprint(of: $0).length } ?? 0.6
             let sump = n.sumpElevation(of: s, catalog: proj.structureCatalog)
             let half = max(CGFloat(width / 2) * fr.plot.width / CGFloat(max(fr.staRange.upperBound - fr.staRange.lowerBound, 1)), 2)
-            let rect = CGRect(x: fr.x(st.station) - half, y: fr.y(sump), width: 2 * half, height: fr.y(s.rimElevation) - fr.y(sump))
+            // From the bottom to the top of what it is made of: a buried fitting stops at the pipe, a hydrant stands above the rim.
+            let reach = t.map { proj.structureCatalog.extent(of: $0, rim: s.rimElevation, sump: sump) } ?? (top: s.rimElevation, bottom: sump)
+            let rect = CGRect(x: fr.x(st.station) - half, y: fr.y(reach.bottom), width: 2 * half, height: fr.y(reach.top) - fr.y(reach.bottom))
             ctx.setFillColor(ThemeStore.shared.canvas.profileBackground.cgColor)
             ctx.fill(rect)
             ctx.setStrokeColor((sel ? NSColor.systemBlue : base).cgColor); ctx.setLineWidth(sel ? 2 : 1.2)
@@ -435,6 +613,7 @@ final class ProfileNSView: NSView {
     override func mouseExited(with event: NSEvent) { document?.viewState.hoveredStation = nil }
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.option) { panLast = convert(event.locationInWindow, from: nil); return }
         if wantsRange {
             guard let fr = currentFrame(), fr.plot.insetBy(dx: -8, dy: 0).contains(convert(event.locationInWindow, from: nil)) else { return }
             let s = station(at: event, fr)

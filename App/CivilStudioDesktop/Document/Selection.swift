@@ -181,7 +181,13 @@ final class ViewState: ObservableObject {
     @Published var shadeSurfaces3D = true
     @Published var wireframe3D = false
     @Published var exaggeration3D: Double = 1
-    @Published var cursorWorld: Point2D?
+    /// Where the crosshair is in the drawing. Its own object, so that moving the mouse refreshes the
+    /// coordinate readout and nothing else: the panels and the plan view do not follow every mouse move.
+    let cursor = CursorTracker()
+    var cursorWorld: Point2D? {
+        get { cursor.world }
+        set { if cursor.world != newValue { cursor.world = newValue } }
+    }
     @Published var zoomExtentsRequested = 0
     /// The ribbon tab showing, by its layout id (the layout is `RibbonStore.shared.config`).
     @Published var ribbonTabID = "home"
@@ -218,6 +224,8 @@ final class ViewState: ObservableObject {
     var sheetGrabTarget: SheetGrabTarget?
     /// The stretch being dragged in the profile view for a station range prompt.
     @Published var profileRangeDrag: ClosedRange<Double>?
+    /// The part of the profile view on screen once it has been zoomed or panned; nil shows everything.
+    @Published var profileViewport: ProfileViewport?
     /// What the Classify Point Cloud panel is set to, for the region being drawn in the plan view.
     var pendingCloudClassify: PendingCloudClassify?
     /// The algorithm and settings the Feature Extraction panel is picking for.
@@ -247,3 +255,18 @@ final class ViewState: ObservableObject {
 /// The civil object, not SwiftUI's layout alignment, is what `Alignment`
 /// means throughout the app module.
 typealias Alignment = CivilCore.Alignment
+
+/// The profile view's zoom and pan: how far in (1 = the whole profile fits) and how far the middle of the
+/// view is from the middle of the fitted view, in stations and in elevation. It belongs to the profile it
+/// was made on (`subject`: an alignment, or one quick profile) and is ignored for any other.
+struct ProfileViewport: Equatable {
+    var subject: String
+    var zoom: Double = 1
+    var station: Double = 0
+    var elevation: Double = 0
+}
+
+/// The crosshair's position in the drawing, for the coordinate readout in the status bar.
+final class CursorTracker: ObservableObject {
+    @Published var world: Point2D?
+}

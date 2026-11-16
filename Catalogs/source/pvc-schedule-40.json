@@ -1,0 +1,5048 @@
+{
+ "name": "PVC Schedule 40 pressure pipe and fittings",
+ "unit": "inch",
+ "description": "ASTM D1785 Schedule 40 PVC pressure pipe, 1/2 in and up, with ASTM D2466 socket fittings: tees, 90 and 45 elbows, couplings, reducers, bushings, male adapters, caps and unions. Pipe dimensions from the standard's table; fitting dimensions from a manufacturer's table.",
+ "pipes": [
+  {
+   "name": "1/2\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "1/2\"",
+   "id": 0.622,
+   "wall": 0.109,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 0.840 in, min wall 0.109 in, 600 psi"
+  },
+  {
+   "name": "3/4\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "3/4\"",
+   "id": 0.824,
+   "wall": 0.113,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 1.050 in, min wall 0.113 in, 480 psi"
+  },
+  {
+   "name": "1\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "1\"",
+   "id": 1.049,
+   "wall": 0.133,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 1.315 in, min wall 0.133 in, 450 psi"
+  },
+  {
+   "name": "1-1/4\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "1-1/4\"",
+   "id": 1.38,
+   "wall": 0.14,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 1.660 in, min wall 0.140 in, 370 psi"
+  },
+  {
+   "name": "1-1/2\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "1-1/2\"",
+   "id": 1.61,
+   "wall": 0.145,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 1.900 in, min wall 0.145 in, 330 psi"
+  },
+  {
+   "name": "2\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "2\"",
+   "id": 2.067,
+   "wall": 0.154,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 2.375 in, min wall 0.154 in, 280 psi"
+  },
+  {
+   "name": "2-1/2\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "2-1/2\"",
+   "id": 2.469,
+   "wall": 0.203,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 2.875 in, min wall 0.203 in, 300 psi"
+  },
+  {
+   "name": "3\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "3\"",
+   "id": 3.068,
+   "wall": 0.216,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 3.500 in, min wall 0.216 in, 260 psi"
+  },
+  {
+   "name": "4\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "4\"",
+   "id": 4.026,
+   "wall": 0.237,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 4.500 in, min wall 0.237 in, 220 psi"
+  },
+  {
+   "name": "6\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "6\"",
+   "id": 6.065,
+   "wall": 0.28,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 6.625 in, min wall 0.280 in, 180 psi"
+  },
+  {
+   "name": "8\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "8\"",
+   "id": 7.981,
+   "wall": 0.322,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 8.625 in, min wall 0.322 in, 160 psi"
+  },
+  {
+   "name": "10\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "10\"",
+   "id": 10.02,
+   "wall": 0.365,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 10.750 in, min wall 0.365 in, 140 psi"
+  },
+  {
+   "name": "12\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "12\"",
+   "id": 11.938,
+   "wall": 0.406,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 12.750 in, min wall 0.406 in, 130 psi"
+  },
+  {
+   "name": "14\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "14\"",
+   "id": 13.126,
+   "wall": 0.437,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 14.000 in, min wall 0.437 in, 130 psi"
+  },
+  {
+   "name": "16\" PVC Sch 40",
+   "service": "Water",
+   "material": "PVC Sch 40",
+   "nominal": "16\"",
+   "id": 15.0,
+   "wall": 0.5,
+   "n": 0.009,
+   "color": 5,
+   "notes": "ASTM D1785, OD 16.000 in, min wall 0.500 in, 130 psi"
+  }
+ ],
+ "parts": [
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1/2\" PVC Sch 40 tee",
+   "ifc": "IFCPIPEFITTINGTYPE.JUNCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1/2\""
+    },
+    {
+     "name": "Branch",
+     "role": "out",
+     "angle": 90,
+     "size": "1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.25,
+      0,
+      0.311
+     ],
+     "q": [
+      1.25,
+      0,
+      0.311
+     ],
+     "r": 0.5469,
+     "wall": 0.2359,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0,
+      0,
+      0.311
+     ],
+     "q": [
+      0,
+      1.25,
+      0.311
+     ],
+     "r": 0.5469,
+     "wall": 0.2359,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3/4\" PVC Sch 40 tee",
+   "ifc": "IFCPIPEFITTINGTYPE.JUNCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "3/4\""
+    },
+    {
+     "name": "Branch",
+     "role": "out",
+     "angle": 90,
+     "size": "3/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.5625,
+      0,
+      0.412
+     ],
+     "q": [
+      1.5625,
+      0,
+      0.412
+     ],
+     "r": 0.6562,
+     "wall": 0.2442,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0,
+      0,
+      0.412
+     ],
+     "q": [
+      0,
+      1.5625,
+      0.412
+     ],
+     "r": 0.6562,
+     "wall": 0.2442,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1\" PVC Sch 40 tee",
+   "ifc": "IFCPIPEFITTINGTYPE.JUNCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1\""
+    },
+    {
+     "name": "Branch",
+     "role": "out",
+     "angle": 90,
+     "size": "1\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.75,
+      0,
+      0.5245
+     ],
+     "q": [
+      1.75,
+      0,
+      0.5245
+     ],
+     "r": 0.8125,
+     "wall": 0.288,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0,
+      0,
+      0.5245
+     ],
+     "q": [
+      0,
+      1.75,
+      0.5245
+     ],
+     "r": 0.8125,
+     "wall": 0.288,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/4\" PVC Sch 40 tee",
+   "ifc": "IFCPIPEFITTINGTYPE.JUNCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1-1/4\""
+    },
+    {
+     "name": "Branch",
+     "role": "out",
+     "angle": 90,
+     "size": "1-1/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.125,
+      0,
+      0.69
+     ],
+     "q": [
+      2.125,
+      0,
+      0.69
+     ],
+     "r": 1.0,
+     "wall": 0.31,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0,
+      0,
+      0.69
+     ],
+     "q": [
+      0,
+      2.125,
+      0.69
+     ],
+     "r": 1.0,
+     "wall": 0.31,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/2\" PVC Sch 40 tee",
+   "ifc": "IFCPIPEFITTINGTYPE.JUNCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1-1/2\""
+    },
+    {
+     "name": "Branch",
+     "role": "out",
+     "angle": 90,
+     "size": "1-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.375,
+      0,
+      0.805
+     ],
+     "q": [
+      2.375,
+      0,
+      0.805
+     ],
+     "r": 1.125,
+     "wall": 0.32,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0,
+      0,
+      0.805
+     ],
+     "q": [
+      0,
+      2.375,
+      0.805
+     ],
+     "r": 1.125,
+     "wall": 0.32,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2\" PVC Sch 40 tee",
+   "ifc": "IFCPIPEFITTINGTYPE.JUNCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "2\""
+    },
+    {
+     "name": "Branch",
+     "role": "out",
+     "angle": 90,
+     "size": "2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.75,
+      0,
+      1.0335
+     ],
+     "q": [
+      2.75,
+      0,
+      1.0335
+     ],
+     "r": 1.375,
+     "wall": 0.3415,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0,
+      0,
+      1.0335
+     ],
+     "q": [
+      0,
+      2.75,
+      1.0335
+     ],
+     "r": 1.375,
+     "wall": 0.3415,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2-1/2\" PVC Sch 40 tee",
+   "ifc": "IFCPIPEFITTINGTYPE.JUNCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "2-1/2\""
+    },
+    {
+     "name": "Branch",
+     "role": "out",
+     "angle": 90,
+     "size": "2-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -3.4062,
+      0,
+      1.2345
+     ],
+     "q": [
+      3.4062,
+      0,
+      1.2345
+     ],
+     "r": 1.6719,
+     "wall": 0.4374,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0,
+      0,
+      1.2345
+     ],
+     "q": [
+      0,
+      3.4062,
+      1.2345
+     ],
+     "r": 1.6719,
+     "wall": 0.4374,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3\" PVC Sch 40 tee",
+   "ifc": "IFCPIPEFITTINGTYPE.JUNCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "3\""
+    },
+    {
+     "name": "Branch",
+     "role": "out",
+     "angle": 90,
+     "size": "3\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -3.8438,
+      0,
+      1.534
+     ],
+     "q": [
+      3.8438,
+      0,
+      1.534
+     ],
+     "r": 2.0,
+     "wall": 0.466,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0,
+      0,
+      1.534
+     ],
+     "q": [
+      0,
+      3.8438,
+      1.534
+     ],
+     "r": 2.0,
+     "wall": 0.466,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "4\" PVC Sch 40 tee",
+   "ifc": "IFCPIPEFITTINGTYPE.JUNCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "4\""
+    },
+    {
+     "name": "Branch",
+     "role": "out",
+     "angle": 90,
+     "size": "4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -4.4375,
+      0,
+      2.013
+     ],
+     "q": [
+      4.4375,
+      0,
+      2.013
+     ],
+     "r": 2.5156,
+     "wall": 0.5026,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0,
+      0,
+      2.013
+     ],
+     "q": [
+      0,
+      4.4375,
+      2.013
+     ],
+     "r": 2.5156,
+     "wall": 0.5026,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "6\" PVC Sch 40 tee",
+   "ifc": "IFCPIPEFITTINGTYPE.JUNCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "6\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "6\""
+    },
+    {
+     "name": "Branch",
+     "role": "out",
+     "angle": 90,
+     "size": "6\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -6.6562,
+      0,
+      3.0325
+     ],
+     "q": [
+      6.6562,
+      0,
+      3.0325
+     ],
+     "r": 3.6406,
+     "wall": 0.6081,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0,
+      0,
+      3.0325
+     ],
+     "q": [
+      0,
+      6.6562,
+      3.0325
+     ],
+     "r": 3.6406,
+     "wall": 0.6081,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "8\" PVC Sch 40 tee",
+   "ifc": "IFCPIPEFITTINGTYPE.JUNCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "8\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "8\""
+    },
+    {
+     "name": "Branch",
+     "role": "out",
+     "angle": 90,
+     "size": "8\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -8.5312,
+      0,
+      3.9905
+     ],
+     "q": [
+      8.5312,
+      0,
+      3.9905
+     ],
+     "r": 4.6875,
+     "wall": 0.697,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0,
+      0,
+      3.9905
+     ],
+     "q": [
+      0,
+      8.5312,
+      3.9905
+     ],
+     "r": 4.6875,
+     "wall": 0.697,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1/2\" PVC Sch 40 90\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 90,
+     "size": "1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -1.125,
+      1.125,
+      0.311
+     ],
+     "q": [
+      -1.125,
+      0.0,
+      0.311
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 90,
+     "r": 0.5625,
+     "wall": 0.2515,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.25,
+      0,
+      0.311
+     ],
+     "q": [
+      -1.125,
+      0,
+      0.311
+     ],
+     "r": 0.5625,
+     "wall": 0.2515,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0.0,
+      1.125,
+      0.311
+     ],
+     "q": [
+      0.0,
+      1.25,
+      0.311
+     ],
+     "r": 0.5625,
+     "wall": 0.2515,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3/4\" PVC Sch 40 90\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 90,
+     "size": "3/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -1.3438,
+      1.3438,
+      0.412
+     ],
+     "q": [
+      -1.3438,
+      0.0,
+      0.412
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 90,
+     "r": 0.6719,
+     "wall": 0.2599,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.5,
+      0,
+      0.412
+     ],
+     "q": [
+      -1.3438,
+      0,
+      0.412
+     ],
+     "r": 0.6719,
+     "wall": 0.2599,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0.0,
+      1.3438,
+      0.412
+     ],
+     "q": [
+      0.0,
+      1.5,
+      0.412
+     ],
+     "r": 0.6719,
+     "wall": 0.2599,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1\" PVC Sch 40 90\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 90,
+     "size": "1\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -1.625,
+      1.625,
+      0.5245
+     ],
+     "q": [
+      -1.625,
+      0.0,
+      0.5245
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 90,
+     "r": 0.8125,
+     "wall": 0.288,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.7188,
+      0,
+      0.5245
+     ],
+     "q": [
+      -1.625,
+      0,
+      0.5245
+     ],
+     "r": 0.8125,
+     "wall": 0.288,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0.0,
+      1.625,
+      0.5245
+     ],
+     "q": [
+      0.0,
+      1.7188,
+      0.5245
+     ],
+     "r": 0.8125,
+     "wall": 0.288,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/4\" PVC Sch 40 90\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 90,
+     "size": "1-1/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -2.0,
+      2.0,
+      0.69
+     ],
+     "q": [
+      -2.0,
+      0.0,
+      0.69
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 90,
+     "r": 1.0,
+     "wall": 0.31,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.1562,
+      0,
+      0.69
+     ],
+     "q": [
+      -2.0,
+      0,
+      0.69
+     ],
+     "r": 1.0,
+     "wall": 0.31,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0.0,
+      2.0,
+      0.69
+     ],
+     "q": [
+      0.0,
+      2.1562,
+      0.69
+     ],
+     "r": 1.0,
+     "wall": 0.31,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/2\" PVC Sch 40 90\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 90,
+     "size": "1-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -2.25,
+      2.25,
+      0.805
+     ],
+     "q": [
+      -2.25,
+      0.0,
+      0.805
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 90,
+     "r": 1.125,
+     "wall": 0.32,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.3438,
+      0,
+      0.805
+     ],
+     "q": [
+      -2.25,
+      0,
+      0.805
+     ],
+     "r": 1.125,
+     "wall": 0.32,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0.0,
+      2.25,
+      0.805
+     ],
+     "q": [
+      0.0,
+      2.3438,
+      0.805
+     ],
+     "r": 1.125,
+     "wall": 0.32,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2\" PVC Sch 40 90\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 90,
+     "size": "2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -2.6875,
+      2.6875,
+      1.0335
+     ],
+     "q": [
+      -2.6875,
+      0.0,
+      1.0335
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 90,
+     "r": 1.375,
+     "wall": 0.3415,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2-1/2\" PVC Sch 40 90\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 90,
+     "size": "2-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -3.25,
+      3.25,
+      1.2345
+     ],
+     "q": [
+      -3.25,
+      0.0,
+      1.2345
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 90,
+     "r": 1.6719,
+     "wall": 0.4374,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3\" PVC Sch 40 90\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 90,
+     "size": "3\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -3.7188,
+      3.7188,
+      1.534
+     ],
+     "q": [
+      -3.7188,
+      0.0,
+      1.534
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 90,
+     "r": 2.0,
+     "wall": 0.466,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "4\" PVC Sch 40 90\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 90,
+     "size": "4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -4.4062,
+      4.4062,
+      2.013
+     ],
+     "q": [
+      -4.4062,
+      0.0,
+      2.013
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 90,
+     "r": 2.5156,
+     "wall": 0.5026,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "6\" PVC Sch 40 90\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "6\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 90,
+     "size": "6\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -6.5625,
+      6.5625,
+      3.0325
+     ],
+     "q": [
+      -6.5625,
+      0.0,
+      3.0325
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 90,
+     "r": 3.6406,
+     "wall": 0.6081,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "8\" PVC Sch 40 90\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "8\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 90,
+     "size": "8\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -8.4375,
+      8.4375,
+      3.9905
+     ],
+     "q": [
+      -8.4375,
+      0.0,
+      3.9905
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 90,
+     "r": 4.6875,
+     "wall": 0.697,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1/2\" PVC Sch 40 45\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 45,
+     "size": "1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -0.4531,
+      1.0938,
+      0.311
+     ],
+     "q": [
+      -0.4531,
+      0.0,
+      0.311
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 45,
+     "r": 0.5469,
+     "wall": 0.2359,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.0,
+      0,
+      0.311
+     ],
+     "q": [
+      -0.4531,
+      0,
+      0.311
+     ],
+     "r": 0.5469,
+     "wall": 0.2359,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0.3204,
+      0.3204,
+      0.311
+     ],
+     "q": [
+      0.7071,
+      0.7071,
+      0.311
+     ],
+     "r": 0.5469,
+     "wall": 0.2359,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3/4\" PVC Sch 40 45\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 45,
+     "size": "3/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -0.5437,
+      1.3125,
+      0.412
+     ],
+     "q": [
+      -0.5437,
+      0.0,
+      0.412
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 45,
+     "r": 0.6562,
+     "wall": 0.2442,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.375,
+      0,
+      0.412
+     ],
+     "q": [
+      -0.5437,
+      0,
+      0.412
+     ],
+     "r": 0.6562,
+     "wall": 0.2442,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0.3844,
+      0.3844,
+      0.412
+     ],
+     "q": [
+      0.9723,
+      0.9723,
+      0.412
+     ],
+     "r": 0.6562,
+     "wall": 0.2442,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1\" PVC Sch 40 45\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 45,
+     "size": "1\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -0.686,
+      1.6562,
+      0.5245
+     ],
+     "q": [
+      -0.686,
+      0.0,
+      0.5245
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 45,
+     "r": 0.8281,
+     "wall": 0.3036,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.5,
+      0,
+      0.5245
+     ],
+     "q": [
+      -0.686,
+      0,
+      0.5245
+     ],
+     "r": 0.8281,
+     "wall": 0.3036,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0.4851,
+      0.4851,
+      0.5245
+     ],
+     "q": [
+      1.0607,
+      1.0607,
+      0.5245
+     ],
+     "r": 0.8281,
+     "wall": 0.3036,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/4\" PVC Sch 40 45\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 45,
+     "size": "1-1/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -0.8284,
+      2.0,
+      0.69
+     ],
+     "q": [
+      -0.8284,
+      0.0,
+      0.69
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 45,
+     "r": 1.0,
+     "wall": 0.31,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.7812,
+      0,
+      0.69
+     ],
+     "q": [
+      -0.8284,
+      0,
+      0.69
+     ],
+     "r": 1.0,
+     "wall": 0.31,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0.5858,
+      0.5858,
+      0.69
+     ],
+     "q": [
+      1.2595,
+      1.2595,
+      0.69
+     ],
+     "r": 1.0,
+     "wall": 0.31,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/2\" PVC Sch 40 45\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 45,
+     "size": "1-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -0.932,
+      2.25,
+      0.805
+     ],
+     "q": [
+      -0.932,
+      0.0,
+      0.805
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 45,
+     "r": 1.125,
+     "wall": 0.32,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.9062,
+      0,
+      0.805
+     ],
+     "q": [
+      -0.932,
+      0,
+      0.805
+     ],
+     "r": 1.125,
+     "wall": 0.32,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0.659,
+      0.659,
+      0.805
+     ],
+     "q": [
+      1.3479,
+      1.3479,
+      0.805
+     ],
+     "r": 1.125,
+     "wall": 0.32,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2\" PVC Sch 40 45\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 45,
+     "size": "2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -1.1391,
+      2.75,
+      1.0335
+     ],
+     "q": [
+      -1.1391,
+      0.0,
+      1.0335
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 45,
+     "r": 1.375,
+     "wall": 0.3415,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.0625,
+      0,
+      1.0335
+     ],
+     "q": [
+      -1.1391,
+      0,
+      1.0335
+     ],
+     "r": 1.375,
+     "wall": 0.3415,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0.8055,
+      0.8055,
+      1.0335
+     ],
+     "q": [
+      1.4584,
+      1.4584,
+      1.0335
+     ],
+     "r": 1.375,
+     "wall": 0.3415,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2-1/2\" PVC Sch 40 45\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 45,
+     "size": "2-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -1.398,
+      3.375,
+      1.2345
+     ],
+     "q": [
+      -1.398,
+      0.0,
+      1.2345
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 45,
+     "r": 1.6875,
+     "wall": 0.453,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.4375,
+      0,
+      1.2345
+     ],
+     "q": [
+      -1.398,
+      0,
+      1.2345
+     ],
+     "r": 1.6875,
+     "wall": 0.453,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      0.9885,
+      0.9885,
+      1.2345
+     ],
+     "q": [
+      1.7236,
+      1.7236,
+      1.2345
+     ],
+     "r": 1.6875,
+     "wall": 0.453,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3\" PVC Sch 40 45\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 45,
+     "size": "3\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -1.6569,
+      4.0,
+      1.534
+     ],
+     "q": [
+      -1.6569,
+      0.0,
+      1.534
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 45,
+     "r": 2.0,
+     "wall": 0.466,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.8438,
+      0,
+      1.534
+     ],
+     "q": [
+      -1.6569,
+      0,
+      1.534
+     ],
+     "r": 2.0,
+     "wall": 0.466,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      1.1716,
+      1.1716,
+      1.534
+     ],
+     "q": [
+      2.0109,
+      2.0109,
+      1.534
+     ],
+     "r": 2.0,
+     "wall": 0.466,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "4\" PVC Sch 40 45\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 45,
+     "size": "4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -2.084,
+      5.0312,
+      2.013
+     ],
+     "q": [
+      -2.084,
+      0.0,
+      2.013
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 45,
+     "r": 2.5156,
+     "wall": 0.5026,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -3.0938,
+      0,
+      2.013
+     ],
+     "q": [
+      -2.084,
+      0,
+      2.013
+     ],
+     "r": 2.5156,
+     "wall": 0.5026,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      1.4736,
+      1.4736,
+      2.013
+     ],
+     "q": [
+      2.1876,
+      2.1876,
+      2.013
+     ],
+     "r": 2.5156,
+     "wall": 0.5026,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "6\" PVC Sch 40 45\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "6\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 45,
+     "size": "6\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -3.016,
+      7.2812,
+      3.0325
+     ],
+     "q": [
+      -3.016,
+      0.0,
+      3.0325
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 45,
+     "r": 3.6406,
+     "wall": 0.6081,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -4.75,
+      0,
+      3.0325
+     ],
+     "q": [
+      -3.016,
+      0,
+      3.0325
+     ],
+     "r": 3.6406,
+     "wall": 0.6081,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      2.1326,
+      2.1326,
+      3.0325
+     ],
+     "q": [
+      3.3588,
+      3.3588,
+      3.0325
+     ],
+     "r": 3.6406,
+     "wall": 0.6081,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "8\" PVC Sch 40 45\u00b0 elbow",
+   "ifc": "IFCPIPEFITTINGTYPE.BEND",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "8\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 45,
+     "size": "8\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "elbow",
+     "p": [
+      -3.8833,
+      9.375,
+      3.9905
+     ],
+     "q": [
+      -3.8833,
+      0.0,
+      3.9905
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ],
+     "angle": 45,
+     "r": 4.6875,
+     "wall": 0.697,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -6.0,
+      0,
+      3.9905
+     ],
+     "q": [
+      -3.8833,
+      0,
+      3.9905
+     ],
+     "r": 4.6875,
+     "wall": 0.697,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      2.7459,
+      2.7459,
+      3.9905
+     ],
+     "q": [
+      4.2426,
+      4.2426,
+      3.9905
+     ],
+     "r": 4.6875,
+     "wall": 0.697,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1/2\" PVC Sch 40 coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.7969,
+      0,
+      0.311
+     ],
+     "q": [
+      0.7969,
+      0,
+      0.311
+     ],
+     "r": 0.5469,
+     "wall": 0.2359,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3/4\" PVC Sch 40 coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "3/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.0625,
+      0,
+      0.412
+     ],
+     "q": [
+      1.0625,
+      0,
+      0.412
+     ],
+     "r": 0.6562,
+     "wall": 0.2442,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1\" PVC Sch 40 coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.0625,
+      0,
+      0.5245
+     ],
+     "q": [
+      1.0625,
+      0,
+      0.5245
+     ],
+     "r": 0.7969,
+     "wall": 0.2724,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/4\" PVC Sch 40 coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1-1/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.1719,
+      0,
+      0.69
+     ],
+     "q": [
+      1.1719,
+      0,
+      0.69
+     ],
+     "r": 0.9844,
+     "wall": 0.2944,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/2\" PVC Sch 40 coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.3125,
+      0,
+      0.805
+     ],
+     "q": [
+      1.3125,
+      0,
+      0.805
+     ],
+     "r": 1.1094,
+     "wall": 0.3044,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2\" PVC Sch 40 coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.4375,
+      0,
+      1.0335
+     ],
+     "q": [
+      1.4375,
+      0,
+      1.0335
+     ],
+     "r": 1.375,
+     "wall": 0.3415,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2-1/2\" PVC Sch 40 coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "2-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.875,
+      0,
+      1.2345
+     ],
+     "q": [
+      1.875,
+      0,
+      1.2345
+     ],
+     "r": 1.6562,
+     "wall": 0.4218,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3\" PVC Sch 40 coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "3\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.9844,
+      0,
+      1.534
+     ],
+     "q": [
+      1.9844,
+      0,
+      1.534
+     ],
+     "r": 2.0,
+     "wall": 0.466,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "4\" PVC Sch 40 coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.125,
+      0,
+      2.013
+     ],
+     "q": [
+      2.125,
+      0,
+      2.013
+     ],
+     "r": 2.5156,
+     "wall": 0.5026,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "6\" PVC Sch 40 coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "6\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "6\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -3.1562,
+      0,
+      3.0325
+     ],
+     "q": [
+      3.1562,
+      0,
+      3.0325
+     ],
+     "r": 3.625,
+     "wall": 0.5925,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "8\" PVC Sch 40 coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "8\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "8\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -4.1719,
+      0,
+      3.9905
+     ],
+     "q": [
+      4.1719,
+      0,
+      3.9905
+     ],
+     "r": 4.6719,
+     "wall": 0.6814,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3/4\" x 1/2\" PVC Sch 40 reducer coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cone",
+     "p": [
+      -0.8906,
+      0,
+      0.412
+     ],
+     "q": [
+      0.8906,
+      0,
+      0.412
+     ],
+     "r": 0.6562,
+     "wall": 0.113,
+     "material": "PVC",
+     "r2": 0.5469
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1\" x 1/2\" PVC Sch 40 reducer coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cone",
+     "p": [
+      -1.1094,
+      0,
+      0.5245
+     ],
+     "q": [
+      1.1094,
+      0,
+      0.5245
+     ],
+     "r": 0.8125,
+     "wall": 0.133,
+     "material": "PVC",
+     "r2": 0.5469
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1\" x 3/4\" PVC Sch 40 reducer coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "3/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cone",
+     "p": [
+      -1.0625,
+      0,
+      0.5245
+     ],
+     "q": [
+      1.0625,
+      0,
+      0.5245
+     ],
+     "r": 0.8125,
+     "wall": 0.133,
+     "material": "PVC",
+     "r2": 0.6562
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/4\" x 1\" PVC Sch 40 reducer coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cone",
+     "p": [
+      -1.3438,
+      0,
+      0.69
+     ],
+     "q": [
+      1.3438,
+      0,
+      0.69
+     ],
+     "r": 1.0625,
+     "wall": 0.14,
+     "material": "PVC",
+     "r2": 0.875
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/2\" x 1\" PVC Sch 40 reducer coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cone",
+     "p": [
+      -1.3594,
+      0,
+      0.805
+     ],
+     "q": [
+      1.3594,
+      0,
+      0.805
+     ],
+     "r": 1.1094,
+     "wall": 0.145,
+     "material": "PVC",
+     "r2": 0.8125
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/2\" x 1-1/4\" PVC Sch 40 reducer coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1-1/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cone",
+     "p": [
+      -1.4062,
+      0,
+      0.805
+     ],
+     "q": [
+      1.4062,
+      0,
+      0.805
+     ],
+     "r": 1.2031,
+     "wall": 0.145,
+     "material": "PVC",
+     "r2": 1.0625
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2\" x 1\" PVC Sch 40 reducer coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cone",
+     "p": [
+      -1.75,
+      0,
+      1.0335
+     ],
+     "q": [
+      1.75,
+      0,
+      1.0335
+     ],
+     "r": 1.4062,
+     "wall": 0.154,
+     "material": "PVC",
+     "r2": 1.1562
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2\" x 1-1/2\" PVC Sch 40 reducer coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cone",
+     "p": [
+      -1.4062,
+      0,
+      1.0335
+     ],
+     "q": [
+      1.4062,
+      0,
+      1.0335
+     ],
+     "r": 1.4219,
+     "wall": 0.154,
+     "material": "PVC",
+     "r2": 1.125
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2-1/2\" x 2\" PVC Sch 40 reducer coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cone",
+     "p": [
+      -1.8125,
+      0,
+      1.2345
+     ],
+     "q": [
+      1.8125,
+      0,
+      1.2345
+     ],
+     "r": 1.7344,
+     "wall": 0.203,
+     "material": "PVC",
+     "r2": 1.4375
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3\" x 2\" PVC Sch 40 reducer coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cone",
+     "p": [
+      -2.0,
+      0,
+      1.534
+     ],
+     "q": [
+      2.0,
+      0,
+      1.534
+     ],
+     "r": 2.0781,
+     "wall": 0.216,
+     "material": "PVC",
+     "r2": 1.4375
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "4\" x 2\" PVC Sch 40 reducer coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cone",
+     "p": [
+      -2.5,
+      0,
+      2.013
+     ],
+     "q": [
+      2.5,
+      0,
+      2.013
+     ],
+     "r": 2.5156,
+     "wall": 0.237,
+     "material": "PVC",
+     "r2": 1.375
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "4\" x 3\" PVC Sch 40 reducer coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "3\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cone",
+     "p": [
+      -2.3125,
+      0,
+      2.013
+     ],
+     "q": [
+      2.3125,
+      0,
+      2.013
+     ],
+     "r": 2.625,
+     "wall": 0.237,
+     "material": "PVC",
+     "r2": 2.0781
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "6\" x 4\" PVC Sch 40 reducer coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "6\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cone",
+     "p": [
+      -3.2344,
+      0,
+      3.0325
+     ],
+     "q": [
+      3.2344,
+      0,
+      3.0325
+     ],
+     "r": 3.625,
+     "wall": 0.28,
+     "material": "PVC",
+     "r2": 2.5156
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "8\" x 6\" PVC Sch 40 reducer coupling",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "8\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "6\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cone",
+     "p": [
+      -4.2031,
+      0,
+      3.9905
+     ],
+     "q": [
+      4.2031,
+      0,
+      3.9905
+     ],
+     "r": 4.6719,
+     "wall": 0.322,
+     "material": "PVC",
+     "r2": 3.6406
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1/2\" PVC Sch 40 male adapter",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.7656,
+      0,
+      0.311
+     ],
+     "q": [
+      0.7656,
+      0,
+      0.311
+     ],
+     "r": 0.5625,
+     "wall": 0.2515,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3/4\" PVC Sch 40 male adapter",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "3/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.8594,
+      0,
+      0.412
+     ],
+     "q": [
+      0.8594,
+      0,
+      0.412
+     ],
+     "r": 0.6562,
+     "wall": 0.2442,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1\" PVC Sch 40 male adapter",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.0312,
+      0,
+      0.5245
+     ],
+     "q": [
+      1.0312,
+      0,
+      0.5245
+     ],
+     "r": 0.8125,
+     "wall": 0.288,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/4\" PVC Sch 40 male adapter",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1-1/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.2188,
+      0,
+      0.69
+     ],
+     "q": [
+      1.2188,
+      0,
+      0.69
+     ],
+     "r": 1.0938,
+     "wall": 0.4038,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/2\" PVC Sch 40 male adapter",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.2656,
+      0,
+      0.805
+     ],
+     "q": [
+      1.2656,
+      0,
+      0.805
+     ],
+     "r": 1.125,
+     "wall": 0.32,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2\" PVC Sch 40 male adapter",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.3125,
+      0,
+      1.0335
+     ],
+     "q": [
+      1.3125,
+      0,
+      1.0335
+     ],
+     "r": 1.375,
+     "wall": 0.3415,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2-1/2\" PVC Sch 40 male adapter",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "2-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.9062,
+      0,
+      1.2345
+     ],
+     "q": [
+      1.9062,
+      0,
+      1.2345
+     ],
+     "r": 1.7031,
+     "wall": 0.4686,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3\" PVC Sch 40 male adapter",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "3\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.9375,
+      0,
+      1.534
+     ],
+     "q": [
+      1.9375,
+      0,
+      1.534
+     ],
+     "r": 2.0469,
+     "wall": 0.5129,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "4\" PVC Sch 40 male adapter",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.0156,
+      0,
+      2.013
+     ],
+     "q": [
+      2.0156,
+      0,
+      2.013
+     ],
+     "r": 2.5625,
+     "wall": 0.5495,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "6\" PVC Sch 40 male adapter",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "6\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "6\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.875,
+      0,
+      3.0325
+     ],
+     "q": [
+      2.875,
+      0,
+      3.0325
+     ],
+     "r": 3.6406,
+     "wall": 0.6081,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "8\" PVC Sch 40 male adapter",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "8\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "8\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -3.4688,
+      0,
+      3.9905
+     ],
+     "q": [
+      3.4688,
+      0,
+      3.9905
+     ],
+     "r": 4.6875,
+     "wall": 0.697,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3/4\" x 1/2\" PVC Sch 40 reducer bushing",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.5312,
+      0,
+      0.412
+     ],
+     "q": [
+      0.5312,
+      0,
+      0.412
+     ],
+     "r": 0.525,
+     "wall": 0.105,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1\" x 1/2\" PVC Sch 40 reducer bushing",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.625,
+      0,
+      0.5245
+     ],
+     "q": [
+      0.625,
+      0,
+      0.5245
+     ],
+     "r": 0.6575,
+     "wall": 0.2375,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1\" x 3/4\" PVC Sch 40 reducer bushing",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "3/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.625,
+      0,
+      0.5245
+     ],
+     "q": [
+      0.625,
+      0,
+      0.5245
+     ],
+     "r": 0.6575,
+     "wall": 0.1325,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/4\" x 1\" PVC Sch 40 reducer bushing",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.75,
+      0,
+      0.69
+     ],
+     "q": [
+      0.75,
+      0,
+      0.69
+     ],
+     "r": 0.83,
+     "wall": 0.1725,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/2\" x 1\" PVC Sch 40 reducer bushing",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.7656,
+      0,
+      0.805
+     ],
+     "q": [
+      0.7656,
+      0,
+      0.805
+     ],
+     "r": 0.95,
+     "wall": 0.2925,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/2\" x 1-1/4\" PVC Sch 40 reducer bushing",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1-1/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.7656,
+      0,
+      0.805
+     ],
+     "q": [
+      0.7656,
+      0,
+      0.805
+     ],
+     "r": 0.95,
+     "wall": 0.12,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2\" x 1\" PVC Sch 40 reducer bushing",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.7812,
+      0,
+      1.0335
+     ],
+     "q": [
+      0.7812,
+      0,
+      1.0335
+     ],
+     "r": 1.1875,
+     "wall": 0.53,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2\" x 1-1/2\" PVC Sch 40 reducer bushing",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.7812,
+      0,
+      1.0335
+     ],
+     "q": [
+      0.7812,
+      0,
+      1.0335
+     ],
+     "r": 1.1875,
+     "wall": 0.2375,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2-1/2\" x 2\" PVC Sch 40 reducer bushing",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.0312,
+      0,
+      1.2345
+     ],
+     "q": [
+      1.0312,
+      0,
+      1.2345
+     ],
+     "r": 1.4375,
+     "wall": 0.25,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3\" x 2\" PVC Sch 40 reducer bushing",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.1094,
+      0,
+      1.534
+     ],
+     "q": [
+      1.1094,
+      0,
+      1.534
+     ],
+     "r": 1.75,
+     "wall": 0.5625,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "4\" x 2\" PVC Sch 40 reducer bushing",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.2031,
+      0,
+      2.013
+     ],
+     "q": [
+      1.2031,
+      0,
+      2.013
+     ],
+     "r": 2.25,
+     "wall": 1.0625,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "4\" x 3\" PVC Sch 40 reducer bushing",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "3\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.1719,
+      0,
+      2.013
+     ],
+     "q": [
+      1.1719,
+      0,
+      2.013
+     ],
+     "r": 2.25,
+     "wall": 0.5,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "6\" x 4\" PVC Sch 40 reducer bushing",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "6\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.7812,
+      0,
+      3.0325
+     ],
+     "q": [
+      1.7812,
+      0,
+      3.0325
+     ],
+     "r": 3.3125,
+     "wall": 1.0625,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "8\" x 6\" PVC Sch 40 reducer bushing",
+   "ifc": "IFCPIPEFITTINGTYPE.TRANSITION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "8\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "6\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.2031,
+      0,
+      3.9905
+     ],
+     "q": [
+      2.2031,
+      0,
+      3.9905
+     ],
+     "r": 4.3125,
+     "wall": 1.0,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1/2\" PVC Sch 40 cap",
+   "ifc": "IFCPIPEFITTINGTYPE.OBSTRUCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.0625,
+      0,
+      0.311
+     ],
+     "q": [
+      0,
+      0,
+      0.311
+     ],
+     "r": 0.5469,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3/4\" PVC Sch 40 cap",
+   "ifc": "IFCPIPEFITTINGTYPE.OBSTRUCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.2812,
+      0,
+      0.412
+     ],
+     "q": [
+      0,
+      0,
+      0.412
+     ],
+     "r": 0.6562,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1\" PVC Sch 40 cap",
+   "ifc": "IFCPIPEFITTINGTYPE.OBSTRUCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.625,
+      0,
+      0.5245
+     ],
+     "q": [
+      0,
+      0,
+      0.5245
+     ],
+     "r": 0.7969,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/4\" PVC Sch 40 cap",
+   "ifc": "IFCPIPEFITTINGTYPE.OBSTRUCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.75,
+      0,
+      0.69
+     ],
+     "q": [
+      0,
+      0,
+      0.69
+     ],
+     "r": 0.9844,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/2\" PVC Sch 40 cap",
+   "ifc": "IFCPIPEFITTINGTYPE.OBSTRUCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.9062,
+      0,
+      0.805
+     ],
+     "q": [
+      0,
+      0,
+      0.805
+     ],
+     "r": 1.125,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2\" PVC Sch 40 cap",
+   "ifc": "IFCPIPEFITTINGTYPE.OBSTRUCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.0312,
+      0,
+      1.0335
+     ],
+     "q": [
+      0,
+      0,
+      1.0335
+     ],
+     "r": 1.3594,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2-1/2\" PVC Sch 40 cap",
+   "ifc": "IFCPIPEFITTINGTYPE.OBSTRUCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.5625,
+      0,
+      1.2345
+     ],
+     "q": [
+      0,
+      0,
+      1.2345
+     ],
+     "r": 1.6562,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3\" PVC Sch 40 cap",
+   "ifc": "IFCPIPEFITTINGTYPE.OBSTRUCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.9062,
+      0,
+      1.534
+     ],
+     "q": [
+      0,
+      0,
+      1.534
+     ],
+     "r": 2.0,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "4\" PVC Sch 40 cap",
+   "ifc": "IFCPIPEFITTINGTYPE.OBSTRUCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -3.4062,
+      0,
+      2.013
+     ],
+     "q": [
+      0,
+      0,
+      2.013
+     ],
+     "r": 2.5156,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "6\" PVC Sch 40 cap",
+   "ifc": "IFCPIPEFITTINGTYPE.OBSTRUCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "6\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -5.4062,
+      0,
+      3.0325
+     ],
+     "q": [
+      0,
+      0,
+      3.0325
+     ],
+     "r": 3.625,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "8\" PVC Sch 40 cap",
+   "ifc": "IFCPIPEFITTINGTYPE.OBSTRUCTION",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "8\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -6.75,
+      0,
+      3.9905
+     ],
+     "q": [
+      0,
+      0,
+      3.9905
+     ],
+     "r": 4.6875,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1/2\" PVC Sch 40 union",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.9219,
+      0,
+      0.311
+     ],
+     "q": [
+      0.9219,
+      0,
+      0.311
+     ],
+     "r": 0.5469,
+     "wall": 0.2359,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.3319,
+      0,
+      0.311
+     ],
+     "q": [
+      0.3319,
+      0,
+      0.311
+     ],
+     "r": 0.8594,
+     "wall": 0.3125,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "3/4\" PVC Sch 40 union",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "3/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "3/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.0938,
+      0,
+      0.412
+     ],
+     "q": [
+      1.0938,
+      0,
+      0.412
+     ],
+     "r": 0.6562,
+     "wall": 0.2442,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.3937,
+      0,
+      0.412
+     ],
+     "q": [
+      0.3937,
+      0,
+      0.412
+     ],
+     "r": 0.9844,
+     "wall": 0.3282,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1\" PVC Sch 40 union",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.2188,
+      0,
+      0.5245
+     ],
+     "q": [
+      1.2188,
+      0,
+      0.5245
+     ],
+     "r": 0.8125,
+     "wall": 0.288,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.4387,
+      0,
+      0.5245
+     ],
+     "q": [
+      0.4387,
+      0,
+      0.5245
+     ],
+     "r": 1.1875,
+     "wall": 0.375,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/4\" PVC Sch 40 union",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/4\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1-1/4\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.4531,
+      0,
+      0.69
+     ],
+     "q": [
+      1.4531,
+      0,
+      0.69
+     ],
+     "r": 0.9844,
+     "wall": 0.2944,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.5231,
+      0,
+      0.69
+     ],
+     "q": [
+      0.5231,
+      0,
+      0.69
+     ],
+     "r": 1.3438,
+     "wall": 0.3593,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "1-1/2\" PVC Sch 40 union",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "1-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "1-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.5156,
+      0,
+      0.805
+     ],
+     "q": [
+      1.5156,
+      0,
+      0.805
+     ],
+     "r": 1.125,
+     "wall": 0.32,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.5456,
+      0,
+      0.805
+     ],
+     "q": [
+      0.5456,
+      0,
+      0.805
+     ],
+     "r": 1.5469,
+     "wall": 0.4219,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2\" PVC Sch 40 union",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -1.6406,
+      0,
+      1.0335
+     ],
+     "q": [
+      1.6406,
+      0,
+      1.0335
+     ],
+     "r": 1.3594,
+     "wall": 0.3259,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.5906,
+      0,
+      1.0335
+     ],
+     "q": [
+      0.5906,
+      0,
+      1.0335
+     ],
+     "r": 1.8125,
+     "wall": 0.4531,
+     "material": "PVC"
+    }
+   ]
+  },
+  {
+   "category": "Fitting",
+   "mount": "pipe",
+   "description": "PVC Schedule 40 socket fittings; ASTM D2466.",
+   "name": "2-1/2\" PVC Sch 40 union",
+   "ifc": "IFCPIPEFITTINGTYPE.CONNECTOR",
+   "ports": [
+    {
+     "name": "A",
+     "role": "in",
+     "angle": 180,
+     "size": "2-1/2\""
+    },
+    {
+     "name": "B",
+     "role": "out",
+     "angle": 0,
+     "size": "2-1/2\""
+    }
+   ],
+   "solids": [
+    {
+     "kind": "cylinder",
+     "p": [
+      -2.0312,
+      0,
+      1.2345
+     ],
+     "q": [
+      2.0312,
+      0,
+      1.2345
+     ],
+     "r": 1.6719,
+     "wall": 0.4374,
+     "material": "PVC"
+    },
+    {
+     "kind": "cylinder",
+     "p": [
+      -0.7312,
+      0,
+      1.2345
+     ],
+     "q": [
+      0.7312,
+      0,
+      1.2345
+     ],
+     "r": 2.1875,
+     "wall": 0.5156,
+     "material": "PVC"
+    }
+   ]
+  }
+ ]
+}

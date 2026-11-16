@@ -1,0 +1,14 @@
+@zoom
+@wait
+@bench 5
+@benchmove 20
+ZOOM
+W
+5200,5200
+5500,5400
+@wait
+@bench 5
+@benchmove 20
+LINE
+5300,5300
+@benchmove 20

@@ -1,0 +1,33 @@
+@zoom
+@wait
+-POINTGROUP
+Ground
+GND*
+-POINTGROUP
+Trees
+TREE*
+ZOOM
+W
+5200,5200
+5440,5360
+@wait
+@bench 1
+OBJECTOFF
+Ground
+@wait
+@bench 1
+OBJECTON
+Ground
+POINTGROUPONLY
+Trees
+@wait
+@bench 1
+UNISOLATEOBJECTS
+OBJECTOFF
+_All Points
+@wait
+@bench 1
+OBJECTON
+point groups
+@wait
+@bench 1

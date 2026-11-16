@@ -238,7 +238,14 @@ public enum IFCWriter {
                     items.append(add("IFCEXTRUDEDAREASOLID(#\(profile),#\(pos),#\(dir(0, 0, 1)),\(f(max(placed.height, 0.01) * k)))"))
                     partNames.append(part.name)
                 }
-                let predefined: String
+                // The part's own shape (a bend, a valve, a hydrant), from where it sits: on the pipe or at the rim.
+                for own in t.solids {
+                    let z = (own.atRim || t.mount == .rim ? s.rimElevation : p.structureCatalog.originElevation(of: t, rim: s.rimElevation, sump: sump)) - sump
+                    var placed = own.scaled(by: k)
+                    placed.p.z += z * k; placed.q.z += z * k
+                    if let item = IFCCatalogWriter.emit(placed, add: { add($0) }) { items.append(item) }
+                }
+                var predefined: String
                 switch t.category {
                 case .manhole: predefined = ".MANHOLE."
                 case .catchBasin, .inlet, .junctionBox: predefined = ".INSPECTIONCHAMBER."
@@ -253,7 +260,13 @@ public enum IFCWriter {
                     let rep = add("IFCSHAPEREPRESENTATION(#\(body),'Body','SweptSolid',(\(items.map { "#\($0)" }.joined(separator: ","))))")
                     shape = "#\(add("IFCPRODUCTDEFINITIONSHAPE($,$,(#\(rep)))"))"
                 }
-                let e = add("IFCDISTRIBUTIONCHAMBERELEMENT('\(IFC.guid())',$,\(str(s.name)),\(str(s.description)),\(str(t.name)),#\(local),\(shape),$,\(predefined))")
+                // A part from a library goes out as what it is (a valve, a pipe fitting, a hydrant), not as a chamber.
+                var entity = "IFCDISTRIBUTIONCHAMBERELEMENT"
+                if let spec = t.ifcType?.split(separator: ":").first.map(String.init) {
+                    let head = spec.split(separator: ".", maxSplits: 1).map(String.init)
+                    if head[0].uppercased().hasSuffix("TYPE") { entity = String(head[0].uppercased().dropLast(4)); predefined = "." + (head.count > 1 ? head[1].uppercased() : "NOTDEFINED") + "." }
+                }
+                let e = add("\(entity)('\(IFC.guid())',$,\(str(s.name)),\(str(s.description)),\(str(t.name)),#\(local),\(shape),$,\(predefined))")
                 elements.append(e)
                 pset("Pset_CivilStudioStructure", e, [
                     ("Network", label(n.name)), ("StructureType", label(t.name)), ("Category", label(t.category.rawValue)),
@@ -334,6 +347,17 @@ public enum IFCReader {
     }
 
     public static func read(text: String) throws -> Result {
+        let (ctx, schema) = try parsed(text: text)
+        var result = Result(network: PipeNetwork(name: "IFC import"))
+        result.schema = schema
+        convert(ctx, &result)
+        return result
+    }
+
+    /// The entities of a STEP file, with the file's length unit worked out.
+    static func parse(text: String) throws -> Context { try parsed(text: text).0 }
+
+    static func parsed(text: String) throws -> (Context, String) {
         guard text.hasPrefix("ISO-10303-21") || text.contains("ISO-10303-21;") else { throw ReadError("Not an IFC (STEP) file: missing ISO-10303-21 header.") }
         var entities: [Int: Entity] = [:]
         var schema = ""
@@ -381,10 +405,7 @@ public enum IFCReader {
         var ctx = Context(entities: entities)
         ctx.lengthFactor = lengthUnitFactor(ctx)
         ctx.mapConversion = mapConversion(ctx)
-        var result = Result(network: PipeNetwork(name: "IFC import"))
-        result.schema = schema
-        convert(ctx, &result)
-        return result
+        return (ctx, schema)
     }
 
     // MARK: Tokenizer

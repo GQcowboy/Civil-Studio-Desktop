@@ -335,30 +335,35 @@ public struct PointDisplay: Codable, Hashable, Sendable {
 /// overrides "_All Points" at the top.
 public struct PointDisplayResolver: Sendable {
     let display: PointDisplay
-    let styleGroups: [(PointGroup, PointStyle)]
-    let labelGroups: [(PointGroup, PointLabelStyle)]
+    let styleGroups: [(PointGroupMatcher, PointStyle)]
+    let labelGroups: [(PointGroupMatcher, PointLabelStyle)]
     let defaultStyle: PointStyle
     let defaultLabel: PointLabelStyle
+    /// Whether any group asks by description (so a point's description is upper-cased once, or not at all).
+    let matchesText: Bool
 
     public init(project p: Project) {
         let d = p.pointDisplay
         display = d
-        styleGroups = p.pointGroups.reversed().compactMap { g in d.style(id: g.pointStyleID).map { (g, $0) } }
-        labelGroups = p.pointGroups.reversed().compactMap { g in d.labelStyle(id: g.labelStyleID).map { (g, $0) } }
+        styleGroups = p.pointGroups.reversed().compactMap { g in d.style(id: g.pointStyleID).map { (PointGroupMatcher(g), $0) } }
+        labelGroups = p.pointGroups.reversed().compactMap { g in d.labelStyle(id: g.labelStyleID).map { (PointGroupMatcher(g), $0) } }
         defaultStyle = d.defaultStyle
         defaultLabel = d.defaultLabelStyle
+        matchesText = (styleGroups.map(\.0) + labelGroups.map(\.0)).contains { $0.matchesText }
     }
 
-    public func style(for p: CogoPoint) -> PointStyle {
-        if let s = display.style(id: p.pointStyleID) { return s }
-        for (g, s) in styleGroups where g.contains(p) { return s }
-        return defaultStyle
-    }
+    public func style(for p: CogoPoint) -> PointStyle { resolve(p).style }
+    public func labelStyle(for p: CogoPoint) -> PointLabelStyle { resolve(p).label }
 
-    public func labelStyle(for p: CogoPoint) -> PointLabelStyle {
-        if let s = display.labelStyle(id: p.labelStyleID) { return s }
-        for (g, s) in labelGroups where g.contains(p) { return s }
-        return defaultLabel
+    /// A point's marker and label style: its own, else its point group's (the last group listed wins), else
+    /// the drawing's default.
+    public func resolve(_ p: CogoPoint) -> (style: PointStyle, label: PointLabelStyle) {
+        let own = display.style(id: p.pointStyleID), ownLabel = display.labelStyle(id: p.labelStyleID)
+        if let own, let ownLabel { return (own, ownLabel) }
+        let text = matchesText ? p.rawDescription.uppercased() : ""
+        let style = own ?? styleGroups.first { $0.0.contains(p, description: text) }?.1 ?? defaultStyle
+        let label = ownLabel ?? labelGroups.first { $0.0.contains(p, description: text) }?.1 ?? defaultLabel
+        return (style, label)
     }
 }
 

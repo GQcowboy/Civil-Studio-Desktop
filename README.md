@@ -1094,11 +1094,297 @@ Reports menu lists the same items. Verified headlessly with
 `stakeout-sheet.png`, `stakeout-report.png`, `trench-template-sheet.png`,
 `trench-surfaces-3d.png`, `trench-materials-report.png`).
 
+## Profile view zoom and pan
+
+The profile view (an alignment's profiles, or a quick profile) zooms and
+pans the way the plan view does:
+
+- **Mouse wheel** zooms about the cursor, 25 % a notch; **pinch** zooms too.
+- A **two-finger scroll** pans, or zooms when View ▸ Navigation has the
+  trackpad set to zoom; ⌘ flips that for one gesture.
+- **⌥-drag** or a **middle-button drag** pans.
+- The magnifier button in the view's header, or a **double-click of the
+  middle button**, shows the whole profile again. The header shows how far
+  in the view is (`3.0×`) while it is zoomed.
+
+Zooming scales stations and elevations alike, so the vertical exaggeration
+stays what it is set to; the grid and its labels follow, layout profiles are
+sampled as finely as the stretch on screen needs (curves stay smooth), and
+profile and surface names stay in view where their lines leave the right
+edge. The view cannot be dragged off the profile: its middle stops at the
+profile's ends. Each profile keeps its own view: zooming an alignment's
+profile does not zoom another alignment's, or a quick profile. The station
+readout under the cursor, the click that sets the section station, and
+dragging a stretch for a sheet all work on the zoomed view. Sheets are not
+affected: a profile put on a sheet is still drawn from its station range.
+
+![The profile view zoomed in](docs/screenshots/profile-zoom.png)
+
+Headless: `@profilezoom factor[,fx,fy]`, `@profilepan dx,dy` (fractions of
+the view) and `@profilefit` in a snapshot script drive the view and log the
+stations and elevations on screen; `@select alignment` picks the first
+alignment so the view shows it. `docs/scripts/profile-zoom-demo.txt` zooms
+3× (a third of the stations on screen), zooms in and back out to the same
+stations, tries to drag the view out of sight, and fits again. The wheel,
+pinch and drag handlers themselves were not exercised headlessly (the
+script calls the same zoom and pan they call). Not done: zooming one axis
+only, and a zoom window.
+
+## Escape ends a command from anywhere
+
+Escape cancels the command in progress wherever the keyboard is: in the
+Toolspace, the Properties panel, the profile view, the ribbon or a floating
+tool panel, not only in the plan view and the command line. With no command
+running the key goes where it always went (a text field drops its edit, the
+plan view clears the selection), and a dialog keeps its own Cancel.
+Headless: `@escape` in a snapshot script takes the keyboard away from the
+plan view and presses Escape as a real key event; `@active` logs whether a
+command is still running.
+
+## IFC catalog libraries
+
+The app comes with eight parts libraries, each an IFC4 file: 258 pipe and
+conduit sizes and 1,126 parts.
+
+| Library | Pipe sizes | Parts |
+| --- | --- | --- |
+| PVC Schedule 40 pressure pipe and fittings | 15 (1/2 to 16 in, ASTM D1785) | 101 socket fittings (D2466): tees, 90 and 45 elbows, couplings, reducers, bushings, male adapters, caps, unions |
+| PVC Schedule 80 pressure pipe and fittings | 15 | 102 socket fittings (D2467) |
+| C900 and ductile iron water main | 55: C900 DR 14, 18, 25 (4 to 24 in), ductile iron CL350 and CL250, HDPE DIPS DR 11 | 303: AWWA C153 mechanical-joint bends (90, 45, 22.5, 11.25), tees, reducing tees, crosses, reducers, sleeves, caps, plugs, adapters, hydrant tees, MJ glands, Megalug 1100 and 2000PV restraints, resilient wedge gate valves (with and without a valve box), curb and corporation stops, service saddles, meter boxes, air valves |
+| Fire water | 30: C900 DR 14 and DR 18 and ductile iron CL350 fire main | 86: dry and wet barrel hydrants, hydrant tees and ell, gate valves with valve boxes, OS&Y gate valves, post indicator valves with their posts, double check and reduced pressure detector assemblies (DCDA, RPDA) and DCVA and RPZ assemblies, swing check valves, a fire department connection, a detector check vault |
+| Polyethylene gas pipe and fittings | 28: PE2708 and PE4710, IPS and CTS (ASTM D2513) | 131: butt-fusion elbows, tees, reducing tees, reducers and caps, socket-fusion fittings, electrofusion couplings, PE ball valves, PE to steel transition fittings, anodeless meter risers, a gas valve box |
+| Underground electrical and telecom conduit | 115: PVC Schedule 40 and 80, EB and DB utility duct, HDPE conduit and innerduct, rigid galvanized steel | 242: standard-radius elbows and 18 to 60 in sweeps, couplings, end bells, terminal adapters, polymer concrete handholes, concrete pull boxes, electrical vaults, transformer pads, ground rods |
+| Precast drainage structures and manholes | | 24: catch basins 12x12 to 48x48, 24x36 and 36x78, curb and drop inlets, two-chamber basins, 36 to 96 in manholes with cone or flat tops |
+| Precast septic and wastewater tanks | | 137: septic, holding, dosing and processing tanks 450 to 7500 gal, grease and sand interceptors, clarifiers, distribution boxes |
+
+The drainage and wastewater libraries come from the precast catalog sheets
+supplied for the purpose (drainage structures, sanitary sewer, septic
+system, waste water); the others from published pipe tables and
+manufacturers' dimension sheets. Each part's description names its table,
+and says so when a row could not be checked against a source or when part
+of its shape is drawn in proportion because the sheet gives no dimension
+for it (a valve's bonnet, a hydrant's barrel diameter).
+
+**Catalog Libraries** (the Libraries button in the Pipe Catalog and the
+Structure Catalog, or `CATALOGLIBRARY`) lists them with what each holds.
+**Add to the Drawing** puts a library's pipe sizes in the Pipe Catalog and
+its parts in the Structure Catalog, converted to the drawing's unit, as one
+undo step; adding it again adds nothing. **Add from IFC File** reads any
+IFC with pipe segment, conduit and part types (sizes from the standard
+property sets, shapes as bounding boxes when the file is not one of these).
+**Export the Catalogs as IFC** writes the drawing's own catalogs as a
+library. `-CATALOGLIBRARY` (a name, a file path, `?` to list, `*` for all)
+and `-CATALOGEXPORT` do the same from the command line and for agents.
+
+What a library file is:
+
+- Every pipe size is an `IfcPipeSegmentType` (conduit an
+  `IfcCableCarrierSegmentType`) with `Pset_PipeSegmentTypeCommon`; every
+  part is the type class for what it is (`IfcPipeFittingType`,
+  `IfcValveType`, `IfcFireSuppressionTerminalType`,
+  `IfcDistributionChamberElementType`, `IfcTankType`, `IfcInterceptorType`,
+  `IfcJunctionBoxType` and so on) with its material.
+- Each type has its shape as a representation map: extrusions, tapered
+  extrusions and, for elbows and sweeps, revolved solids.
+- One occurrence of every type is set out in rows on the site, so an IFC
+  viewer shows the library as a sheet of parts.
+- The file is the same every time it is built, and reads back as it was
+  written (`civilstudio build-catalog` checks that before keeping it).
+
+Parts in a drawing:
+
+- A part with a shape of its own is drawn as that shape in the plan view
+  (once big enough to make out), the 3D view and the Structure Catalog's
+  preview. Fittings and valves sit on the pipe; a hydrant's shoe sits on its
+  lead, its lower barrel stretches to grade and its upper barrel and nozzles
+  stand above it; a post indicator valve and a gate valve with a valve box
+  work the same way. Backflow assemblies are drawn above grade on two
+  risers for 36 in of cover.
+- A fitting placed on a run turns to meet the pipes either side of it, so
+  one bend serves left and right turns.
+- Profiles show a part from its real bottom to its real top.
+- A part the catalog turns or sets off centre is drawn that way in the plan
+  view as it is in 3D: the stock headwall is set square to its pipe
+  (turned 90°), and one turned in the Structure Catalog follows.
+- Exporting the drawing to IFC writes each library part as what it is, with
+  its shape.
+
+![Catalog Libraries](docs/screenshots/catalog-libraries.png)
+
+![A fire main drawn from the libraries](docs/screenshots/catalog-fire-main.png)
+
+Rebuilding: `scripts/build-catalogs.sh` runs `Catalogs/build_sources.py`
+(dimension tables in `Catalogs/data` to library sources in
+`Catalogs/source`) and `civilstudio build-catalog` (sources to the IFC files
+in the app's resources). `civilstudio catalog-info <file.ifc> [--list]`
+prints what a library holds. `docs/scripts/catalog-libraries-demo.txt` adds
+two libraries and draws a fire main with a valve, bends, a hydrant, a post
+indicator valve and a detector assembly. Tests: `CatalogLibraryTests`.
+
+Not done or not found:
+
+- The IFC files were checked by reading them back with the app's own
+  reader, not in another IFC viewer or validator.
+- No published dimensions were found for tapping sleeves, butterfly valves,
+  bell restraint harnesses, wall indicator posts, blow-offs, PE mechanical
+  couplings or excess flow valves, so those are not in the libraries; thrust
+  blocks, conduit spacers and flanges are left out as well.
+- Handhole and pull box sizes are the makers' nominal ones, with walls
+  drawn 1 in thick.
+- A drawing's IFC import still reads only pipes and chambers, so library
+  parts exported to IFC do not come back as structures.
+- Part shapes cannot be edited in the Structure Catalog, and eccentric
+  cones are drawn concentric.
+
+## Crossings in the profile view
+
+Whatever crosses the line a profile is cut along is drawn in the profile
+where it crosses, for an alignment's profiles and for a quick profile:
+
+- **Pipes** at their invert: the bore as it is cut inside its wall, with its
+  name, size and material above and `INV` below. A round pipe crossed square
+  is a circle between its invert and its crown, whatever the vertical
+  exaggeration: the pipe is sized by the elevation scale both ways, so along
+  the stations it is drawn wider than it is (ten times at 10× exaggeration;
+  at the station scale it would be a sliver). A pipe crossing on the skew is
+  that much wider (twice at 30°; the stretch stops at eight spans), and a
+  box pipe is a rectangle.
+- **Structures** the line passes through, as a box from sump to rim.
+- **Superlines** as a mark standing on the elevation they have where they
+  cross, with that elevation.
+- **Other alignments** as a dash-dot line the height of the view with the
+  alignment's name, and a ring at its design grade there when it has a
+  layout profile.
+- **Lot lines** as a dashed line named for the parcels either side.
+- **Linework** (lines, polylines, arcs and circles on layers that are
+  showing) as a faint dotted line named for its layer, with a cross at its
+  elevation when it has one. More than 60 in view are drawn as ticks along
+  the top without names.
+
+The **Crossings** menu in the profile view's header chooses which kinds
+show. The choice is saved with the drawing, is one undo step, and applies to
+profile and quick profile views on sheets as well. `PROFILECROSSINGS`
+(`CROSSINGS`) does the same from the command line (`all`, `none`, or names
+such as `pipes,alignments`) and `list` prints what crosses the profile
+showing: station, object, elevations and the angle it crosses at.
+
+Details:
+
+- A pipe network the profile already draws along its length (one that
+  references the alignment, or the selected one) is not drawn twice: its
+  structures stay as they were, and its pipes count as crossings only where
+  they meet the profile at 30° or more (a lateral across the main).
+- An object that runs along the profile's line instead of across it is not a
+  crossing: the alignment a quick profile was made from, or a pipe drawn
+  down the centreline. One that stops on the line (a lateral into a
+  manhole) is.
+- Objects switched off in the Prospector, hidden with Hide Objects, or on
+  layers that are off or frozen are left out; pipes and structures follow
+  the pipe network display switch.
+- The view widens to take in pipes and structures up to 50 ft (15 m) above
+  or below the profiles; one farther off (a pipe left at elevation 0) is
+  found by panning.
+- The readout under the cursor adds each crossing within a few pixels:
+  `Pipe - (2) 12" RCP: inv 98.40, crown 99.40`.
+- Selected objects are drawn in the highlight colour.
+
+![Crossings in the profile view](docs/screenshots/profile-crossings.png)
+
+![Crossings in a profile on a sheet](docs/screenshots/profile-crossings-sheet.png)
+
+`ProfileCrossings.find` (CivilCore) does the finding from the plan and is
+covered by `ProfileCrossingTests`. Headless:
+`docs/scripts/profile-crossings-demo.txt` draws one of each kind across the
+sample alignment and lists them; `@select last` in a snapshot script picks
+the entity drawn last. Not done: clicking a crossing to select the object,
+crossings of block and external reference contents and of PDF linework,
+points near the line, and a clearance check between a crossing pipe and the
+design profile.
+
+## Drawing speed with many points
+
+The plan view used to slow down with a few thousand survey points and stop
+being usable around twenty thousand. Measured before changing anything
+(`@bench`, below), the cause was not the processor being short of help
+from the GPU. Three things were:
+
+1. **Markers were stroked as one path.** Core Graphics resolves every
+   overlap inside a path, so the time grew with the square of the number of
+   markers: 21 ms for 2,000 points, 111 ms for 5,000, about 2.2 s for
+   20,000.
+2. **Every label was laid out again on every redraw** (41 µs each).
+3. **Every mouse move redrew the whole drawing** and asked every panel in
+   the window to refresh, because the crosshair's position was published
+   with everything else the views watch.
+
+What changed:
+
+- Each marker style is drawn **once as a small bitmap and stamped** at its
+  points (`PointMarkerRenderer.stamp`). On screen the stamp's pixels are
+  copied straight into the view's bitmap: about a fifth of a microsecond a
+  marker. On paper (plan sheets, PDF) markers stay vectors, now stroked one
+  at a time, which at 2,000 markers is eleven times faster than the single
+  path.
+- A drawing's points are **worked out once per change**, not per redraw
+  (`PointDrawList`): who is shown, each point's marker and label style.
+  Label text is laid out the first time a label is drawn and kept, at a
+  reference height that is scaled when drawn, so zooming keeps it too.
+- The plan view **keeps the drawing as a bitmap** and repaints only what
+  lies over it (crosshair, snap marker, rubber band, selection window,
+  grips) while the mouse moves. The drawing is drawn again when it, the
+  view or what is shown changes. The crosshair's position is its own
+  object (`ViewState.cursor`), followed only by the coordinate readout.
+- The 3D view checked for changes by hashing the whole drawing on every
+  refresh of the window; it now asks the drawing's change counter.
+
+Measured on an Apple M5 Max, plan view 1098 × 571 points at 2×, the
+optimised build. The "before" column is the same benchmark on the code as
+it was, in the Debug build; nearly all of that time was inside Core
+Graphics, which is the same in either build:
+
+| | Before | After |
+|---|---|---|
+| Full redraw, 2,000 points | 24.7 ms | 5.3 ms |
+| Full redraw, 5,000 points | 119 ms | 6.8 ms |
+| Full redraw, 20,000 points | about 2.2 s (the old marker method on its own) | 15.1 ms, 8 ms of it contours |
+| 774 labels in view | 31.9 ms | 2.5 ms |
+| A mouse move, 5,000 points | 36–45 ms | 0.3 ms |
+| A mouse move with LINE running (snaps on) | 45 ms | 1.4 ms |
+
+**Where Metal stands.** The point cloud view and the 3D view already draw
+with Metal. For survey points the measurements say the GPU is not what
+was missing: 20,000 markers stamp in 3 ms on the processor, and drawing
+them with Metal into an image that Core Graphics then composites costs
+more than that in copying the image back (1 ms to draw, 3–5 ms to read
+back and place at this window size, more on a larger window). Metal wins
+only when it draws straight to the screen, with no copy back: a million
+markers took 6 ms that way in the test. That means a Metal layer for the
+plan view's points, lines and text, with a second vector path kept for
+PDF output; it is the step to take if drawings reach hundreds of
+thousands of survey points or surfaces with millions of triangles, and it
+is not done here. `docs/scripts/point-drawing-benchmark.swift` is the test
+behind these numbers (`swiftc -O`, then run it): each way of drawing
+markers and labels, timed at 2,000 to a million points.
+
+To measure a drawing: `@bench [frames]` in a headless script times full
+redraws of the plan view and each pass of them, and the redraw with the
+drawing unchanged; `@benchmove [moves]` moves the mouse across the plan
+view and times each move with everything it sets off.
+`docs/scripts/point-performance-bench.txt` runs both on a drawing made by
+`docs/scripts/make-benchmark-points.py`. The Debug build is the wrong one
+to time: its marker loop runs without the optimiser and is over a hundred
+times slower.
+
+Not done: panning and zooming still redraw the drawing on every step
+(15 ms at 20,000 points, so smooth, but contours and linework are the
+next cost); the 3D view's rebuild after an edit was not timed; snapping
+still tests every point on each mouse move while a command runs.
+
 ## Showing and hiding objects
 
-Every larger object has an **eye** beside it in the Prospector: surfaces,
-alignments, corridors, pipe networks, blocks, external references, PDF
-underlays and point clouds. Click it and the object is switched off: it
+Every larger object has an **eye** beside it in the Prospector: point
+groups, surfaces, alignments, corridors, pipe networks, blocks, external
+references, PDF underlays and point clouds. Click it and the object is switched off: it
 stays in the drawing and keeps working (a hidden ground still gives pipes
 their cover, profiles and volumes still use it), but it is not drawn in the
 plan view, the 3D view or on plan sheets, cannot be picked or snapped to,
@@ -1110,6 +1396,27 @@ model space; a hidden pipe network hides its pipes and structures.
 
 ![Eyes in the Prospector](docs/screenshots/prospector-eyes.png)
 
+**Point groups.** The eye on a point group takes that group's points off:
+they stay in the drawing, in their surfaces and in the point list, but are
+not drawn, labelled, picked or snapped to, in the plan view, the 3D view
+and on sheets. The rule is one sentence: *a point is drawn while every
+group it belongs to is on*. So Ground off hides the ground shots even
+though they are also in `_All Points` and in the group their import made;
+`_All Points` off hides every point; the eye on the Point Groups heading
+switches them all.
+
+![Ground switched off](docs/screenshots/point-group-eyes.png)
+
+Because points sit in several groups at once, the eyes cannot say "only
+this group". That is **Show Only These Points** in a group's right-click
+menu (`POINTGROUPONLY`): every point outside the group is hidden for now,
+the status bar counts them, and End Object Isolation brings them back.
+(Civil 3D does both jobs with the point group display order and a "no
+display" style; here an eye means the same thing wherever the group is in
+the list.)
+
+![Only the trees](docs/screenshots/point-group-only.png)
+
 What is hidden is **saved with the drawing** (`hidden` in the `.civil`
 file, a list of object ids) and each change is one step in Edit ▸ Undo.
 This is separate from Hide Objects / Isolate (Modify tab), which hide
@@ -1117,13 +1424,18 @@ picked objects until End Object Isolation and are not saved, and from
 unloading a reference or point cloud, which drops it from memory.
 
 `OBJECTOFF` and `OBJECTON` do the same by name on the command line: a name
-(`FG`), a kind (`surfaces`, `blocks`, `pdfs`, `references`, `point clouds`,
-`alignments`, `corridors`, `networks`) or `*` for everything, which is how a
+(`FG`, `Ground`), a kind (`point groups`, `surfaces`, `blocks`, `pdfs`,
+`references`, `point clouds`, `alignments`, `corridors`, `networks`) or `*`
+for everything, which is how a
 script or an agent (`run_command`) switches things; `get_drawing` lists
 what is hidden. `docs/scripts/object-visibility-demo.txt` is the headless
 check (`CIVILSTUDIO_SNAPSHOT_EXPAND=1` opens Surfaces and Pipe Networks in
-the Prospector for a capture). Not done: eyes for sites, parcels, point
-groups and the derived corridor and grading surfaces; a block nested inside
+the Prospector for a capture); `docs/scripts/point-groups-eye-demo.txt`
+does the same for point groups, with `-POINTGROUP` (a name, then the
+description its points match, such as `GND*`) making the groups. Not done:
+eyes for sites, parcels and the derived corridor and grading surfaces; a
+reference's own point groups follow the reference's file, not the host's
+Prospector; a block nested inside
 another block is not hidden when its definition is switched off; a hidden
 object is still written by DXF, DWG, IFC and LandXML export.
 
@@ -1386,7 +1698,7 @@ first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@zoom` zooms to the drawing's extents with nothing selected; `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
 `@wheel3d` does the same in the 3D model view (`@wheel3d n,fx,fy` or `@wheel3d n,point` dollies about that spot or object and logs what it anchored on, as in `docs/scripts/zoom3d-demo.txt` and `zoom3d-cloud-demo.txt`); `@surface name` creates a surface from the
 selection; `@cs CODE` ties the drawing to a catalog coordinate system (e.g. `CO83-C`), `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
-(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`, `exportPointCloud`, `classifyPointCloud`; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud, `CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=tolerance` then classifies the cloud's ground against it, and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment; `@stakeout interval,offset[,vertical[,NSEW]]` stakes the selection (the letters are the structure offset directions) and `@trench [interval]` saves the stock trench template on the first network and builds its surfaces; `@click3d fx,fy[,shift]` clicks the 3D view at a fraction of its size and `@click3d pipe|structure|surface|point|entity|alignment|superline[,shift]` clicks where that object projects, logging what was picked; `@pcselect x1,y1,x2,y2[,remove]` adds a plan window to the point cloud selection (`CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClasses` opens the floating classes panel, which the capture draws over the window) and `@pcselect3d fx1,fy1,fx2,fy2[,remove]` a window of the 3D view, logging the loaded points inside); `@wait` lets the UI render before the
+(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`, `exportPointCloud`, `classifyPointCloud`; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud, `CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=tolerance` then classifies the cloud's ground against it, and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment; `@stakeout interval,offset[,vertical[,NSEW]]` stakes the selection (the letters are the structure offset directions) and `@trench [interval]` saves the stock trench template on the first network and builds its surfaces; `@click3d fx,fy[,shift]` clicks the 3D view at a fraction of its size and `@click3d pipe|structure|surface|point|entity|alignment|superline[,shift]` clicks where that object projects, logging what was picked; `@pcselect x1,y1,x2,y2[,remove]` adds a plan window to the point cloud selection (`CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClasses` opens the floating classes panel, which the capture draws over the window) and `@pcselect3d fx1,fy1,fx2,fy2[,remove]` a window of the 3D view, logging the loaded points inside); `@bench [frames]` times redraws of the plan view pass by pass and `@benchmove [moves]` times mouse moves across it (see Drawing speed with many points); `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a
 value, `@describe` logs the selected object)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so

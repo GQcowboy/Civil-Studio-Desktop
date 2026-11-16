@@ -12,7 +12,7 @@ struct MainWindow: View {
     var body: some View {
         MainWindowBody(document: document, viewState: document.viewState, commands: document.commands, engine: document.engine)
             .focusedSceneObject(document)
-            .onAppear { document.undoManager = undoManager; AgentConnector.shared.register(document); SnapshotSupport.armIfRequested(document: document) }
+            .onAppear { document.undoManager = undoManager; AgentConnector.shared.register(document) }
             .onChange(of: activeState) { _, state in if state == .key { AgentConnector.shared.setCurrent(document) } }
             .onChange(of: undoManager) { _, new in document.undoManager = new }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in document.xrefs.checkForChanges() }
@@ -138,7 +138,7 @@ struct StatusBar: View {
                 }.buttonStyle(.borderless).foregroundStyle(.orange).help(xrefs.changedPaths.sorted().joined(separator: "\n"))
             }
             Spacer()
-            tracker
+            CursorReadout(document: document, cursor: viewState.cursor)
             Divider().frame(height: 14)
             Text("Layer: \(document.project.currentLayer)").foregroundStyle(.secondary)
             Toggle(isOn: $engine.orthoMode) { Text("ORTHO") }.toggleStyle(.button).buttonStyle(.borderless).help("Ortho mode (F8)")
@@ -175,9 +175,16 @@ struct StatusBar: View {
         .frame(height: 24)
         .background(.bar)
     }
+}
 
-    @ViewBuilder private var tracker: some View {
-        if let c = viewState.cursorWorld {
+/// The crosshair's coordinates, the ground elevation under it and its station on the alignment in hand.
+/// The only view that follows the mouse.
+struct CursorReadout: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var cursor: CursorTracker
+
+    var body: some View {
+        if let c = cursor.world {
             let unit = document.project.linearUnit.abbreviation
             Text("E \(c.easting, specifier: "%.3f")  N \(c.northing, specifier: "%.3f")")
             if let (z, s) = document.elevation(at: c) {
@@ -230,6 +237,7 @@ struct SheetRouter: View {
         case .pipeRunElevations(let nid, let rid): SuperlineElevationEditorSheet(document: document, viewState: viewState, target: .pipeRun(network: nid, run: rid))
         case .pipeCatalog: PipeCatalogSheet(document: document, commands: commands)
         case .structureCatalog: StructureCatalogSheet(document: document, commands: commands)
+        case .catalogLibraries: CatalogLibrarySheet(document: document, commands: commands)
         case .takeoff: TakeoffSheet(document: document)
         case .createPointGroup: CreatePointGroupSheet(document: document, viewState: viewState)
         case .descriptionKeys: DescriptionKeysSheet(document: document, commands: commands)

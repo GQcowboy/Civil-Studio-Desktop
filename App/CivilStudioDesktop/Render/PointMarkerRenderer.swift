@@ -104,16 +104,106 @@ enum PointMarkerRenderer {
         }
         let marker = SurveyMarkerCatalog.marker(id: style.markerID) ?? SurveyMarkerCatalog.all[0]
         let (stroke, fill) = paths(marker, size: size, rotation: style.rotation)
-        let allStroke = CGMutablePath(), allFill = CGMutablePath()
-        for p in places {
-            let t = CGAffineTransform(translationX: p.x, y: p.y)
-            allStroke.addPath(stroke, transform: t)
-            if !fill.isEmpty { allFill.addPath(fill, transform: t) }
-        }
-        if !allFill.isEmpty { ctx.setFillColor(color.cgColor); ctx.addPath(allFill); ctx.fillPath() }
+        ctx.setFillColor(color.cgColor)
         ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(max(0.25, CGFloat(style.lineWeight)))
         ctx.setLineJoin(.round); ctx.setLineCap(.round)
-        ctx.addPath(allStroke); ctx.strokePath()
+        // One marker at a time. All of them as a single path looks cheaper and is far slower: the time
+        // Core Graphics takes to stroke a path grows with the square of its pieces (2,000 markers took
+        // 100 ms as one path and 9 ms one by one).
+        for p in places {
+            ctx.saveGState()
+            ctx.translateBy(x: p.x, y: p.y)
+            if !fill.isEmpty { ctx.addPath(fill); ctx.fillPath() }
+            ctx.addPath(stroke); ctx.strokePath()
+            ctx.restoreGState()
+        }
+    }
+
+    // MARK: Stamps
+
+    /// A marker drawn once as a small bitmap, to be stamped at every point that uses it. Stroking thousands
+    /// of markers as one path is what made the plan view slow: Core Graphics resolves every overlap in a
+    /// path, so the time grew much faster than the number of points.
+    final class Stamp {
+        let image: CGImage
+        /// Pixels across (the stamp is square), and the pixels themselves: premultiplied BGRA, top row first.
+        let side: Int
+        let pixels: [UInt32]
+        init(image: CGImage, side: Int, pixels: [UInt32]) { self.image = image; self.side = side; self.pixels = pixels }
+    }
+
+    private struct StampKey: Hashable {
+        var style: PointStyle
+        var symbolBytes: Int
+        var sizeQ: Int
+        var color: UInt32
+        var rasterQ: Int
+        var space: String
+    }
+    private static var stamps: [StampKey: Stamp] = [:]
+    /// Markers bigger than this on screen are drawn as paths: few fit in the view, and the bitmaps would be large.
+    static let largestStamp = 192
+
+    /// The stamp for a style at a size on screen (points), or nil when the marker is too big to stamp.
+    static func stamp(_ style: PointStyle, display: PointDisplay, size: CGFloat, color: NSColor, raster: CGFloat, space: CGColorSpace) -> Stamp? {
+        let margin = Int((CGFloat(max(0.25, style.lineWeight)) * raster).rounded(.up)) + 2
+        let side = Int((size * raster).rounded(.up)) + 2 * margin
+        guard size > 0.2, side <= largestStamp else { return nil }
+        let rgb = color.usingColorSpace(.sRGB) ?? color
+        let packed = UInt32(max(0, min(255, rgb.redComponent * 255))) << 16 | UInt32(max(0, min(255, rgb.greenComponent * 255))) << 8 | UInt32(max(0, min(255, rgb.blueComponent * 255))) | UInt32(max(0, min(255, rgb.alphaComponent * 255))) << 24
+        let key = StampKey(style: style, symbolBytes: display.symbol(id: style.imageID)?.data.count ?? 0, sizeQ: Int((size * 64).rounded()), color: packed, rasterQ: Int((raster * 64).rounded()), space: (space.name as String?) ?? "")
+        if let s = stamps[key] { return s }
+        var buffer = [UInt32](repeating: 0, count: side * side)
+        let made: CGImage? = buffer.withUnsafeMutableBytes { raw -> CGImage? in
+            guard let c = CGContext(data: raw.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: space,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+            c.scaleBy(x: raster, y: raster)
+            let mid = CGFloat(side) / 2 / raster
+            draw(style, display: display, at: [CGPoint(x: mid, y: mid)], size: size, color: color, raster: raster, in: c)
+            return c.makeImage()
+        }
+        guard let image = made else { return nil }
+        if stamps.count > 300 { stamps.removeAll() }
+        let s = Stamp(image: image, side: side, pixels: buffer)
+        stamps[key] = s
+        return s
+    }
+
+    /// Stamps a marker at each place (view points). Into a view's own bitmap the pixels are copied straight
+    /// in (about a fifth of a microsecond a marker); anywhere else each stamp is drawn as an image, which
+    /// honours the context's clip and transparency.
+    static func stamp(_ s: Stamp, at places: [CGPoint], raster: CGFloat, target: PixelTarget?, in ctx: CGContext) {
+        let side = s.side, half = side / 2
+        guard let t = target else {
+            let step = 1 / raster, w = CGFloat(side) / raster
+            ctx.saveGState(); ctx.interpolationQuality = .none
+            for p in places {
+                let x = ((p.x * raster).rounded() - CGFloat(half)) * step, y = ((p.y * raster).rounded() - CGFloat(side - half)) * step
+                ctx.draw(s.image, in: CGRect(x: x, y: y, width: w, height: w))
+            }
+            ctx.restoreGState()
+            return
+        }
+        let W = t.width, H = t.height, dst = t.pixels
+        s.pixels.withUnsafeBufferPointer { src in
+            for p in places {
+                let x0 = Int((p.x * t.scale).rounded()) - half, y0 = H - Int((p.y * t.scale).rounded()) - half
+                if x0 >= W || y0 >= H || x0 + side <= 0 || y0 + side <= 0 { continue }
+                for sy in max(0, -y0)..<min(side, H - y0) {
+                    let row = (y0 + sy) * W + x0, srow = sy * side
+                    for sx in max(0, -x0)..<min(side, W - x0) {
+                        let c = src[srow + sx], a = c >> 24
+                        if a == 0 { continue }
+                        if a == 255 { dst[row + sx] = c; continue }
+                        // Source over, both premultiplied: two channels at a time.
+                        let d = dst[row + sx], ia = 255 - a
+                        let rb = (((d & 0x00FF00FF) * ia + 0x00800080) >> 8) & 0x00FF00FF
+                        let ag = (((d >> 8) & 0x00FF00FF) * ia + 0x00800080) & 0xFF00FF00
+                        dst[row + sx] = c &+ (rb | ag)
+                    }
+                }
+            }
+        }
     }
 
     /// A marker as a small picture, for buttons and lists.

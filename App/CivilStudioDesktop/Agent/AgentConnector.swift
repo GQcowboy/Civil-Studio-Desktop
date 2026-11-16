@@ -56,9 +56,13 @@ final class AgentConnector: ObservableObject {
         return UserDefaults.standard.bool(forKey: AgentConnector.enabledKey)
     }
 
-    /// Starts the connector if the user left it on (or a headless run asks for it).
+    /// Starts the connector if the user left it on (or a headless run asks for it). A headless capture
+    /// never starts it on the user's setting: it would take over the running app's connector file, and
+    /// agents would then be sent to a process that is gone a few seconds later.
     func startIfEnabled() {
-        if ProcessInfo.processInfo.environment["CIVILSTUDIO_AGENT"] == "1" { persists = false }
+        let env = ProcessInfo.processInfo.environment
+        if env["CIVILSTUDIO_AGENT"] == "1" { persists = false }
+        else if env["CIVILSTUDIO_SNAPSHOT"] != nil { persists = false; return }
         if isEnabled, status == .off { start() }
     }
 

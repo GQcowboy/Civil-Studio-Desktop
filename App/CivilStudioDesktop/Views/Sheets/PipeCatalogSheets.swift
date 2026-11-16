@@ -57,6 +57,7 @@ struct PipeCatalogSheet: View {
                         Button { duplicate() } label: { Image(systemName: "plus.square.on.square") }.disabled(selected == nil).help("Duplicate")
                         Button { remove() } label: { Image(systemName: "minus") }.disabled(selected == nil).help("Remove")
                         Spacer()
+                        Button("Libraries…") { commands.present(.catalogLibraries) }.help("Add pipe sizes and parts from the IFC libraries: PVC, C900 and fire water, gas, conduit, drainage and wastewater structures")
                         Button("Reset to Stock") { document.mutate("Reset Pipe Catalog") { $0.pipeCatalog = .stock(metric: $0.linearUnit.isMetric) }; selected = nil }
                     }.controlSize(.small)
                 }
@@ -233,6 +234,7 @@ struct StructureCatalogSheet: View {
                     Button { duplicateType() } label: { Image(systemName: "plus.square.on.square") }.disabled(selectedType == nil)
                     Button { removeType() } label: { Image(systemName: "minus") }.disabled(selectedType == nil)
                     Spacer()
+                    Button("Libraries…") { commands.present(.catalogLibraries) }.help("Add parts from the IFC libraries: fittings, valves, hydrants, backflow assemblies, boxes, manholes, tanks")
                     Button("Reset to Stock") { document.mutate("Reset Structure Catalog") { $0.structureCatalog = .stock(metric: $0.linearUnit.isMetric) }; selectedType = nil; selectedPart = nil }
                 }.controlSize(.small)
             }
@@ -417,9 +419,12 @@ struct StructurePreview: View {
             let fp = catalog.footprint(of: type)
             let widest = max(fp.length, fp.width, 0.1)
             let elevW = size.width * 0.55, planW = size.width * 0.4
-            let k = min((elevW - 20) / widest, (size.height - 30) / total)
+            // A part with a shape of its own can stand above the rim (a hydrant) or hang below the stack.
+            let reach = catalog.extent(of: type, rim: 0, sump: -total)
+            let above = max(reach.top, 0), below = max(total, -reach.bottom)
+            let k = min((elevW - 20) / widest, (size.height - 30) / max(above + below, 0.1))
             let cx = 10 + elevW / 2
-            let top = 15.0
+            let top = 15.0 + above * k
             let fill = Color.gray.opacity(0.35), stroke = Color.primary
             for pl in stack {
                 let p = pl.part
@@ -444,6 +449,19 @@ struct StructurePreview: View {
                 }
                 ctx.draw(Text(p.name).font(.system(size: 8)).foregroundColor(.secondary), at: CGPoint(x: cx + widest * k / 2 + 6, y: yTop + h / 2), anchor: .leading)
             }
+            // The part's own shape, seen from the side: what sits on the pipe from the pipe's invert, the rest from the rim.
+            if !type.solids.isEmpty {
+                let fillColor = NSColor.gray.withAlphaComponent(0.35).cgColor, strokeColor = NSColor.labelColor.cgColor
+                for atRim in [false, true] {
+                    let solids = type.solids.filter { ($0.atRim || type.mount == .rim) == atRim }
+                    guard !solids.isEmpty else { continue }
+                    let z = atRim ? 0 : catalog.originElevation(of: type, rim: 0, sump: -total)
+                    ctx.withCGContext { cg in
+                        cg.translateBy(x: cx, y: top - z * k); cg.scaleBy(x: 1, y: -1)
+                        CatalogSolidDrawing.draw(solids, .fromTheSide, in: cg, scale: k, fill: fillColor, stroke: strokeColor)
+                    }
+                }
+            }
             // Rim line and labels.
             ctx.stroke(Path { $0.move(to: CGPoint(x: 4, y: top)); $0.addLine(to: CGPoint(x: elevW + 6, y: top)) }, with: .color(.green), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
             ctx.draw(Text("rim").font(.system(size: 8)).foregroundColor(.green), at: CGPoint(x: 6, y: top - 6), anchor: .leading)
@@ -463,6 +481,12 @@ struct StructurePreview: View {
                 ctx.stroke(path, with: .color(stroke.opacity(0.8)), lineWidth: 1)
                 if p.shape == .grate {
                     for i in 1..<4 { let x = c.x - w / 2 + w * Double(i) / 4; ctx.stroke(Path { $0.move(to: CGPoint(x: x, y: c.y - h / 2)); $0.addLine(to: CGPoint(x: x, y: c.y + h / 2)) }, with: .color(stroke.opacity(0.6)), lineWidth: 0.5) }
+                }
+            }
+            if !type.solids.isEmpty {
+                ctx.withCGContext { cg in
+                    cg.translateBy(x: pc.x, y: pc.y); cg.scaleBy(x: 1, y: -1)
+                    CatalogSolidDrawing.draw(type.solids, .fromAbove, in: cg, scale: pk, fill: NSColor.gray.withAlphaComponent(0.25).cgColor, stroke: NSColor.labelColor.cgColor)
                 }
             }
             // Ports as ticks on the plan outline, labelled In/Out.

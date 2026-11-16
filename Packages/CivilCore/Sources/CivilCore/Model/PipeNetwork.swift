@@ -230,7 +230,13 @@ public struct StructurePort: Identifiable, Hashable, Codable, Sendable {
 public struct StructureType: Identifiable, Hashable, Sendable {
     public enum Category: String, Codable, CaseIterable, Sendable {
         case catchBasin = "Catch Basin", manhole = "Manhole", inlet = "Inlet", junctionBox = "Junction Box", cleanout = "Cleanout", headwall = "Headwall", valve = "Valve", hydrant = "Hydrant", meter = "Meter", null = "Null Structure", other = "Other"
+        // Catalog parts that sit on a pressure pipe, a gas line or a conduit run rather than in a drain.
+        case fitting = "Fitting", backflow = "Backflow Preventer", indicatorPost = "Indicator Post", fireConnection = "Fire Department Connection", restraint = "Restraint", tank = "Tank", interceptor = "Interceptor", pullBox = "Pull Box", vault = "Vault", riser = "Riser", pad = "Equipment Pad"
     }
+
+    /// Where a type's own origin is: at the rim (ground) with its parts hanging down from it, or on the pipe
+    /// (at the invert of the lowest pipe that meets it) for a fitting or a valve that goes where the pipe goes.
+    public enum Mount: String, Codable, CaseIterable, Sendable { case rim = "At the rim", pipe = "On the pipe" }
 
     public var id: UUID
     public var name: String
@@ -243,8 +249,15 @@ public struct StructureType: Identifiable, Hashable, Sendable {
     public var ports: [StructurePort]
     public var description: String
     public var unitCost: Double?
+    public var mount: Mount
+    /// The product's own shape, for a part that is not a stack of barrels and slabs: a bend, a valve, a
+    /// hydrant. In the type's axes (x to its front, y to the left, z up) from its origin (see `mount`).
+    public var solids: [CatalogSolid]
+    /// The IFC type class and predefined type it is written as, such as "IFCVALVETYPE.ISOLATING"; nil
+    /// leaves it to the category.
+    public var ifcType: String?
 
-    public init(id: UUID = UUID(), name: String, category: Category, parts: [StructurePartPlacement] = [], sumpDepth: Double = 0, ports: [StructurePort] = [], description: String = "", unitCost: Double? = nil) {
+    public init(id: UUID = UUID(), name: String, category: Category, parts: [StructurePartPlacement] = [], sumpDepth: Double = 0, ports: [StructurePort] = [], description: String = "", unitCost: Double? = nil, mount: Mount = .rim, solids: [CatalogSolid] = [], ifcType: String? = nil) {
         self.id = id
         self.name = name
         self.category = category
@@ -253,6 +266,9 @@ public struct StructureType: Identifiable, Hashable, Sendable {
         self.ports = ports
         self.description = description
         self.unitCost = unitCost
+        self.mount = mount
+        self.solids = solids
+        self.ifcType = ifcType
     }
 
     public var inlets: [StructurePort] { ports.filter { $0.role == .inlet } }
@@ -260,7 +276,7 @@ public struct StructureType: Identifiable, Hashable, Sendable {
 }
 
 extension StructureType: Codable {
-    private enum CodingKeys: String, CodingKey { case id, name, category, parts, sumpDepth, ports, description, unitCost }
+    private enum CodingKeys: String, CodingKey { case id, name, category, parts, sumpDepth, ports, description, unitCost, mount, solids, ifcType }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -272,6 +288,9 @@ extension StructureType: Codable {
         ports = try c.decodeIfPresent([StructurePort].self, forKey: .ports) ?? []
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
         unitCost = try c.decodeIfPresent(Double.self, forKey: .unitCost)
+        mount = try c.decodeIfPresent(Mount.self, forKey: .mount) ?? .rim
+        solids = try c.decodeIfPresent([CatalogSolid].self, forKey: .solids) ?? []
+        ifcType = try c.decodeIfPresent(String.self, forKey: .ifcType)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -279,6 +298,10 @@ extension StructureType: Codable {
         try c.encode(id, forKey: .id); try c.encode(name, forKey: .name); try c.encode(category, forKey: .category)
         try c.encode(parts, forKey: .parts); try c.encode(sumpDepth, forKey: .sumpDepth); try c.encode(ports, forKey: .ports)
         try c.encode(description, forKey: .description); try c.encodeIfPresent(unitCost, forKey: .unitCost)
+        // Written only when used, so a drawing without catalog parts is the file it always was.
+        if mount != .rim { try c.encode(mount, forKey: .mount) }
+        if !solids.isEmpty { try c.encode(solids, forKey: .solids) }
+        try c.encodeIfPresent(ifcType, forKey: .ifcType)
     }
 }
 
@@ -331,11 +354,43 @@ public struct StructureCatalog: Hashable, Codable, Sendable {
         return out
     }
 
-    /// Largest plan footprint of a type's parts.
+    /// Largest plan footprint of a type's parts and of its own shape, about its centre.
     public func footprint(of type: StructureType) -> (length: Double, width: Double, round: Bool) {
         var l = 0.0, w = 0.0, round = true
-        for pl in type.parts { if let p = part(id: pl.partID) { let f = p.footprint; l = max(l, f.length); w = max(w, f.width); if !p.shape.isRound { round = false } } }
+        for pl in type.parts {
+            guard let p = part(id: pl.partID) else { continue }
+            var f = (length: p.footprint.length, width: p.footprint.width)
+            if !p.shape.isRound, pl.rotation != 0 {
+                // A part the catalog turns (a headwall set square to its pipe) takes up its turned size.
+                let a = pl.rotation * .pi / 180
+                f = (abs(f.length * cos(a)) + abs(f.width * sin(a)), abs(f.length * sin(a)) + abs(f.width * cos(a)))
+            }
+            l = max(l, f.length + 2 * abs(pl.offsetX)); w = max(w, f.width + 2 * abs(pl.offsetY))
+            if !p.shape.isRound { round = false }
+        }
+        if let b = CatalogSolid.bounds(type.solids) {
+            l = max(l, 2 * max(abs(b.min.x), abs(b.max.x))); w = max(w, 2 * max(abs(b.min.y), abs(b.max.y)))
+            round = false
+        }
         return (l, w, round)
+    }
+
+    /// The elevation of a type's origin in a structure with this rim and sump (see `StructureType.mount`).
+    public func originElevation(of type: StructureType, rim: Double, sump: Double) -> Double {
+        type.mount == .pipe ? sump + type.sumpDepth : rim
+    }
+
+    /// The top and bottom of everything a structure of this type is made of: its stacked parts and its
+    /// own shape. A buried fitting stops well below the rim; a hydrant stands above it.
+    public func extent(of type: StructureType, rim: Double, sump: Double) -> (top: Double, bottom: Double) {
+        var top = -Double.infinity, bottom = Double.infinity
+        for p in stack(type, rim: rim, sump: sump) { top = max(top, p.top); bottom = min(bottom, p.bottom) }
+        for atRim in [false, true] {
+            guard let b = CatalogSolid.bounds(type.solids.filter { $0.atRim == atRim }) else { continue }
+            let z = atRim ? rim : originElevation(of: type, rim: rim, sump: sump)
+            top = max(top, z + b.max.z); bottom = min(bottom, z + b.min.z)
+        }
+        return top.isFinite ? (top, bottom) : (rim, sump)
     }
 
     /// Stable ids so migrated and imported networks can reference the stock types.
@@ -372,7 +427,7 @@ public struct StructureCatalog: Hashable, Codable, Sendable {
             StructurePart(id: s.part(14), name: metric ? "Hydrant" : "Hydrant", shape: .cylinder, length: metric ? 0.2 : 8 * inch, height: 3 * ft, material: "Cast iron"),
         ]
         // Placement ids are stable too, so an untouched catalog equals `stock` again.
-        func pl(_ t: String, _ n: Int) -> StructurePartPlacement { StructurePartPlacement(id: PipeNetwork.stableID("stock|\(t)|\(n)"), partID: s.part(n)) }
+        func pl(_ t: String, _ n: Int, turned: Double = 0) -> StructurePartPlacement { StructurePartPlacement(id: PipeNetwork.stableID("stock|\(t)|\(n)"), partID: s.part(n), rotation: turned) }
         func port(_ t: String, _ name: String, _ role: StructurePort.Role, _ angle: Double, _ depth: Double) -> StructurePort {
             StructurePort(id: PipeNetwork.stableID("stock|port|\(t)|\(name)"), name: name, role: role, angle: angle, depthBelowRim: depth)
         }
@@ -381,7 +436,7 @@ public struct StructureCatalog: Hashable, Codable, Sendable {
             StructureType(id: s.catchBasin, name: metric ? "600×600 catch basin, 600 grate" : "24×24 catch basin, 20\" grate", category: .catchBasin, parts: [pl("cb", 1), pl("cb", 2), pl("cb", 3)], sumpDepth: metric ? 0.3 : 1 * ft, ports: [port("cb", "Out", .outlet, 0, d1), port("cb", "In", .inlet, 180, d1)]),
             StructureType(id: s.manhole, name: metric ? "1200 mm manhole" : "48\" manhole", category: .manhole, parts: [pl("mh", 4), pl("mh", 5), pl("mh", 6), pl("mh", 7)], sumpDepth: metric ? 0.3 : 1 * ft, ports: [port("mh", "Out", .outlet, 0, d2), port("mh", "In 1", .inlet, 180, d2 - (metric ? 0.05 : 0.17)), port("mh", "In 2", .inlet, 90, d2 - (metric ? 0.05 : 0.17))]),
             StructureType(id: s.inlet, name: metric ? "Curb inlet 1.5 m" : "Curb inlet 5 ft", category: .inlet, parts: [pl("in", 12), pl("in", 11), pl("in", 3)], sumpDepth: metric ? 0.15 : 0.5 * ft, ports: [port("in", "Out", .outlet, 0, d1)]),
-            StructureType(id: s.headwall, name: metric ? "Headwall 1.8 m" : "Headwall 6 ft", category: .headwall, parts: [pl("hw", 8)], ports: [port("hw", "In", .inlet, 180, metric ? 0.9 : 3 * ft)]),
+            StructureType(id: s.headwall, name: metric ? "Headwall 1.8 m" : "Headwall 6 ft", category: .headwall, parts: [pl("hw", 8, turned: 90)], ports: [port("hw", "In", .inlet, 180, metric ? 0.9 : 3 * ft)]),
             StructureType(id: s.cleanout, name: metric ? "150 mm cleanout" : "6\" cleanout", category: .cleanout, parts: [pl("co", 10), pl("co", 9)], ports: [port("co", "Out", .outlet, 0, d1), port("co", "In", .inlet, 180, d1)]),
             StructureType(id: s.valveBox, name: "Valve box", category: .valve, parts: [pl("vb", 13)]),
             StructureType(id: s.hydrant, name: "Hydrant", category: .hydrant, parts: [pl("hy", 14)]),

@@ -202,11 +202,111 @@ final class VolumeUnitsCommand: CadCommand {
     }
 }
 
+/// PROFILECROSSINGS: which kinds of crossing the profile views draw, and a list of what crosses the one showing.
+final class ProfileCrossingsCommand: CadCommand {
+    static let names = ["PROFILECROSSINGS", "CROSSINGS"]
+    static let title = "Profile Crossings"
+    static let help = "Chooses what is drawn where it crosses a profile (pipes, structures, superlines, alignments, lot lines, linework), or lists what crosses the profile showing"
+
+    /// The kind a typed word means: its name or the start of it ("pipe", "lot", "parcels", "lines").
+    static func kind(_ word: String) -> ProfileCrossing.Kind? {
+        let w = word.lowercased().replacingOccurrences(of: " ", with: "")
+        guard !w.isEmpty else { return nil }
+        if "parcels".hasPrefix(w) || "lotlines".hasPrefix(w) { return .parcel }
+        if w == "lines" || w == "cad" { return .linework }
+        return ProfileCrossing.Kind.allCases.first { $0.title.lowercased().hasPrefix(w) || $0.rawValue.hasPrefix(w) }
+    }
+
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        let showing = ProfileCrossing.Kind.allCases.filter { ctx.project.profileCrossingKinds.contains($0) }.map(\.title)
+        return .prompt(Prompt(message: "Kinds to show (all, none, or names such as pipes,alignments), or list <\(showing.isEmpty ? "none" : showing.joined(separator: ", "))>", kind: .text))
+    }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        guard case .text(let text) = input else { return .done }
+        let typed = text.trimmingCharacters(in: .whitespaces).lowercased()
+        if !typed.isEmpty, typed != "list" {
+            var kinds: Set<ProfileCrossing.Kind> = []
+            if typed == "all" || typed == "*" {
+                kinds = Set(ProfileCrossing.Kind.allCases)
+            } else if typed != "none" {
+                for word in typed.split(whereSeparator: { $0 == "," || $0 == ";" }) {
+                    guard let k = Self.kind(String(word).trimmingCharacters(in: .whitespaces)) else {
+                        ctx.error("\"\(word)\" is not a kind of crossing. There are: " + ProfileCrossing.Kind.allCases.map(\.title).joined(separator: ", ") + ".")
+                        return .done
+                    }
+                    kinds.insert(k)
+                }
+            }
+            ctx.document.mutate("Profile Crossings") { $0.profileCrossingKinds = kinds }
+            let names = ProfileCrossing.Kind.allCases.filter { kinds.contains($0) }.map(\.title)
+            ctx.log("Profile views show where these cross: " + (names.isEmpty ? "nothing" : names.joined(separator: ", ")) + ".")
+        }
+        let found = ctx.document.showingProfileCrossings
+        let unit = ctx.project.linearUnit
+        let quick = ctx.document.viewState.quickProfile != nil
+        if found.isEmpty {
+            ctx.log(quick || ctx.document.contextAlignmentID != nil ? "Nothing crosses the profile showing." : "No profile is showing: select an alignment or make a quick profile.")
+        } else {
+            ctx.log("\(found.count) crossing\(found.count == 1 ? "" : "s") of the profile showing:")
+            for c in found { ctx.log("  " + (quick ? String(format: "%.2f", c.station) : StationFormatter(unit: unit).string(for: c.station)) + "  " + c.readout(unit: unit) + String(format: "  (%.0f°)", c.skew)) }
+        }
+        return .done
+    }
+}
+
+/// -POINTGROUP: a point group from the command line, for scripts and agents: its name, then the description
+/// its points match (`GND*`, `TREE*`; `*` is every point).
+final class PointGroupCLICommand: CadCommand {
+    static let names = ["-POINTGROUP"]
+    static let title = "Point Group (command line)"
+    static let help = "Makes a point group from a name and a description pattern (GND*, TREE*), or changes the pattern of the group with that name"
+    private var name: String?
+    required init() {}
+
+    func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Name of the point group", kind: .text)) }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        guard case .text(let text) = input, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return .done }
+        let typed = text.trimmingCharacters(in: .whitespaces)
+        guard let name else { self.name = typed; return .prompt(Prompt(message: "Description the points match (such as GND*)", kind: .text)) }
+        var count = 0
+        ctx.document.mutate("Point Group") { p in
+            if let i = p.pointGroups.firstIndex(where: { $0.name.lowercased() == name.lowercased() && !$0.includeAll }) { p.pointGroups[i].descriptionPattern = typed }
+            else { p.pointGroups.append(PointGroup(name: name, descriptionPattern: typed)) }
+            count = p.pointGroups.first { $0.name.lowercased() == name.lowercased() }?.members(in: p.points).count ?? 0
+        }
+        ctx.log("Point group \(name): \(count) point\(count == 1 ? "" : "s") matching \(typed).")
+        return .done
+    }
+}
+
+/// POINTGROUPONLY: leaves only one point group's points showing (the Prospector's Show Only These Points).
+final class PointGroupOnlyCommand: CadCommand {
+    static let names = ["POINTGROUPONLY", "GROUPONLY"]
+    static let title = "Show Only a Point Group"
+    static let help = "Hides for now every point that is not in the named point group; End Object Isolation shows them again"
+    required init() {}
+
+    func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Name of the point group to leave showing", kind: .text)) }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        guard case .text(let text) = input else { return .done }
+        let typed = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard let g = ctx.project.pointGroups.first(where: { $0.name.lowercased() == typed }) else {
+            ctx.error("There is no point group called \"\(text)\". There are: " + ctx.project.pointGroups.map(\.name).joined(separator: ", ") + ".")
+            return .done
+        }
+        ctx.document.commands.showOnlyPoints(of: g)
+        return .done
+    }
+}
+
 /// OBJECTOFF / OBJECTON: what the eye in the Prospector does, by name, for scripts and agents.
 class ObjectOffCommand: CadCommand {
     class var names: [String] { ["OBJECTOFF", "OBJOFF"] }
     class var title: String { "Hide Object" }
-    class var help: String { "Hides a surface, alignment, corridor, pipe network, block, reference, PDF or point cloud by name (a kind such as SURFACES, or * for everything); it stays in the drawing" }
+    class var help: String { "Hides a point group, surface, alignment, corridor, pipe network, block, reference, PDF or point cloud by name (a kind such as SURFACES, or * for everything); it stays in the drawing" }
     class var off: Bool { true }
     required init() {}
 

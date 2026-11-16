@@ -1,0 +1,1056 @@
+{
+ "name": "Precast drainage structures and manholes",
+ "unit": "inch",
+ "description": "Catch basins, curb and drop inlets and manholes from Mid State Concrete Products, Santa Maria, Ca precast catalog sheets (drainage structures, sanitary sewer). Dimensions are the catalog's nominal ones; risers stretch to the depth drawn.",
+ "parts": [
+  {
+   "name": "Square catch basin 12x12",
+   "category": "Catch Basin",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, SQUARE CATCH BASINS (REV. 08/08), 12\" x 12\" SECTION. Nominal dimensions, not for construction. Cover or grate: 12x12 nominal (matches box opening; grate not separately dimensioned).",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "12x12 grate",
+     "shape": "grate",
+     "length": 12,
+     "width": 12,
+     "height": 2,
+     "material": "Galvanized steel"
+    },
+    {
+     "name": "12x12 riser",
+     "shape": "box",
+     "length": 20,
+     "width": 20,
+     "height": 36,
+     "wall": 4,
+     "stretches": true
+    },
+    {
+     "name": "12x12 base",
+     "shape": "slab",
+     "length": 20,
+     "width": 20,
+     "height": 4
+    }
+   ]
+  },
+  {
+   "name": "Square catch basin 18x18",
+   "category": "Catch Basin",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, SQUARE CATCH BASINS (REV. 08/08), 18\" x 18\" SECTION. Nominal dimensions, not for construction. Cover or grate: 18x18 nominal (matches box opening; grate not separately dimensioned).",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "18x18 grate",
+     "shape": "grate",
+     "length": 18,
+     "width": 18,
+     "height": 2,
+     "material": "Galvanized steel"
+    },
+    {
+     "name": "18x18 riser",
+     "shape": "box",
+     "length": 28,
+     "width": 28,
+     "height": 36,
+     "wall": 5,
+     "stretches": true
+    },
+    {
+     "name": "18x18 base",
+     "shape": "slab",
+     "length": 28,
+     "width": 28,
+     "height": 5
+    }
+   ]
+  },
+  {
+   "name": "Square catch basin 24x24",
+   "category": "Catch Basin",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, SQUARE CATCH BASINS (REV. 08/08), 24\" x 24\" SECTION. Nominal dimensions, not for construction. Cover or grate: 24x24 nominal (matches box opening; grate not separately dimensioned).",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "24x24 grate",
+     "shape": "grate",
+     "length": 24,
+     "width": 24,
+     "height": 2,
+     "material": "Galvanized steel"
+    },
+    {
+     "name": "24x24 riser",
+     "shape": "box",
+     "length": 36,
+     "width": 36,
+     "height": 36,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "24x24 base",
+     "shape": "slab",
+     "length": 36,
+     "width": 36,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "Square catch basin 36x36",
+   "category": "Catch Basin",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, SQUARE CATCH BASINS (REV. 08/08), 36\" x 36\" SECTION. Nominal dimensions, not for construction. Cover or grate: 36x36 nominal (matches box opening; grate not separately dimensioned).",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "36x36 grate",
+     "shape": "grate",
+     "length": 36,
+     "width": 36,
+     "height": 2,
+     "material": "Galvanized steel"
+    },
+    {
+     "name": "36x36 riser",
+     "shape": "box",
+     "length": 48,
+     "width": 48,
+     "height": 36,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "36x36 base",
+     "shape": "slab",
+     "length": 48,
+     "width": 48,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "Square catch basin 48x48",
+   "category": "Catch Basin",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, SQUARE CATCH BASINS (REV. 08/08), 48\" x 48\" SECTION. Nominal dimensions, not for construction. Cover or grate: 48x48 nominal (matches box opening; grate not separately dimensioned).",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "48x48 grate",
+     "shape": "grate",
+     "length": 48,
+     "width": 48,
+     "height": 2,
+     "material": "Galvanized steel"
+    },
+    {
+     "name": "48x48 riser",
+     "shape": "box",
+     "length": 60,
+     "width": 60,
+     "height": 36,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "48x48 base",
+     "shape": "slab",
+     "length": 60,
+     "width": 60,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "Catch basin 24x36",
+   "category": "Catch Basin",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, 24' x 36\" CATCH BASIN (REV. 09/07). Nominal dimensions, not for construction. Cover or grate: 24x36 nominal (two-panel grate shown).",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "24x36 grate",
+     "shape": "grate",
+     "length": 36,
+     "width": 24,
+     "height": 2,
+     "material": "Galvanized steel"
+    },
+    {
+     "name": "24x36 riser",
+     "shape": "box",
+     "length": 48,
+     "width": 36,
+     "height": 36,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "24x36 base",
+     "shape": "slab",
+     "length": 48,
+     "width": 36,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "Catch basin 36x78",
+   "category": "Catch Basin",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, 36' x 78' CATCH BASIN (REV. 09/07). Nominal dimensions, not for construction. Cover or grate: 36x78 nominal (three-panel grate shown).",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "36x78 grate",
+     "shape": "grate",
+     "length": 78,
+     "width": 36,
+     "height": 2,
+     "material": "Galvanized steel"
+    },
+    {
+     "name": "36x78 riser",
+     "shape": "box",
+     "length": 90,
+     "width": 48,
+     "height": 36,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "36x78 base",
+     "shape": "slab",
+     "length": 90,
+     "width": 48,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "Storm drain manhole 48x48 box base with transition top",
+   "category": "Manhole",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, 48' x 48\" STORM DRAIN MANHOLE (REV. 09/07). Nominal dimensions, not for construction.",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "24\" frame and cover",
+     "shape": "frame",
+     "length": 30,
+     "height": 7,
+     "material": "Cast iron"
+    },
+    {
+     "name": "Transition top, 14\" thick",
+     "shape": "slab",
+     "length": 60,
+     "width": 60,
+     "height": 14
+    },
+    {
+     "name": "48x48 riser",
+     "shape": "box",
+     "length": 60,
+     "width": 60,
+     "height": 36,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "48x48 base",
+     "shape": "slab",
+     "length": 60,
+     "width": 60,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "3 AC curb inlet 36x36",
+   "category": "Inlet",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, 3 AC CURB INLET (REV. 09/07). Nominal dimensions, not for construction. Cover or grate: curb opening 8-1/2 in high across front; 24 dia access cover (flange up) in curb top.",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "Curb top, 17.5\" high",
+     "shape": "slab",
+     "length": 48,
+     "width": 48,
+     "height": 17.5
+    },
+    {
+     "name": "36x36 riser",
+     "shape": "box",
+     "length": 48,
+     "width": 48,
+     "height": 36,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "36x36 base",
+     "shape": "slab",
+     "length": 48,
+     "width": 48,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "C-3 curb inlet (SLO standard) 36x36 with 24x36 grate",
+   "category": "Inlet",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, C-3 CURB INLET SLO Standard (REV. 09/07). Nominal dimensions, not for construction. Cover or grate: 24x36.",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "Curb top, 18.5\" high",
+     "shape": "slab",
+     "length": 48,
+     "width": 48,
+     "height": 18.5
+    },
+    {
+     "name": "36x36 riser",
+     "shape": "box",
+     "length": 48,
+     "width": 48,
+     "height": 36,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "36x36 base",
+     "shape": "slab",
+     "length": 48,
+     "width": 48,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "G2 drainage inlet 36x36 with 24x36 grate",
+   "category": "Inlet",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, G2 DRAINAGE INLET (REV. 09/07). Nominal dimensions, not for construction. Cover or grate: 24x36.",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "Curb top, 13\" high",
+     "shape": "slab",
+     "length": 48,
+     "width": 48,
+     "height": 13.0
+    },
+    {
+     "name": "36x36 riser",
+     "shape": "box",
+     "length": 48,
+     "width": 48,
+     "height": 36,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "36x36 base",
+     "shape": "slab",
+     "length": 48,
+     "width": 48,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "GT4 curb inlet (Caltrans) 36x78 with two 24 in grates",
+   "category": "Inlet",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, GT4 CURB INLET Cal Trans Standard (REV. 09/07). Nominal dimensions, not for construction. Cover or grate: two grates side by side, 24 in wide (Type 24-13); length of each not dimensioned.",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "Curb top, 18.5\" high",
+     "shape": "slab",
+     "length": 90,
+     "width": 48,
+     "height": 18.5
+    },
+    {
+     "name": "36x78 riser",
+     "shape": "box",
+     "length": 90,
+     "width": 48,
+     "height": 36,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "36x78 base",
+     "shape": "slab",
+     "length": 90,
+     "width": 48,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "SLO County two-chamber catch basin 36x78 with 24x36 grate and 24 in manhole",
+   "category": "Catch Basin",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, SAN LUIS OBISPO COUNTY STANDARD (REV. 09/07). Nominal dimensions, not for construction. Cover or grate: 24x36 grate over 3'x3' lid opening; plus 24 dia manhole cover over 2' lid opening.",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "Lid, 10.5\" thick",
+     "shape": "slab",
+     "length": 90,
+     "width": 48,
+     "height": 10.5
+    },
+    {
+     "name": "36x78 riser",
+     "shape": "box",
+     "length": 90,
+     "width": 48,
+     "height": 36,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "36x78 base",
+     "shape": "slab",
+     "length": 90,
+     "width": 48,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "Two-chamber catch basin 36x78 with 24x24 grate and 24 in manhole",
+   "category": "Catch Basin",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, TWO CHAMBERED 36\" x 78' CATCH BASIN (REV. 11/07). Nominal dimensions, not for construction. Cover or grate: 24x24 grate on a 24x24 riser over 2'x2' lid opening; plus 24 dia manhole cover over 2' lid opening.",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "Lid, 10.5\" thick",
+     "shape": "slab",
+     "length": 90,
+     "width": 48,
+     "height": 10.5
+    },
+    {
+     "name": "36x78 riser",
+     "shape": "box",
+     "length": 90,
+     "width": 48,
+     "height": 36,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "36x78 base",
+     "shape": "slab",
+     "length": 90,
+     "width": 48,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "Type C modified drop inlet (Santa Barbara County) 36x36",
+   "category": "Inlet",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, Type C Modified Drop Inlet Santa Barbara County (REV. 08/08). Nominal dimensions, not for construction. Cover or grate: 24 dia (2' opening in top slab).",
+   "sump": 6,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 48
+    }
+   ],
+   "stack": [
+    {
+     "name": "Curb top, 6\" high",
+     "shape": "slab",
+     "length": 48,
+     "width": 48,
+     "height": 6
+    },
+    {
+     "name": "36x36 riser",
+     "shape": "box",
+     "length": 48,
+     "width": 48,
+     "height": 36,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "36x36 base",
+     "shape": "slab",
+     "length": 48,
+     "width": 48,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "36\" manhole, eccentric cone",
+   "category": "Manhole",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, 36' DIAMETER MANHOLE (REV. 09/07). Nominal dimensions, not for construction.",
+   "sump": 0,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 72
+    },
+    {
+     "name": "In",
+     "role": "in",
+     "angle": 180,
+     "depth": 72
+    }
+   ],
+   "stack": [
+    {
+     "name": "24\" frame and cover",
+     "shape": "frame",
+     "length": 30,
+     "height": 7,
+     "material": "Cast iron"
+    },
+    {
+     "name": "36\" eccentric cone, 24\" tall",
+     "shape": "cone",
+     "length": 48,
+     "top": 36,
+     "height": 24,
+     "wall": 6
+    },
+    {
+     "name": "36\" riser",
+     "shape": "cylinder",
+     "length": 48,
+     "height": 48,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "36\" base",
+     "shape": "cylinder",
+     "length": 48,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "36\" manhole, flat top",
+   "category": "Manhole",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, 36' DIAMETER MANHOLE (REV. 09/07). Nominal dimensions, not for construction.",
+   "sump": 0,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 72
+    },
+    {
+     "name": "In",
+     "role": "in",
+     "angle": 180,
+     "depth": 72
+    }
+   ],
+   "stack": [
+    {
+     "name": "24\" frame and cover",
+     "shape": "frame",
+     "length": 30,
+     "height": 7,
+     "material": "Cast iron"
+    },
+    {
+     "name": "36\" flat top, 8\" thick",
+     "shape": "cylinder",
+     "length": 48,
+     "height": 8
+    },
+    {
+     "name": "36\" riser",
+     "shape": "cylinder",
+     "length": 48,
+     "height": 48,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "36\" base",
+     "shape": "cylinder",
+     "length": 48,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "48\" manhole, eccentric cone",
+   "category": "Manhole",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, 48\" DIAMETER MANHOLE (REV. 09/07). Nominal dimensions, not for construction.",
+   "sump": 0,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 72
+    },
+    {
+     "name": "In",
+     "role": "in",
+     "angle": 180,
+     "depth": 72
+    }
+   ],
+   "stack": [
+    {
+     "name": "24\" frame and cover",
+     "shape": "frame",
+     "length": 30,
+     "height": 7,
+     "material": "Cast iron"
+    },
+    {
+     "name": "48\" eccentric cone, 24\" tall",
+     "shape": "cone",
+     "length": 60,
+     "top": 36,
+     "height": 24.0,
+     "wall": 6
+    },
+    {
+     "name": "48\" riser",
+     "shape": "cylinder",
+     "length": 60,
+     "height": 48,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "48\" base",
+     "shape": "cylinder",
+     "length": 60,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "48\" manhole, concentric cone",
+   "category": "Manhole",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, 48\" DIAMETER MANHOLE (REV. 09/07). Nominal dimensions, not for construction.",
+   "sump": 0,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 72
+    },
+    {
+     "name": "In",
+     "role": "in",
+     "angle": 180,
+     "depth": 72
+    }
+   ],
+   "stack": [
+    {
+     "name": "24\" frame and cover",
+     "shape": "frame",
+     "length": 30,
+     "height": 7,
+     "material": "Cast iron"
+    },
+    {
+     "name": "48\" concentric cone, 24\" tall",
+     "shape": "cone",
+     "length": 60,
+     "top": 36,
+     "height": 24.0,
+     "wall": 6
+    },
+    {
+     "name": "48\" riser",
+     "shape": "cylinder",
+     "length": 60,
+     "height": 48,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "48\" base",
+     "shape": "cylinder",
+     "length": 60,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "48\" manhole, flat top",
+   "category": "Manhole",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, 48\" DIAMETER MANHOLE (REV. 09/07). Nominal dimensions, not for construction.",
+   "sump": 0,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 72
+    },
+    {
+     "name": "In",
+     "role": "in",
+     "angle": 180,
+     "depth": 72
+    }
+   ],
+   "stack": [
+    {
+     "name": "24\" frame and cover",
+     "shape": "frame",
+     "length": 30,
+     "height": 7,
+     "material": "Cast iron"
+    },
+    {
+     "name": "48\" flat top, 10\" thick",
+     "shape": "cylinder",
+     "length": 60,
+     "height": 10
+    },
+    {
+     "name": "48\" riser",
+     "shape": "cylinder",
+     "length": 60,
+     "height": 48,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "48\" base",
+     "shape": "cylinder",
+     "length": 60,
+     "height": 6
+    }
+   ]
+  },
+  {
+   "name": "60\" manhole, eccentric cone",
+   "category": "Manhole",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, 60' DIAMETER MANHOLE (REV. 09/07). Nominal dimensions, not for construction.",
+   "sump": 0,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 72
+    },
+    {
+     "name": "In",
+     "role": "in",
+     "angle": 180,
+     "depth": 72
+    }
+   ],
+   "stack": [
+    {
+     "name": "24\" frame and cover",
+     "shape": "frame",
+     "length": 30,
+     "height": 7,
+     "material": "Cast iron"
+    },
+    {
+     "name": "60\" eccentric cone, 36\" tall",
+     "shape": "cone",
+     "length": 72,
+     "top": 36,
+     "height": 36,
+     "wall": 6
+    },
+    {
+     "name": "60\" riser",
+     "shape": "cylinder",
+     "length": 72,
+     "height": 48,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "60\" base",
+     "shape": "cylinder",
+     "length": 72,
+     "height": 8
+    }
+   ]
+  },
+  {
+   "name": "60\" manhole, flat top",
+   "category": "Manhole",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, 60' DIAMETER MANHOLE (REV. 09/07). Nominal dimensions, not for construction.",
+   "sump": 0,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 72
+    },
+    {
+     "name": "In",
+     "role": "in",
+     "angle": 180,
+     "depth": 72
+    }
+   ],
+   "stack": [
+    {
+     "name": "24\" frame and cover",
+     "shape": "frame",
+     "length": 30,
+     "height": 7,
+     "material": "Cast iron"
+    },
+    {
+     "name": "60\" flat top, 12\" thick",
+     "shape": "cylinder",
+     "length": 72,
+     "height": 12
+    },
+    {
+     "name": "60\" riser",
+     "shape": "cylinder",
+     "length": 72,
+     "height": 48,
+     "wall": 6,
+     "stretches": true
+    },
+    {
+     "name": "60\" base",
+     "shape": "cylinder",
+     "length": 72,
+     "height": 8
+    }
+   ]
+  },
+  {
+   "name": "72\" manhole, flat top",
+   "category": "Manhole",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, 72\" DIAMETER MANHOLE (REV. 09/07). Nominal dimensions, not for construction.",
+   "sump": 0,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 72
+    },
+    {
+     "name": "In",
+     "role": "in",
+     "angle": 180,
+     "depth": 72
+    }
+   ],
+   "stack": [
+    {
+     "name": "24\" frame and cover",
+     "shape": "frame",
+     "length": 30,
+     "height": 7,
+     "material": "Cast iron"
+    },
+    {
+     "name": "72\" flat top, 12\" thick",
+     "shape": "cylinder",
+     "length": 86,
+     "height": 12
+    },
+    {
+     "name": "72\" riser",
+     "shape": "cylinder",
+     "length": 86,
+     "height": 48,
+     "wall": 7,
+     "stretches": true
+    },
+    {
+     "name": "72\" base",
+     "shape": "cylinder",
+     "length": 86,
+     "height": 8
+    }
+   ]
+  },
+  {
+   "name": "96\" manhole, flat top",
+   "category": "Manhole",
+   "description": "Mid State Concrete Products, Santa Maria, Ca, 96' DIAMETER MANHOLE (REV. 09/07). Nominal dimensions, not for construction.",
+   "sump": 0,
+   "ports": [
+    {
+     "name": "Out",
+     "role": "out",
+     "angle": 0,
+     "depth": 72
+    },
+    {
+     "name": "In",
+     "role": "in",
+     "angle": 180,
+     "depth": 72
+    }
+   ],
+   "stack": [
+    {
+     "name": "24\" frame and cover",
+     "shape": "frame",
+     "length": 30,
+     "height": 7,
+     "material": "Cast iron"
+    },
+    {
+     "name": "96\" flat top, 12\" thick",
+     "shape": "cylinder",
+     "length": 114,
+     "height": 12
+    },
+    {
+     "name": "96\" riser",
+     "shape": "cylinder",
+     "length": 114,
+     "height": 48,
+     "wall": 9,
+     "stretches": true
+    },
+    {
+     "name": "96\" base",
+     "shape": "cylinder",
+     "length": 114,
+     "height": 12
+    }
+   ]
+  }
+ ],
+ "pipes": []
+}

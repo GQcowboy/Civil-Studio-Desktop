@@ -92,7 +92,10 @@ public struct PointGroup: Identifiable, Hashable, Codable, Sendable {
 
     /// Civil 3D style wildcard: `*` matches any run, `?` a single character.
     public static func wildcardMatch(pattern: String, text: String) -> Bool {
-        let p = Array(pattern), t = Array(text)
+        wildcardMatch(pattern: Array(pattern), text: Array(text))
+    }
+
+    static func wildcardMatch(pattern p: [Character], text t: [Character]) -> Bool {
         var pi = 0, ti = 0, star = -1, match = 0
         while ti < t.count {
             if pi < p.count, p[pi] == "?" || p[pi] == t[ti] {
@@ -110,6 +113,27 @@ public struct PointGroup: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
+/// A point group ready to test many points: its pattern is upper-cased once, and the caller upper-cases
+/// each point's description once for all the groups it asks.
+public struct PointGroupMatcher: Sendable {
+    public let group: PointGroup
+    let pattern: [Character]?
+
+    public init(_ g: PointGroup) {
+        group = g
+        pattern = g.descriptionPattern.flatMap { $0.isEmpty ? nil : Array($0.uppercased()) }
+    }
+
+    /// Whether the group asks by description at all.
+    public var matchesText: Bool { pattern != nil && !group.includeAll }
+
+    /// `description` is the point's raw description in upper case.
+    public func contains(_ p: CogoPoint, description: String) -> Bool {
+        if group.includeAll || group.explicitPointNumbers.contains(p.number) { return true }
+        guard let pattern else { return false }
+        return PointGroup.wildcardMatch(pattern: pattern, text: Array(description))
+    }
+}
 
 /// Mirrors Civil 3D's description key: a code pattern that assigns a layer,
 /// a full-description format and a point group to survey points as they are

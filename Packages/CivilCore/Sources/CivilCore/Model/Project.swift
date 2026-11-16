@@ -59,6 +59,8 @@ public struct Project: Codable, Hashable, Sendable {
     /// Objects switched off with the eye in the Prospector (surfaces, alignments, corridors, pipe networks,
     /// blocks, references, point clouds): kept in the drawing, not drawn and not picked.
     public var hidden: HiddenObjects
+    /// Kinds of crossing the profile views leave out; nil when every kind shows.
+    public var profileCrossingsOff: [ProfileCrossing.Kind]?
 
     public init(name: String = "Drawing1", linearUnit: LinearUnit = .meter) {
         self.formatVersion = Project.formatVersion
@@ -97,7 +99,7 @@ public struct Project: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, volumeUnitChoice, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets, pointCloudClasses, sheets, titleBlocks, sheetImages, sheetTemplates, pointDisplay, floorReports, hidden
+        case formatVersion, name, linearUnit, volumeUnitChoice, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets, pointCloudClasses, sheets, titleBlocks, sheetImages, sheetTemplates, pointDisplay, floorReports, hidden, profileCrossingsOff
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -138,6 +140,7 @@ public struct Project: Codable, Hashable, Sendable {
         pointDisplay = try c.decodeIfPresent(PointDisplay.self, forKey: .pointDisplay) ?? PointDisplay()
         floorReports = try c.decodeIfPresent([FloorFlatnessReport].self, forKey: .floorReports) ?? []
         hidden = try c.decodeIfPresent(HiddenObjects.self, forKey: .hidden) ?? HiddenObjects()
+        profileCrossingsOff = try c.decodeIfPresent([ProfileCrossing.Kind].self, forKey: .profileCrossingsOff)
         formatVersion = Project.formatVersion
         // Format 3 networks arrive with the pipe types their pipes were drawn with.
         for i in pipeNetworks.indices { absorbPendingTypes(networkIndex: i) }
@@ -212,6 +215,16 @@ public struct Project: Codable, Hashable, Sendable {
         forgetHiddenObjectsThatAreGone()
     }
 
+    /// The kinds of crossing the drawing's profile views show (pipes, structures, superlines, alignments,
+    /// lot lines, linework): all of them until some are switched off.
+    public var profileCrossingKinds: Set<ProfileCrossing.Kind> {
+        get { Set(ProfileCrossing.Kind.allCases).subtracting(profileCrossingsOff ?? []) }
+        set {
+            let off = ProfileCrossing.Kind.allCases.filter { !newValue.contains($0) }
+            profileCrossingsOff = off.isEmpty ? nil : off
+        }
+    }
+
     /// Whether the eye beside an object in the Prospector is off: hidden, or a PDF sheet that is switched off.
     public func isOff(_ id: UUID) -> Bool { hidden.ids.contains(id) || pdfUnderlays.contains { $0.id == id && !$0.isOn } }
 
@@ -224,7 +237,8 @@ public struct Project: Codable, Hashable, Sendable {
 
     /// Everything that can be switched off, in the Prospector's order.
     public var switchables: [Switchable] {
-        surfaces.map { Switchable(kind: "surface", name: $0.name, id: $0.id) }
+        pointGroups.map { Switchable(kind: "point group", name: $0.name, id: $0.id) }
+            + surfaces.map { Switchable(kind: "surface", name: $0.name, id: $0.id) }
             + alignments.map { Switchable(kind: "alignment", name: $0.name, id: $0.id) }
             + corridors.map { Switchable(kind: "corridor", name: $0.name, id: $0.id) }
             + pipeNetworks.map { Switchable(kind: "pipe network", name: $0.name, id: $0.id) }
@@ -243,16 +257,33 @@ public struct Project: Codable, Hashable, Sendable {
         if t == "*" || t == "all" { return all }
         let named = all.filter { $0.name.lowercased() == t }
         if !named.isEmpty { return named }
-        let kinds: [String: String] = ["surfaces": "surface", "alignments": "alignment", "corridors": "corridor", "pipe networks": "pipe network", "networks": "pipe network",
+        let kinds: [String: String] = ["point groups": "point group", "groups": "point group", "surfaces": "surface", "alignments": "alignment", "corridors": "corridor", "pipe networks": "pipe network", "networks": "pipe network",
                                        "blocks": "block", "references": "reference", "xrefs": "reference", "pdfs": "PDF", "point clouds": "point cloud", "clouds": "point cloud"]
         guard let kind = kinds[t] else { return [] }
         return all.filter { $0.kind == kind }
     }
 
+    /// The points left out because the eye on a point group is off: a point is drawn while every group it
+    /// belongs to is on. So a group's eye takes that group's points whatever other groups they are in, and
+    /// the eye on the group of every point (`_All Points`) takes them all.
+    public var pointIDsHiddenByGroups: Set<UUID> {
+        let off = pointGroups.filter { hidden.ids.contains($0.id) }
+        guard !off.isEmpty else { return [] }
+        if off.contains(where: \.includeAll) { return Set(points.map(\.id)) }
+        let matchers = off.map(PointGroupMatcher.init)
+        let asksText = matchers.contains { $0.matchesText }
+        var out = Set<UUID>()
+        for p in points {
+            let text = asksText ? p.rawDescription.uppercased() : ""
+            if matchers.contains(where: { $0.contains(p, description: text) }) { out.insert(p.id) }
+        }
+        return out
+    }
+
     /// The ids still worth keeping: what is hidden and still in the drawing (a deleted object's id is dropped on the next change).
     mutating func forgetHiddenObjectsThatAreGone() {
         guard !hidden.ids.isEmpty else { return }
-        var live = Set(surfaces.map(\.id) + alignments.map(\.id) + corridors.map(\.id) + pipeNetworks.map(\.id) + blocks.map(\.id) + xrefs.map(\.id) + pointClouds.map(\.id))
+        var live = Set(pointGroups.map(\.id) + surfaces.map(\.id) + alignments.map(\.id) + corridors.map(\.id) + pipeNetworks.map(\.id) + blocks.map(\.id) + xrefs.map(\.id) + pointClouds.map(\.id))
         for site in sites { live.insert(site.id); for g in site.gradingGroups { live.insert(g.id) } }
         hidden.ids.formIntersection(live)
     }

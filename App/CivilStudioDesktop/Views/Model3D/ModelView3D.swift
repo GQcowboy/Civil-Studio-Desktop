@@ -584,7 +584,9 @@ final class ModelSCNView: SCNView {
         guard let doc = document else { return }
         let vs = doc.viewState
         var h = Hasher()
-        h.combine(doc.project)
+        // The drawing by its generation, not its contents: hashing every point and triangle here, on every
+        // refresh of the window, cost more than drawing them.
+        h.combine(doc.projectGeneration)
         h.combine(vs.exaggeration3D); h.combine(vs.shadeSurfaces3D); h.combine(vs.wireframe3D)
         h.combine(vs.hiddenRefs)
         h.combine(vs.showCorridors); h.combine(vs.showParcels); h.combine(vs.showFeatureLines); h.combine(vs.showPipeNetworks); h.combine(vs.showPoints)
@@ -1111,6 +1113,17 @@ final class ModelSCNView: SCNView {
                 pn.position = SCNVector3(CGFloat(placed.placement.offsetX), CGFloat((mid - origin.z) * exaggeration), CGFloat(-placed.placement.offsetY))
                 pn.eulerAngles.y = CGFloat(placed.placement.rotation * .pi / 180)
                 sNode.addChildNode(pn)
+            }
+            if !t.solids.isEmpty {
+                // The part's own shape (a bend, a valve, a hydrant) from where it sits: on the pipe or at the rim.
+                for atRim in [false, true] {
+                    let solids = t.solids.filter { $0.atRim == atRim }
+                    guard !solids.isEmpty else { continue }
+                    let own = CatalogSolidDrawing.node(solids, exaggeration: exaggeration) { CatalogSolidDrawing.color(for: $0.material) }
+                    let z = atRim ? s.rimElevation : project.structureCatalog.originElevation(of: t, rim: s.rimElevation, sump: sump)
+                    own.position.y = CGFloat((z - origin.z) * exaggeration)
+                    sNode.addChildNode(own)
+                }
             }
             sNode.position = SCNVector3(CGFloat(s.location.x - origin.x), 0, CGFloat(-(s.location.y - origin.y)))
             sNode.eulerAngles.y = CGFloat(s.rotation * .pi / 180)

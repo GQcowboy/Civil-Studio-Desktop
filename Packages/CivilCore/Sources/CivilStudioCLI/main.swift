@@ -26,7 +26,7 @@ func fail(_ msg: String) -> Never {
 }
 
 var args = Array(CommandLine.arguments.dropFirst())
-guard let command = args.first else { fail("usage: civilstudio import|info|convert|export-landxml|export-dxf|export-dwg|import-dxf|import-ifc|export-ifc|pointcloud-index|pointcloud-info|build-sample …") }
+guard let command = args.first else { fail("usage: civilstudio import|info|convert|export-landxml|export-dxf|export-dwg|import-dxf|import-ifc|export-ifc|build-catalog|catalog-info|pointcloud-index|pointcloud-info|build-sample …") }
 args.removeFirst()
 
 func option(_ name: String) -> String? {
@@ -326,6 +326,44 @@ case "export-ifc":
     load(into: &project, url: URL(fileURLWithPath: input))
     do { try IFCWriter.write(project: project, options: ifcOptions).write(to: URL(fileURLWithPath: output), atomically: true, encoding: .utf8) } catch { fail("Write failed: \(error.localizedDescription)") }
     print("Wrote \(output): \(project.pipeNetworks.reduce(0) { $0 + $1.runs.count }) pipe runs, \(project.pipeNetworks.reduce(0) { $0 + $1.structures.count }) structures; \(ifcOptions.position.rawValue.lowercased()), in \(ifcOptions.fileUnit(for: project.linearUnit).abbreviation)")
+
+case "build-catalog":
+    // build-catalog <source.json>... -o <folder>: each source (see CatalogSource) becomes an IFC parts library.
+    guard !args.isEmpty, let folder = option("-o") else { fail("usage: civilstudio build-catalog <source.json>... -o <folder>") }
+    let out = URL(fileURLWithPath: folder, isDirectory: true)
+    try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    for input in args {
+        do {
+            let source = try JSONDecoder().decode(CatalogSource.self, from: Data(contentsOf: URL(fileURLWithPath: input)))
+            let library = try source.library()
+            let text = IFCCatalogWriter.write(library)
+            // Read back before it is kept: what the app will load is what was meant.
+            let back = try IFCCatalogReader.read(text: text)
+            guard back.pipes == library.pipes, back.structures.types.count == library.structures.types.count else { fail("\(input): the library does not read back as written.") }
+            let url = out.appendingPathComponent(URL(fileURLWithPath: input).deletingPathExtension().lastPathComponent + ".ifc")
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            print("Wrote \(url.lastPathComponent): \(library.name), \(library.pipes.count) pipe sizes, \(library.structures.types.count) parts")
+        } catch { fail("\(input): \(error)") }
+    }
+
+case "catalog-info":
+    // catalog-info <library.ifc>: the pipe sizes and parts an IFC library holds.
+    guard let input = args.first else { fail("usage: civilstudio catalog-info <library.ifc> [--list]") }
+    do {
+        let lib = try IFCCatalogReader.read(url: URL(fileURLWithPath: input))
+        print("\(lib.name): \(lib.pipes.count) pipe sizes, \(lib.structures.types.count) parts, lengths in units of \(lib.metersPerUnit) m")
+        if !lib.description.isEmpty { print(lib.description) }
+        var families: [String: Int] = [:]
+        for p in lib.pipes { families[p.service + " " + p.material, default: 0] += 1 }
+        for (k, v) in families.sorted(by: { $0.key < $1.key }) { print("  \(v) × \(k)") }
+        var kinds: [String: Int] = [:]
+        for t in lib.structures.types { kinds[t.category.rawValue, default: 0] += 1 }
+        for (k, v) in kinds.sorted(by: { $0.key < $1.key }) { print("  \(v) × \(k)") }
+        if flag("--list") {
+            for p in lib.pipes { print(String(format: "  %@  ID %.4f  wall %.4f  %@", p.name, p.innerDiameter, p.wallThickness, p.notes)) }
+            for t in lib.structures.types { print("  \(t.name)  [\(t.category.rawValue)]  \(t.solids.count) solids, \(t.parts.count) stacked  \(t.ifcType ?? "")") }
+        }
+    } catch { fail("\(input): \(error)") }
 
 case "dwg-info":
     // dwg-info <file.dwg>: the DWG version, its sections and how many objects of each kind it holds.

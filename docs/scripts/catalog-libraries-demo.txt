@@ -1,0 +1,51 @@
+# Catalog libraries (run on a small drawing with a ground surface, such as one made by
+#   civilstudio import ground.txt --surface EG -o small.civil --imperial
+# with points around 0..20, 0..20): the fire water and C900 libraries are added to the drawing's catalogs,
+# a 6 in C900 DR14 fire main is drawn with two 45 degree bends and a 90, and a gate valve with its valve box,
+# the bends, a dry barrel hydrant, a post indicator valve and a double check detector assembly are placed on
+# it. Fittings turn to meet the pipes either side of them. "-CATALOGLIBRARY ?" lists the libraries.
+-CATALOGLIBRARY
+fire
+-CATALOGLIBRARY
+c900
+PIPERUN
+N
+Fire
+T
+6" C900 DR14 fire main
+0,0
+8,0
+12,4
+12,12
+4,12
+
+STRUCTURE
+T
+6" gate valve with valve box, MJ
+0,0
+T
+6" MJ 45° bend
+8,0
+12,4
+T
+6" MJ 90° bend
+12,12
+T
+Mueller Super Centurion 250 dry barrel hydrant, 5-1/4" valve
+4,12
+
+PIPERUN
+T
+6" C900 DR14 fire main
+8,6
+2,6
+
+STRUCTURE
+T
+6" post indicator valve with indicator post
+8,6
+T
+6" double check detector assembly (DCDA), Ames 3000SS
+2,6
+
+@zoom

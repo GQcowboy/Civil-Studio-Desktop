@@ -24,6 +24,7 @@ struct ToolspaceView: View {
     /// Surfaces and Pipe Networks open when a headless capture asks (CIVILSTUDIO_SNAPSHOT_EXPAND), shut otherwise.
     @State private var surfacesOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"] != nil
     @State private var networksOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"] != nil
+    @State private var pointGroupsOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"] != nil
 
     /// A row with the eye that switches its object off and on (kept in the drawing, not drawn or picked).
     private func eyeRow<L: View>(_ id: UUID, _ what: String, @ViewBuilder label: () -> L) -> some View {
@@ -76,10 +77,13 @@ struct ToolspaceView: View {
                         }
                 }
 
-                DisclosureGroup {
+                DisclosureGroup(isExpanded: $pointGroupsOpen) {
                     ForEach(p.pointGroups) { g in
-                        Label("\(g.name) (\(g.members(in: p.points).count))", systemImage: "folder").tag(Selection.pointGroup(g.id))
+                        eyeRow(g.id, "Point group \(g.name)") { Label("\(g.name) (\(document.pointCount(in: g)))", systemImage: "folder") }.tag(Selection.pointGroup(g.id))
                             .contextMenu {
+                                Button(p.isOff(g.id) ? "Show Points" : "Hide Points") { commands.setHidden([g.id], !p.isOff(g.id), what: "Point group \(g.name)") }
+                                Button("Show Only These Points") { commands.showOnlyPoints(of: g) }.disabled(g.includeAll)
+                                Divider()
                                 Button("Create Surface from Group…") { viewState.selection = .pointGroup(g.id); commands.present(.createSurface) }
                                 Menu("Add to Surface") {
                                     ForEach(p.surfaces) { s in Button(s.name) { commands.addToSurface(s.id, items: [.pointGroup(g.id)]) } }
@@ -88,7 +92,7 @@ struct ToolspaceView: View {
                                 Button("Delete", role: .destructive) { commands.delete(.pointGroup(g.id)) }
                             }
                     }
-                } label: { Label("Point Groups", systemImage: "folder.badge.gearshape") }
+                } label: { eyeHeading("Point Groups", systemImage: "folder.badge.gearshape", ids: p.pointGroups.map(\.id), what: "point group") }
 
                 DisclosureGroup(isExpanded: $surfacesOpen) {
                     if p.surfaces.isEmpty && document.derivedSurfaces.isEmpty { Text("No surfaces").foregroundStyle(.secondary).font(.caption) }

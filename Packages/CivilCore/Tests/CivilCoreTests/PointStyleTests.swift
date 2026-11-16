@@ -104,4 +104,82 @@ final class PointStyleTests: XCTestCase {
         q.removePointSymbol(p.pointDisplay.symbols[0].id)
         XCTAssertNil(q.pointDisplay.styles[1].imageID); XCTAssertTrue(q.pointDisplay.symbols.isEmpty)
     }
+
+    // MARK: The eye on a point group
+
+    private func survey() -> (Project, ground: PointGroup, trees: PointGroup, picked: PointGroup) {
+        var p = Project(name: "Survey", linearUnit: .foot)
+        let codes = ["GND", "GND", "TREE 12 OAK", "EP", "gnd", "TREE 8 PINE", "MH"]
+        p.points = codes.enumerated().map { CogoPoint(number: $0.offset + 1, location: Point3D(x: Double($0.offset) * 10, y: 0, z: 100), rawDescription: $0.element) }
+        let ground = PointGroup(name: "Ground", descriptionPattern: "GND*"), trees = PointGroup(name: "Trees", descriptionPattern: "TREE*")
+        let picked = PointGroup(name: "Picked", explicitPointNumbers: [4, 5])
+        p.pointGroups += [ground, trees, picked]
+        return (p, ground, trees, picked)
+    }
+
+    func testAPointGroupSwitchedOffHidesItsPoints() throws {
+        var (p, ground, trees, picked) = survey()
+        func hidden() -> [Int] { let off = p.pointIDsHiddenByGroups; return p.points.filter { off.contains($0.id) }.map(\.number) }
+        XCTAssertTrue(p.pointIDsHiddenByGroups.isEmpty)
+
+        // A group takes its points with it, whatever case the description was typed in.
+        p.setHidden([ground.id], true)
+        XCTAssertEqual(hidden(), [1, 2, 5])
+        XCTAssertTrue(p.isOff(ground.id)); XCTAssertEqual(p.points.count, 7)                       // still in the drawing
+
+        // A point in two groups goes when either is off: 5 is ground, and picked by number.
+        p.setHidden([ground.id], false); p.setHidden([picked.id], true)
+        XCTAssertEqual(hidden(), [4, 5])
+        p.setHidden([trees.id], true)
+        XCTAssertEqual(hidden(), [3, 4, 5, 6])
+        p.setHidden([trees.id, picked.id], false)
+        XCTAssertTrue(hidden().isEmpty)
+
+        // Saved with the drawing, and a deleted group is forgotten.
+        p.setHidden([trees.id], true)
+        let back = try ProjectCodec.decode(try ProjectCodec.encode(p))
+        XCTAssertEqual(back.pointIDsHiddenByGroups, p.pointIDsHiddenByGroups)
+        p.pointGroups.removeAll { $0.id == trees.id }
+        p.setHidden([ground.id], true)
+        XCTAssertEqual(p.hidden.ids, [ground.id])
+    }
+
+    func testAllPointsOffHidesEveryPoint() throws {
+        var (p, ground, trees, _) = survey()
+        let all = try XCTUnwrap(p.pointGroups.first { $0.includeAll })
+        func shown() -> [Int] { let off = p.pointIDsHiddenByGroups; return p.points.filter { !off.contains($0.id) }.map(\.number) }
+
+        // The group of every point takes them all, whatever else is on.
+        p.setHidden([all.id], true)
+        XCTAssertTrue(shown().isEmpty)
+        p.setHidden([all.id], false)
+        XCTAssertEqual(shown().count, 7)
+        // Two groups off: what is left is in neither (4 EP and 7 MH; 5 is ground).
+        p.setHidden([ground.id, trees.id], true)
+        XCTAssertEqual(shown(), [4, 7])
+        // Everything back.
+        p.setHidden(p.pointGroups.map(\.id), false)
+        XCTAssertEqual(shown().count, 7); XCTAssertTrue(p.hidden.isEmpty)
+
+        // By name, as OBJECTOFF and agents ask.
+        XCTAssertEqual(p.switchables(matching: "trees").map(\.kind), ["point group"])
+        XCTAssertEqual(p.switchables(matching: "point groups").count, 4)
+    }
+
+    func testResolverAgreesWithTheGroups() {
+        var (p, _, trees, picked) = survey()
+        var tree = PointStyle(name: "Tree", markerID: "circle", size: 9); tree.color = 3
+        var pick = PointStyle(name: "Pick", markerID: "square", size: 7); pick.color = 1
+        p.pointDisplay.styles += [tree, pick]
+        p.pointGroups[p.pointGroups.firstIndex { $0.id == trees.id }!].pointStyleID = tree.id
+        p.pointGroups[p.pointGroups.firstIndex { $0.id == picked.id }!].pointStyleID = pick.id
+        let r = PointDisplayResolver(project: p)
+        XCTAssertEqual(p.points.map { r.resolve($0).style.name }, ["Standard", "Standard", "Tree", "Pick", "Pick", "Tree", "Standard"])
+        XCTAssertEqual(p.points.map { r.style(for: $0).id }, p.points.map { r.resolve($0).style.id })
+        // The matcher and the group agree on every point.
+        for g in p.pointGroups {
+            let m = PointGroupMatcher(g)
+            XCTAssertEqual(p.points.map { m.contains($0, description: $0.rawDescription.uppercased()) }, p.points.map(g.contains), g.name)
+        }
+    }
 }

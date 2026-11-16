@@ -1,0 +1,52 @@
+# Crossings in the profile view (run on the CLI build-sample drawing, which has the alignment Main St
+# from 10,30 through 150,100 to 290,170 with a ground and a design profile): a pipe square across the
+# alignment near 11+00, a pipe ending in a manhole on the centreline near 12+60, a side street across
+# it with its own alignment, a lot it runs through, a superline (elevations from the ground) and a
+# gas line drawn as plain linework on its own layer. PROFILECROSSINGS then lists what crosses the
+# profile showing; the profile view draws each where it crosses.
+# "@select last" picks the entity drawn last, for the commands that convert a selection.
+PIPERUN
+117.3,38.9
+81.5,110.5
+
+PIPERUN
+242.6,146.3
+265,101.6
+
+STRUCTURE
+T
+2
+242.6,146.3
+
+LINE
+180,25.6
+108.4,168.6
+
+AFO
+108.4,168.6
+Side St
+PLINE
+30,20
+70,20
+70,90
+30,90
+C
+@select last
+PFO
+LINE
+175,60
+140,130
+
+@select last
+SLO
+-LAYER
+M
+V-UTIL-GAS
+
+LINE
+229.1,106.1
+202.3,159.7
+
+@select alignment
+PROFILECROSSINGS
+list

@@ -237,12 +237,12 @@ enum PlanSheetRenderer {
             let path = PolylinePath(view.path)
             guard path.isValid else { return nil }
             let qp = QuickProfileBuilder.make(path: path, thickness: view.slabThickness, document: document)
-            guard view.stationStart != nil || view.stationEnd != nil else { return qp.elevationRange }
-            // Only the stretch the view shows sets its elevations.
+            // Only the stretch the view shows sets its elevations, with the pipes and structures crossing it.
             let r = view.stretch(ofLength: qp.length)
             var zmin = Double.infinity, zmax = -Double.infinity
             for line in qp.surfaces { for run in line.runs { for s in run where r.contains(s.offset) { zmin = min(zmin, s.elevation); zmax = max(zmax, s.elevation) } } }
             for pt in qp.cloud where r.contains(pt.offset) { zmin = min(zmin, pt.z); zmax = max(zmax, pt.z) }
+            ProfileCrossingDrawing.widen(&zmin, &zmax, for: document.profileCrossings(path: path), stations: r, unit: document.project.linearUnit)
             return zmin.isFinite ? zmin...zmax : qp.elevationRange
         }
         guard let a = alignment(for: view, document: document) else { return nil }
@@ -258,6 +258,7 @@ enum PlanSheetRenderer {
             for n in project.pipeNetworks where n.referenceAlignmentID == a.id {
                 for st in n.structures { if let so = g.stationOffset(of: st.location), so.station >= s0, so.station <= s1 { zmin = min(zmin, n.sumpElevation(of: st, catalog: project.structureCatalog)); zmax = max(zmax, st.rimElevation) } }
             }
+            if s1 > s0 { ProfileCrossingDrawing.widen(&zmin, &zmax, for: crossings(of: a, document: document), stations: s0...s1, unit: project.linearUnit) }
         } else {
             let station = max(g.startingStation, min(g.endStation, view.station))
             for surface in document.allSurfaces {
@@ -337,6 +338,11 @@ enum PlanSheetRenderer {
     private static let designColor = NSColor(calibratedRed: 0.1, green: 0.25, blue: 0.75, alpha: 1)
     private static let pipeColor = NSColor(calibratedRed: 0.05, green: 0.45, blue: 0.65, alpha: 1)
 
+    /// What crosses an alignment's profile on a sheet: everything but the networks drawn along it.
+    private static func crossings(of a: Alignment, document: ProjectDocument) -> [ProfileCrossing] {
+        document.profileCrossings(alignment: a, lengthwise: Set(document.project.pipeNetworks.filter { $0.referenceAlignmentID == a.id }.map(\.id)))
+    }
+
     private static func drawProfile(_ view: SheetView, in ctx: CGContext, rect r: CGRect, document: ProjectDocument, k: CGFloat) {
         guard let a = alignment(for: view, document: document) else { placeholder("No alignment in the drawing for this profile view.", in: r, k: k); return }
         let g = document.cache.geometry(for: a)
@@ -352,6 +358,8 @@ enum PlanSheetRenderer {
         for n in networks {
             for st in n.structures { if let so = g.stationOffset(of: st.location), so.station >= s0, so.station <= s1 { zmin = min(zmin, n.sumpElevation(of: st, catalog: project.structureCatalog)); zmax = max(zmax, st.rimElevation) } }
         }
+        let crossing = crossings(of: a, document: document)
+        if s1 > s0 { ProfileCrossingDrawing.widen(&zmin, &zmax, for: crossing, stations: s0...s1, unit: project.linearUnit) }
         let gr = graph(in: r, k: k, centreX: (s0 + s1) / 2, zRange: zmin.isFinite ? zmin...zmax : nil, unitsPerInch: view.unitsPerInch, exaggeration: view.verticalExaggeration)
         let fmt = StationFormatter(unit: project.linearUnit, decimals: 0)
         drawGrid(gr, in: ctx, k: k) { fmt.string(for: $0) }
@@ -401,12 +409,14 @@ enum PlanSheetRenderer {
                 let width = project.structureCatalog.type(id: st.structureTypeID).map { project.structureCatalog.footprint(of: $0).length } ?? 0.6
                 let half = max(CGFloat(width / 2 / gr.upp), 1.5)
                 let sump = n.sumpElevation(of: st, catalog: project.structureCatalog)
-                let box = CGRect(x: gr.x(so.station) - half, y: gr.y(sump), width: 2 * half, height: gr.y(st.rimElevation) - gr.y(sump))
+                let reach = project.structureCatalog.type(id: st.structureTypeID).map { project.structureCatalog.extent(of: $0, rim: st.rimElevation, sump: sump) } ?? (top: st.rimElevation, bottom: sump)
+                let box = CGRect(x: gr.x(so.station) - half, y: gr.y(reach.bottom), width: 2 * half, height: gr.y(reach.top) - gr.y(reach.bottom))
                 ctx.setFillColor(CGColor(gray: 1, alpha: 1)); ctx.fill(box)
                 ctx.setStrokeColor(pipeColor.cgColor); ctx.setLineWidth(0.8); ctx.stroke(box)
                 text(st.name, size: 6 * k, color: pipeColor).draw(at: CGPoint(x: box.minX - 2, y: box.maxY + 2))
             }
         }
+        ProfileCrossingDrawing.draw(crossing, in: ctx, plot: gr.plot, x: gr.x, y: gr.y, style: .sheet(k: k))
         ctx.restoreGState()
         // Legend.
         var ly = gr.plot.maxY - 10 * k
@@ -453,6 +463,7 @@ enum PlanSheetRenderer {
                 ctx.strokePath()
             }
         }
+        ProfileCrossingDrawing.draw(document.profileCrossings(path: path), in: ctx, plot: gr.plot, x: gr.x, y: gr.y, style: .sheet(k: k))
         ctx.restoreGState()
         var ly = gr.plot.maxY - 10 * k
         for (i, line) in qp.surfaces.enumerated() {
