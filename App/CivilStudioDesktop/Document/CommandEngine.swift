@@ -363,6 +363,10 @@ final class CommandEngine: ObservableObject {
     /// The window rectangle of the last window/crossing selection (STRETCH).
     var lastSelectionWindow: Bounds2D?
     private(set) var lastPoint: Point2D?
+    /// The elevation of `lastPoint` when it was picked in the 3D view (a snap or a spot on an object);
+    /// nil for a point from the plan view or the keyboard, which has none of its own.
+    private(set) var lastPointElevation: Double?
+    private var clickElevation: Double?
     private(set) var lastDirection: Double?
     private var active: CadCommand?
     private var activeNames: [String] = []
@@ -539,10 +543,13 @@ final class CommandEngine: ObservableObject {
     // MARK: Input from the canvas
 
     /// A click at a (snapped) point while a point/distance/angle prompt is up.
-    func clickPoint(_ p: Point2D) {
+    func clickPoint(_ p: Point2D, elevation: Double? = nil) {
         guard let pr = prompt else { return }
         switch pr.kind {
-        case .point, .distance, .angle: deliver(.point(p))
+        case .point, .distance, .angle:
+            clickElevation = elevation
+            deliver(.point(p))
+            clickElevation = nil
         default: break
         }
     }
@@ -785,6 +792,7 @@ final class CommandEngine: ObservableObject {
         if case .point(let p) = input {
             if let b = basePoint(of: prompt) { lastDirection = (p - b).angle }
             lastPoint = p
+            lastPointElevation = clickElevation
             snapOverride = nil
             osnapSuppressedOnce = false
         }

@@ -103,8 +103,10 @@ struct ModelPane: View {
                 Text("3D Model").font(.caption).fontWeight(.semibold).fixedSize()
                 Spacer(minLength: 4)
                 // The hint gives way first when the pane is narrow.
-                Text("wheel: zoom · middle-drag: pan · ⇧middle-drag or drag: orbit · ⌥drag: pan").font(.caption).foregroundStyle(.secondary)
+                Text("wheel: zoom on the cursor · drag: orbit about what you grab · ⌥drag or middle-drag: pan").font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.tail).layoutPriority(-1)
+                Button { document.engine.runMeasure("D") } label: { Image(systemName: "ruler") }.buttonStyle(.borderless)
+                    .help("Measure between points in 3D: the cursor snaps to ends, middles, inverts, rims and points")
                 AddToSheetMenu(document: document, grab: .model3D).font(.caption).controlSize(.small)
                 Toggle("Shaded", isOn: $viewState.shadeSurfaces3D).toggleStyle(.checkbox).font(.caption).fixedSize()
                 Toggle("Wire", isOn: $viewState.wireframe3D).toggleStyle(.checkbox).font(.caption).fixedSize()

@@ -1,0 +1,42 @@
+# 3D navigation, snapping and measuring (feet; run on a drawing with a ground surface around 0..500, 0..600, with
+# CIVILSTUDIO_SNAPSHOT_LAYOUT=model). Draws a pipe run with three structures, then: rolls the wheel onto the middle
+# manhole (each notch covers the same share of what is left and the manhole stays under the cursor), orbits about
+# it (the log shows it at the same spot on screen before and after), pans holding it, zooms over empty space (the
+# view heads for the nearest object, "nearby", instead of past the model), and measures in space with Measure:
+# rim to pipe invert (the depth), with the cursor left snapped to a ground point so the capture shows the snap
+# marker and the rubber band with its running distance, rise and slope. @cam3d logs the camera after each part.
+PIPERUN
+120,150
+300,180
+460,330
+
+STRUCTURE
+120,150
+460,330
+T
+2
+300,180
+
+@wait
+@deselect
+@zoom
+@wait
+@cam3d
+@wheel3d 4,rim3
+@wheel3d 4,rim3
+@wheel3d 4,rim3
+@wheel3d 2,rim3
+@cam3d
+@orbit3d rim3,170,-45
+@pan3d rim3,60,-40
+@wheel3d 4,0.5,0.97
+@wheel3d -4,0.5,0.97
+@cam3d
+MEASUREGEOM
+D
+@hover3d rim3
+@click3d rim3
+@hover3d invert
+@click3d invert
+@hover3d top
+@hover3d vertex

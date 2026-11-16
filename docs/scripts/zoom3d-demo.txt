@@ -1,5 +1,6 @@
-# 3D zoom demo (feet): zoom to extents, then roll the wheel 4 notches at a time onto the first COGO point
-# until the camera reaches its floor; the log shows the distance falling from hundreds of feet to thousandths.
+# 3D zoom demo (feet): zoom to extents, then roll the wheel 4 notches at a time onto the first COGO point until
+# the camera is a thousandth of a foot from it; the log shows the distance falling from hundreds of feet, the point
+# staying under the cursor all the way, and @cam3d the camera at the end. (More notches from there go on past it.)
 @zoom
 @wait
 @wheel3d 4,point
@@ -17,25 +18,5 @@
 @wheel3d 4,point
 @wheel3d 4,point
 @wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
-@wheel3d 4,point
+@cam3d
 @click3d point

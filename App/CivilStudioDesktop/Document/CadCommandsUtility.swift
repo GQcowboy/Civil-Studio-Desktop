@@ -9,15 +9,27 @@ import CivilCore
 final class DistCommand: CadCommand {
     static let names = ["DIST", "DI"]
     static let title = "Distance"
-    static let help = "Measures the distance and angle between two points"
+    static let help = "Measures the distance and angle between two points; between two points picked in the 3D view, the distance in space, the rise and the slope"
     static let isTransparent = true
     private var first: Point2D?
+    private var firstZ: Double?
 
-    func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Specify first point", kind: .point(base: nil))) }
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        if !ctx.viewState.measure3D.isEmpty { ctx.viewState.measure3D = [] }
+        return .prompt(Prompt(message: "Specify first point", kind: .point(base: nil)))
+    }
 
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
         guard case .point(let p) = input else { return .done }
+        let z = ctx.engine.lastPointElevation
         if let f = first {
+            if let z1 = firstZ, let z2 = z {
+                // Both picked in the 3D view: the points carry their own elevations.
+                let a = Point3D(x: f.x, y: f.y, z: z1), b = Point3D(x: p.x, y: p.y, z: z2)
+                ctx.log(Measure3D(from: a, to: b).report(unit: ctx.project.linearUnit.abbreviation))
+                ctx.viewState.measure3D = [a, b]
+                return .done
+            }
             let v = p - f
             ctx.log(String(format: "Distance = %.4f,  Angle in XY Plane = %.4f°  (%@),  Delta X = %.4f,  Delta Y = %.4f", v.length, CadGeometry.normalizeAngle(v.angle) * 180 / .pi, Bearing.quadrantBearing(from: f, to: p), v.dx, v.dy))
             if let (z1, _) = ctx.document.elevation(at: f), let (z2, _) = ctx.document.elevation(at: p) {
@@ -26,6 +38,8 @@ final class DistCommand: CadCommand {
             return .done
         }
         first = p
+        firstZ = z
+        if let z { ctx.viewState.measure3D = [Point3D(x: p.x, y: p.y, z: z)] }
         return .prompt(Prompt(message: "Specify second point", kind: .point(base: p)))
     }
 
@@ -80,7 +94,11 @@ final class IDCommand: CadCommand {
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
         guard case .point(let p) = input else { return .done }
         var s = String(format: "X = %.4f  Y = %.4f  (E %.4f  N %.4f)", p.x, p.y, p.easting, p.northing)
-        if let (z, surf) = ctx.document.elevation(at: p) { s += String(format: "  Z = %.4f (%@)", z, surf.name) } else { s += "  Z = 0.0000" }
+        if let z = ctx.engine.lastPointElevation {
+            // Picked in the 3D view: the point's own elevation, and the ground's there for comparison.
+            s += String(format: "  Z = %.4f", z)
+            if let (g, surf) = ctx.document.elevation(at: p) { s += String(format: "  (%@ %.4f, %+.4f)", surf.name, g, z - g) }
+        } else if let (z, surf) = ctx.document.elevation(at: p) { s += String(format: "  Z = %.4f (%@)", z, surf.name) } else { s += "  Z = 0.0000" }
         if let aid = ctx.document.contextAlignmentID, let g = ctx.document.geometry(for: aid), let so = g.stationOffset(of: p) {
             s += "  Sta \(StationFormatter(unit: ctx.project.linearUnit).string(for: so.station)) Off \(String(format: "%+.3f", so.offset))"
         }
@@ -613,6 +631,8 @@ final class MeasureGeomCommand: CadCommand {
     private enum Mode { case none, distance, radius, angle, area, point, quick }
     private var mode = Mode.none
     private var pts: [Point2D] = []
+    /// The elevations of the distance points picked in the 3D view (nil for a plan point).
+    private var zs: [Double?] = []
     private var firstPick: (DrawingEntity, Point2D)?
     private var result: (String, Point2D)?
 
@@ -628,14 +648,29 @@ final class MeasureGeomCommand: CadCommand {
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
         switch (mode, input) {
         case (_, .keyword("X")): return .done
-        case (_, .keyword("D")), (.none, .enter): mode = .distance; pts = []; return .prompt(Prompt(message: "Specify first point", kind: .point(base: nil)))
+        case (_, .keyword("D")), (.none, .enter):
+            mode = .distance; pts = []; zs = []
+            if !ctx.viewState.measure3D.isEmpty { ctx.viewState.measure3D = [] }
+            return .prompt(Prompt(message: "Specify first point", kind: .point(base: nil)))
         case (_, .keyword("R")): mode = .radius; return .prompt(Prompt(message: "Select arc or circle", kind: .pick))
         case (_, .keyword("A")): mode = .angle; firstPick = nil; return .prompt(Prompt(message: "Select arc, circle or line", kind: .pick))
         case (_, .keyword("AR")): mode = .area; pts = []; return .prompt(Prompt(message: "Specify first corner point", kind: .point(base: nil), options: [PromptOption("O", "Object")], defaultValue: "Object"))
         case (_, .keyword("P")): mode = .point; return .prompt(Prompt(message: "Specify point to inquire (Return to exit)", kind: .point(base: nil), options: [PromptOption("X", "eXit")]))
         case (_, .keyword("Q")): mode = .quick; ctx.log("Quick measure: hover over objects to read lengths and gaps; Return exits."); return .prompt(Prompt(message: "Move the cursor over objects", kind: .point(base: nil), options: [PromptOption("X", "eXit")]))
         case (.distance, .point(let p)):
-            pts.append(p)
+            pts.append(p); zs.append(ctx.engine.lastPointElevation)
+            // Points picked in the 3D view measure in space, leg by leg, and stay drawn there.
+            if zs.allSatisfy({ $0 != nil }) {
+                let chain = zip(pts, zs).map { Point3D(x: $0.x, y: $0.y, z: $1 ?? 0) }
+                ctx.viewState.measure3D = chain
+                if chain.count == 1 { return .prompt(Prompt(message: "Specify second point", kind: .point(base: p))) }
+                var text = Measure3D(from: chain[chain.count - 2], to: chain[chain.count - 1]).report(unit: ctx.project.linearUnit.abbreviation)
+                if chain.count > 2 { text += String(format: ",  Total = %.4f", Measure3D.total(chain)) }
+                ctx.log(text)
+                result = (String(format: "%.3f", Measure3D.total(chain)), p)
+                return .prompt(Prompt(message: "Specify next point (Return to finish)", kind: .point(base: p), options: [PromptOption("X", "eXit")]))
+            }
+            if !ctx.viewState.measure3D.isEmpty { ctx.viewState.measure3D = [] }
             if pts.count == 1 { return .prompt(Prompt(message: "Specify second point", kind: .point(base: p))) }
             let a = pts[pts.count - 2], v = p - a
             let total = zip(pts, pts.dropFirst()).reduce(0) { $0 + $1.0.distance(to: $1.1) }

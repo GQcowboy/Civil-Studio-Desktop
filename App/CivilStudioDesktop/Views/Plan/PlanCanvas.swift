@@ -2302,7 +2302,7 @@ final class PlanNSView: NSView {
             eng.enter()
         case 53:  // Escape
             if hotGrip != nil { hotGrip = nil; gripSticky = false; gripCurrent = nil; currentSnap = nil }
-            else if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.cloudSelection = PointCloudVolume(); doc.viewState.tool = .select }
+            else if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.cloudSelection = PointCloudVolume(); doc.viewState.tool = .select; if !doc.viewState.measure3D.isEmpty { doc.viewState.measure3D = [] } }
         case 51:  // Backspace
             if !eng.inputText.isEmpty { eng.inputText.removeLast() }
             else if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") }

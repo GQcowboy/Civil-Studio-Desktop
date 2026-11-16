@@ -33,9 +33,15 @@ extension ModelSCNView: SCNSceneRendererDelegate {
         let cz = simd_normalize(SIMD3<Double>(world.columns.2.x, world.columns.2.y, world.columns.2.z))
         // View = inverse of the camera's rotation (rows are the camera axes); translation is handled camera-relative.
         let view = simd_double4x4(columns: (SIMD4(cx.x, cy.x, cz.x, 0), SIMD4(cx.y, cy.y, cz.y, 0), SIMD4(cx.z, cy.z, cz.z, 0), SIMD4(0, 0, 0, 1)))
-        let proj = simd_double4x4(simd_float4x4(cam.projectionTransform(withViewportSize: CGSize(width: px.x, height: px.y))))
+        // SceneKit's own field of view, with the depth row written here: the view draws with a reversed depth
+        // buffer (1 at the near plane, 0 at the far one), and the points must land in it at the same depths
+        // as the CAD geometry they sit among.
+        var proj = simd_double4x4(simd_float4x4(cam.projectionTransform(withViewportSize: CGSize(width: px.x, height: px.y))))
+        let n = cam.zNear, f = max(cam.zFar, cam.zNear * 2)
+        proj[2][2] = n / (f - n); proj[3][2] = n * f / (f - n)
+        proj[2][3] = -1; proj[3][3] = 0
         let projFactor = Double(px.y) / 2 * proj[1][1]
-        let camera = PointCloudCamera(eye: eye, view: view, projection: proj, viewportPixels: px, projFactor: projFactor, isOrthographic: false,
+        let camera = PointCloudCamera(eye: eye, view: view, projection: proj, viewportPixels: px, projFactor: projFactor, isOrthographic: false, reversedDepth: true,
                                       toRender: { p in SIMD3(p.x - origin.x, (p.z - origin.z) * ex, -(p.y - origin.y)) },
                                       basis: simd_double3x3(columns: (SIMD3(1, 0, 0), SIMD3(0, 0, -1), SIMD3(0, ex, 0))))
         guard let cb = (r.commandQueue ?? renderer.queue).makeCommandBuffer() else { return }
@@ -95,13 +101,13 @@ extension ModelSCNView {
         renderer.scene = scene
         renderer.pointOfView = pointOfView
         renderer.delegate = self
-        renderer.usesReverseZ = false
+        renderer.usesReverseZ = true
         cloudLock.lock(); cloudViewportPixels = SIMD2(w, h); cloudLock.unlock()
         let rpd = MTLRenderPassDescriptor()
         rpd.colorAttachments[0].texture = color; rpd.colorAttachments[0].loadAction = .clear; rpd.colorAttachments[0].storeAction = .store
         let bg = (scene.background.contents as? NSColor)?.usingColorSpace(.deviceRGB) ?? NSColor.white
         rpd.colorAttachments[0].clearColor = MTLClearColor(red: Double(bg.redComponent), green: Double(bg.greenComponent), blue: Double(bg.blueComponent), alpha: 1)
-        rpd.depthAttachment.texture = depth; rpd.depthAttachment.loadAction = .clear; rpd.depthAttachment.storeAction = .dontCare; rpd.depthAttachment.clearDepth = 1
+        rpd.depthAttachment.texture = depth; rpd.depthAttachment.loadAction = .clear; rpd.depthAttachment.storeAction = .dontCare; rpd.depthAttachment.clearDepth = 0
         guard let cb = pcr.queue.makeCommandBuffer() else { return nil }
         renderer.render(atTime: 0, viewport: CGRect(x: 0, y: 0, width: w, height: h), commandBuffer: cb, passDescriptor: rpd)
         cb.commit()

@@ -31,6 +31,7 @@ struct ModelView3D: NSViewRepresentable {
         nsView.document = document
         nsView.rebuildIfNeeded()
         nsView.refreshCloudSelectionIfNeeded()
+        nsView.regionOverlay.needsDisplay = true
         if nsView.lastZoomRequest != viewState.zoomExtentsRequested {
             nsView.lastZoomRequest = viewState.zoomExtentsRequested
             nsView.frameAll()
@@ -57,26 +58,46 @@ final class ModelSCNView: SCNView {
     private var cloudCancellable: AnyCancellable?
     var lastZoomRequest = 0
     private var fingerprint = 0
-    private var origin = Point3D(x: 0, y: 0, z: 0)
-    private var extent: Double = 100
-    private let root = SCNNode()
-    private var cameraNode = SCNNode()
+    var origin = Point3D(x: 0, y: 0, z: 0)
+    var extent: Double = 100
+    /// The model's middle and reach in scene coordinates: what the clip planes hold and how far out the view goes.
+    var sceneCentre = SIMD3<Double>(0, 0, 0)
+    var sceneRadius: Double = 100
+    let root = SCNNode()
+    var cameraNode = SCNNode()
 
-    // Orbit camera (AutoCAD 3DORBIT / wheel conventions): the camera looks at
-    // `target` from `distance` away, turned by yaw (about the vertical) and
-    // pitch (above the horizon).
-    private var target = SCNVector3(0, 0, 0)
-    private(set) var distance: Double = 200
-    private var yaw = Double.pi / 4
-    private var pitch = 0.55
+    // The camera is an eye and the way it looks (OrbitCamera). Zoom, pan and orbit all work about the point
+    // of the model under the cursor, found fresh each time, so the view never turns or dollies about a
+    // target left somewhere out of sight.
+    var cam = OrbitCamera(target: SIMD3<Double>(0, 0, 0), distance: 200, yaw: .pi / 4, pitch: 0.55)
+    /// How far in front of the eye the thing last looked at is: what a pan, a zoom over empty space and the
+    /// sheet windows go by.
+    var focusDepth: Double = 200
+    var distance: Double { focusDepth }
     private var dragLast: CGPoint?
     private var downPoint: CGPoint?
     private var dragMoved = false
-    /// A point cloud region being drawn for a region prompt (window drag or polygon corners), shown by the overlay.
-    private let regionOverlay = RegionOverlayView()
+    /// What a drag holds on to: the point an orbit turns about, and the depth a pan moves at.
+    var dragAnchor: Anchor?
+    var dragDepth = 0.0
+    /// What the last drag held on to, for the headless log.
+    var lastDragAnchor: Anchor?
+    /// The point a run of wheel or pinch steps is zooming on, kept while the cursor stays put.
+    var zoomMemo: (at: CGPoint, time: TimeInterval, anchor: Anchor)?
+    var scrollPan: (time: TimeInterval, depth: Double)?
+    /// A point cloud region being drawn for a region prompt (window drag or polygon corners), and the snap
+    /// marker, rubber band, measurements and orbit pivot, all drawn by the overlay.
+    let regionOverlay = ModelOverlayView()
     private var regionPoints: [CGPoint] = []
     private var regionDragStart: CGPoint?
     private var cloudSelectionHash = 0
+    /// Where object snaps can land, built with the scene.
+    var snapCandidates: [SnapCandidate3D] = []
+    /// The point the next click gives a command (a snap, or the spot of the object under the cursor).
+    var hoverSnap: Snap3D?
+    var orbitPivot: SIMD3<Double>?
+    /// The ground is drawn see-through (there are pipes under it), so it hides nothing from a snap.
+    var groundIsTranslucent = false
 
     // MARK: Picking
     // What each scene node stands for, so a click selects the object. Solids,
@@ -90,8 +111,10 @@ final class ModelSCNView: SCNView {
         var node: SCNNode
         var vertices: [SCNVector3]
         var closed: Bool
+        /// A surface drawn see-through.
+        var translucent = false
     }
-    private var picks: [PickItem] = []
+    var picks: [PickItem] = []
     /// Original diffuse colours of restyled materials, to restore on deselect.
     private var baseColors: [ObjectIdentifier: Any] = [:]
     private var selectionFingerprint = 0
@@ -114,8 +137,6 @@ final class ModelSCNView: SCNView {
         s.rootNode.addChildNode(root)
         s.background.contents = ThemeStore.shared.canvas.profileBackground
         let camera = SCNCamera()
-        camera.zNear = 0.5
-        camera.zFar = 100_000
         camera.fieldOfView = 50
         cameraNode.camera = camera
         s.rootNode.addChildNode(cameraNode)
@@ -129,12 +150,15 @@ final class ModelSCNView: SCNView {
         autoenablesDefaultLighting = false
         antialiasingMode = .multisampling4X
         pointOfView = cameraNode
-        usesReverseZ = false
+        // A reversed depth buffer keeps its precision from a hand's breadth to the far side of the site, so
+        // a close-up neither clips what is near nor makes lines on the ground flicker far away.
+        usesReverseZ = true
         delegate = self
+        regionOverlay.model = self
         regionOverlay.frame = bounds
         regionOverlay.autoresizingMask = [.width, .height]
         addSubview(regionOverlay)
-        updateCamera()
+        applyCamera()
     }
 
     // MARK: Point cloud regions (POINTCLOUDSELECT in the 3D view)
@@ -142,8 +166,9 @@ final class ModelSCNView: SCNView {
     /// The pyramid from the eye through a screen polygon (view points, origin
     /// bottom-left), in drawing space: what the window or lasso sees.
     func regionVolume(screen pts: [CGPoint], subtract: Bool) -> PointCloudVolume {
-        let apex = unmap(cameraNode.position)
-        let base = pts.map { unmap(unprojectPoint(SCNVector3($0.x, $0.y, 1))) }
+        let apex = unmap(cam.eye)
+        let far = Double(cameraNode.camera?.zFar ?? 100_000)
+        let base = pts.map { unmap(cam.eye + rayDirection(at: $0) * far) }
         return PointCloudVolume.pyramid(apex: apex, base: base, near: 0, subtract: subtract)
     }
 
@@ -170,16 +195,50 @@ final class ModelSCNView: SCNView {
         needsDisplay = true
     }
 
-    /// The closest the camera gets to its target. Scene coordinates are
-    /// single-precision floats measured from the drawing's centre, so the
-    /// floor grows with the site (a thousandth of a unit on a small site,
-    /// a few hundredths on a 5 000-unit one) to keep the view from jittering.
-    var minimumDistance: Double { max(1e-3, extent * 1e-5) }
+    /// The closest the eye gets to what it is looking at: a thousandth of a drawing unit. Scene coordinates
+    /// are single-precision floats measured from `origin`, coarser the farther from it, so the limit grows
+    /// with that distance; but the origin follows the view (`rebaseIfNeeded`), so in practice a drawing of
+    /// any size, with strays miles from the site, zooms as tight as a small one.
+    var minimumDistance: Double {
+        let focus = cam.eye + cam.forward * focusDepth
+        return max(1e-3, max(simd_length(cam.eye), simd_length(focus)) * 1.2e-5)
+    }
+
+    /// Where the scene's origin has been moved to, to keep its numbers fine where the view is close (nil:
+    /// the middle of the drawing).
+    var originOverride: Point3D?
+    private var forceRebuild = false
+    /// The exaggeration the scene was last built with.
+    var builtExaggeration = 1.0
+    /// How many times the origin has followed the view, for the headless log.
+    var rebaseCount = 0
+
+    /// Single-precision coordinates a mile from the origin are good to a few thousandths of a unit; a
+    /// drawing in state plane coordinates with one stray object at 0,0 puts the site a million units from
+    /// the middle, where they are good to an eighth. When the view is close enough to something for that
+    /// to show (a quarter of a view point), the origin moves to what is being looked at and the scene is
+    /// built again around it. The camera does not move: it is kept in drawing coordinates across the build.
+    func rebaseIfNeeded() {
+        guard !isPlotting, fingerprint != 0, document != nil, bounds.height > 0 else { return }
+        let focus = cam.eye + cam.forward * focusDepth
+        let coarse = max(simd_length(cam.eye), simd_length(focus)) * 1.2e-7
+        guard coarse > OrbitCamera.unitsPerPoint(depth: focusDepth, tanHalfFov: tanHalfFov, viewHeight: Double(bounds.height)) * 0.25 else { return }
+        let at = unmap(focus)
+        let memo = zoomMemo.map { ($0, unmap($0.anchor.point)) }
+        originOverride = Point3D(x: at.x.rounded(), y: at.y.rounded(), z: at.z.rounded())
+        forceRebuild = true
+        rebuildIfNeeded()
+        if let (m, w) = memo { zoomMemo = (m.at, m.time, Anchor(point: vec(map(w, exaggeration: builtExaggeration)), what: m.anchor.what)) }
+        rebaseCount += 1
+    }
 
     /// Sets the view up for a sheet's 3D view: the scene built, everything
     /// framed, the camera turned to the view's angles, on white paper.
     func configureForPlot(yaw y: Double, pitch p: Double, camera window: SheetCamera? = nil) {
         isPlotting = true
+        // A window of the model is drawn with the scene's origin at what it looks at, so a close-up far from
+        // the middle of the drawing is as sharp on the sheet as on screen.
+        if let w = window { originOverride = w.target }
         rebuildIfNeeded()
         frameAll()
         scene?.background.contents = NSColor.white
@@ -191,44 +250,35 @@ final class ModelSCNView: SCNView {
             let d = SCNVector3(e.x - t.x, e.y - t.y, e.z - t.z)
             let len = Double(sqrt(d.x * d.x + d.y * d.y + d.z * d.z))
             if len > 1e-9 {
-                target = t
-                distance = len
-                yaw = atan2(Double(d.x), Double(d.z))
-                pitch = asin(max(-1, min(1, Double(d.y) / len)))
+                cam = OrbitCamera(target: vec(t), distance: len, yaw: atan2(Double(d.x), Double(d.z)), pitch: asin(max(-1, min(1, Double(d.y) / len))))
+                focusDepth = len
                 let aspect = bounds.height > 0 ? Double(bounds.width / bounds.height) : 1
                 cameraNode.camera?.fieldOfView = CGFloat(max(0.5, w.fieldOfView(fittingAspect: aspect)))
-                updateCamera()
+                applyCamera()
                 return
             }
         }
-        yaw = y
-        pitch = p
         // Fit the model's bounding sphere to the narrower field of view, so a tall or narrow frame crops nothing.
         let vfov = Double(cameraNode.camera?.fieldOfView ?? 50) * .pi / 180
         let aspect = bounds.height > 0 ? Double(bounds.width / bounds.height) : 1
         let hfov = 2 * atan(tan(vfov / 2) * aspect)
-        distance = max(extent, 10) * 0.78 / sin(min(vfov, hfov) / 2)
-        updateCamera()
+        focusDepth = max(extent, 10) * 0.78 / sin(min(vfov, hfov) / 2)
+        cam = OrbitCamera(target: sceneCentre, distance: focusDepth, yaw: y, pitch: p)
+        applyCamera()
     }
 
     /// The camera that sees a window of this view (view points, origin bottom-left): the eye where it is,
     /// aimed through the middle of the window, as far from its aim point as the view is from its own.
     func windowCamera(_ r: CGRect) -> SheetCamera? {
         guard r.width >= 3, r.height >= 3 else { return nil }
-        let eye = cameraNode.position
-        func ray(_ x: CGFloat, _ y: CGFloat) -> SCNVector3 {
-            let f = unprojectPoint(SCNVector3(x, y, 1))
-            let v = SCNVector3(f.x - eye.x, f.y - eye.y, f.z - eye.z)
-            let l = max(sqrt(v.x * v.x + v.y * v.y + v.z * v.z), 1e-9)
-            return SCNVector3(v.x / l, v.y / l, v.z / l)
-        }
-        func angle(_ a: SCNVector3, _ b: SCNVector3) -> Double { acos(max(-1, min(1, Double(a.x * b.x + a.y * b.y + a.z * b.z)))) }
+        let eye = cam.eye
+        func ray(_ x: CGFloat, _ y: CGFloat) -> SIMD3<Double> { rayDirection(at: CGPoint(x: x, y: y)) }
+        func angle(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double { acos(max(-1, min(1, simd_dot(a, b)))) }
         let c = ray(r.midX, r.midY)
         let vertical = angle(ray(r.midX, r.minY), ray(r.midX, r.maxY))
         let horizontal = angle(ray(r.minX, r.midY), ray(r.maxX, r.midY))
         guard vertical > 1e-6, horizontal > 1e-6 else { return nil }
-        let aim = SCNVector3(eye.x + c.x * CGFloat(distance), eye.y + c.y * CGFloat(distance), eye.z + c.z * CGFloat(distance))
-        return SheetCamera(eye: unmap(eye), target: unmap(aim), fieldOfView: vertical * 180 / .pi, aspect: tan(horizontal / 2) / tan(vertical / 2))
+        return SheetCamera(eye: unmap(eye), target: unmap(eye + c * focusDepth), fieldOfView: vertical * 180 / .pi, aspect: tan(horizontal / 2) / tan(vertical / 2))
     }
 
     /// Answers a 3D window prompt with a window of the view (also what a drag does).
@@ -242,36 +292,32 @@ final class ModelSCNView: SCNView {
         return false
     }
 
-    private func updateCamera() {
-        pitch = max(-Double.pi / 2 + 0.02, min(Double.pi / 2 - 0.02, pitch))
-        distance = max(minimumDistance, min(1e6, distance))
-        let dir = SCNVector3(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw))
-        cameraNode.position = SCNVector3(target.x + dir.x * CGFloat(distance), target.y + dir.y * CGFloat(distance), target.z + dir.z * CGFloat(distance))
-        cameraNode.look(at: target, up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
-        // Clip planes follow the dolly so a close-up never clips the object
-        // under the cursor and the rest of the site stays in view.
-        cameraNode.camera?.zNear = max(1e-6, distance / 1000)
-        cameraNode.camera?.zFar = max(1000, extent * 4, distance * 50)
-        // The on-screen view tells the sheets how it is turned, so "3D View to Sheet" matches what is shown.
-        if !isPlotting { document?.viewState.modelCamera = (yaw, pitch) }
-    }
-
     /// True for the offscreen view that draws a sheet's 3D view.
-    private var isPlotting = false
+    var isPlotting = false
 
     // MARK: Navigation
-    // Wheel zooms toward the point under the cursor (forward = in, 25 % per
-    // notch), middle-drag pans, Shift+middle-drag orbits; left-drag orbits and
-    // ⌥-drag pans for trackpads; a two-finger scroll pans (or zooms per the
-    // Trackpad Scroll preference, ⌘ flips it for one gesture); pinch zooms.
+    // Wheel and pinch zoom on the point under the cursor (forward = in, 25 % of the way per notch),
+    // middle-drag pans, Shift+middle-drag orbits; left-drag orbits and ⌥-drag pans for trackpads; a
+    // two-finger scroll pans (or zooms per the Trackpad Scroll preference, ⌘ flips it for one gesture).
+    // A pan keeps what was grabbed under the cursor; an orbit turns about the object that was grabbed, or
+    // about the middle of the view when the drag starts over empty space. The maths is in
+    // ModelView3D+Navigation.
 
     override func scrollWheel(with event: NSEvent) {
         let precise = event.hasPreciseScrollingDeltas
         let flip: CGFloat = event.isDirectionInvertedFromDevice ? -1 : 1
         var zooms = !precise || ThemeStore.shared.scrollWheel == .zoom
         if event.modifierFlags.contains(.command), precise { zooms.toggle() }
+        let at = convert(event.locationInWindow, from: nil)
         if !zooms {
-            pan(dx: event.scrollingDeltaX, dy: -event.scrollingDeltaY); return
+            // The depth of what is under the cursor when the gesture starts, so it moves with the fingers.
+            let now = event.timestamp
+            if event.phase == .began || scrollPan == nil || now - scrollPan!.time > 0.3 {
+                scrollPan = (now, max(cam.depth(of: anchor(at: at).point), minimumDistance))
+                focusDepth = scrollPan!.depth
+            }
+            scrollPan!.time = now
+            pan(dx: event.scrollingDeltaX, dy: -event.scrollingDeltaY, depth: scrollPan!.depth); return
         }
         let factor: Double
         if precise {
@@ -282,93 +328,17 @@ final class ModelSCNView: SCNView {
             factor = pow(1.25, max(-4, min(4, notches)))
         }
         guard factor != 1 else { return }
-        zoom(by: factor, at: convert(event.locationInWindow, from: nil))
+        zoom(by: factor, at: at, time: event.timestamp)
     }
 
     override func magnify(with event: NSEvent) {
-        zoom(by: Double(1 + event.magnification), at: convert(event.locationInWindow, from: nil))
+        zoom(by: Double(1 + event.magnification), at: convert(event.locationInWindow, from: nil), time: event.timestamp)
     }
 
-    /// Dolly toward (factor > 1) or away from whatever is under the cursor, so
-    /// the point under the cursor stays put as in AutoCAD. Points and lines
-    /// count as much as surfaces and solids (the pick registry finds them;
-    /// SceneKit's own hit test only sees triangles), and empty sky falls back
-    /// to the ground plane through the target, so a zoom always converges on
-    /// what the cursor is over, down to `minimumDistance`.
-    func zoom(by factor: Double, at p: CGPoint) {
-        let h = zoomAnchor(at: p)
-        if let h, factor != 1 {
-            let k = CGFloat(1 - 1 / factor)
-            target = SCNVector3(target.x + (h.x - target.x) * k, target.y + (h.y - target.y) * k, target.z + (h.z - target.z) * k)
-        }
-        distance /= factor
-        updateCamera()
-    }
-
-    /// What the last zoom dollied toward, for the headless log: "cloud point",
-    /// "object", "ground" or "none".
-    private(set) var lastZoomAnchor = "none"
-
-    /// Where the wheel dollies to: whichever is nearest the eye of the picked
-    /// CAD object under the cursor and an actual point of each visible point
-    /// cloud under it. A cloud's invisible extent box never counts (zooming
-    /// onto its face used to stall at the near side, then leap through the
-    /// cloud to the far face once the camera was inside). Empty sky falls back
-    /// to the ground plane through the target.
-    private func zoomAnchor(at p: CGPoint) -> SCNVector3? {
-        let eye = cameraNode.simdPosition
-        func depth(_ v: SCNVector3) -> Float { simd_length(SIMD3<Float>(Float(v.x), Float(v.y), Float(v.z)) - eye) }
-        var best: (SCNVector3, Float, String)?
-        func offer(_ v: SCNVector3, _ what: String) { let d = depth(v); if best == nil || d < best!.1 { best = (v, d, what) } }
-        if let (sel, w) = pick(at: p) {
-            if case .pointCloud = sel {} else { offer(w, "object") }
-        } else {
-            let hits = hitTest(p, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .ignoreHiddenNodes: true, .rootNode: root])
-            if let h = hits.first(where: { pickItem(for: $0.node)?.kind != .cloud }) { offer(h.worldCoordinates, "object") }
-        }
-        if let doc = document {
-            let hidden = doc.hiddenRefs
-            for (c, _) in doc.pointClouds.visible() where !hidden.contains(.pointCloud(c.id)) {
-                if let q = cloudPoint(under: p, cloud: c) { offer(q, "cloud point") }
-            }
-        }
-        if best == nil, let g = groundPoint(at: p) { best = (g, depth(g), "ground") }
-        lastZoomAnchor = best?.2 ?? "none"
-        return best?.0
-    }
-
-    /// The nearest visible point of a cloud within the pick aperture around
-    /// the cursor, in scene coordinates.
-    private func cloudPoint(under p: CGPoint, cloud c: PointCloud) -> SCNVector3? {
-        guard let doc = document else { return nil }
-        let near = unprojectPoint(SCNVector3(p.x, p.y, 0)), far = unprojectPoint(SCNVector3(p.x, p.y, 1))
-        var dir = SIMD3<Double>(Double(far.x - near.x), Double(far.y - near.y), Double(far.z - near.z))
-        guard simd_length(dir) > 0 else { return nil }
-        dir = simd_normalize(dir)
-        let eye = SIMD3<Double>(Double(cameraNode.position.x), Double(cameraNode.position.y), Double(cameraNode.position.z))
-        let fov = Double(cameraNode.camera?.fieldOfView ?? 50) * .pi / 180
-        let tanPerPixel = 2 * tan(fov / 2) / Double(max(bounds.height, 1))
-        let ex = doc.viewState.exaggeration3D, o = origin
-        guard let d = doc.pointClouds.nearestLoadedPoint(in: c, eye: eye, direction: dir, tanTolerance: Double(Self.pickTolerance) * tanPerPixel,
-                                                         toScene: { SIMD3($0.x - o.x, ($0.z - o.z) * ex, -($0.y - o.y)) }) else { return nil }
-        return map(d, exaggeration: ex)
-    }
-
-    private func pan(dx: CGFloat, dy: CGFloat) {
-        // Drawing units per pixel at the target's depth.
-        let fov = (cameraNode.camera?.fieldOfView ?? 50) * .pi / 180
-        let unitsPerPixel = 2 * distance * tan(Double(fov) / 2) / Double(max(bounds.height, 1))
-        let right = cameraNode.simdWorldRight, up = cameraNode.simdWorldUp
-        let move = right * Float(-Double(dx) * unitsPerPixel) + up * Float(-Double(dy) * unitsPerPixel)
-        target = SCNVector3(target.x + CGFloat(move.x), target.y + CGFloat(move.y), target.z + CGFloat(move.z))
-        updateCamera()
-    }
-
-    private func orbit(dx: CGFloat, dy: CGFloat) {
-        yaw -= Double(dx) * 0.008
-        pitch -= Double(dy) * 0.008   // drag down = look from higher up, as in Civil 3D / most CAD orbits
-        updateCamera()
-    }
+    /// What the last zoom dollied toward, for the headless log: "object", "cloud point", "nearby" (nothing
+    /// under the cursor, so the view heads for the nearest thing on screen), "open" (nothing in sight) or
+    /// "through" (up against something with nothing behind it: a small step through).
+    var lastZoomAnchor = "none"
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
@@ -383,9 +353,15 @@ final class ModelSCNView: SCNView {
         if wantsWindow { regionDragStart = p; regionOverlay.rect = CGRect(origin: p, size: .zero); return }
         dragLast = p; downPoint = p; dragMoved = false
     }
-    override func otherMouseDown(with event: NSEvent) { dragLast = convert(event.locationInWindow, from: nil) }
+    override func otherMouseDown(with event: NSEvent) {
+        // A double-click of the wheel shows everything, the view kept as it is turned (AutoCAD's zoom extents).
+        if event.clickCount == 2 { frameAll(resetAngles: false, selection: false); return }
+        let p = convert(event.locationInWindow, from: nil)
+        dragLast = p; downPoint = p; dragMoved = false
+    }
     override func mouseUp(with event: NSEvent) {
         dragLast = nil
+        endDrag()
         let p = convert(event.locationInWindow, from: nil)
         if let s = regionDragStart {
             regionDragStart = nil; regionOverlay.rect = nil
@@ -404,7 +380,7 @@ final class ModelSCNView: SCNView {
         }
         downPoint = nil
     }
-    override func otherMouseUp(with event: NSEvent) { dragLast = nil }
+    override func otherMouseUp(with event: NSEvent) { dragLast = nil; downPoint = nil; endDrag() }
 
     override func mouseDragged(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
@@ -412,10 +388,25 @@ final class ModelSCNView: SCNView {
             regionOverlay.rect = CGRect(x: min(s.x, p.x), y: min(s.y, p.y), width: abs(p.x - s.x), height: abs(p.y - s.y))
             return
         }
-        defer { dragLast = p }
-        guard let last = dragLast else { return }
-        if let d = downPoint, hypot(p.x - d.x, p.y - d.y) >= 3 { dragMoved = true }
-        if event.modifierFlags.contains(.option) { pan(dx: p.x - last.x, dy: p.y - last.y) } else { orbit(dx: p.x - last.x, dy: p.y - last.y) }
+        drag(to: p, orbits: !event.modifierFlags.contains(.option))
+    }
+
+    /// One step of a drag: an orbit about, or a pan holding, what was under the cursor where the drag began.
+    /// Nothing moves until the cursor has gone three points, so a click stays a click.
+    func drag(to p: CGPoint, orbits: Bool) {
+        guard let last = dragLast, let down = downPoint else { return }
+        if !dragMoved {
+            guard hypot(p.x - down.x, p.y - down.y) >= 3 else { return }
+            dragMoved = true
+            beginDrag(at: down, orbit: orbits)
+        }
+        dragLast = p
+        if orbits, let a = dragAnchor {
+            if orbitPivot == nil { orbitPivot = a.point }
+            orbit(dx: p.x - last.x, dy: p.y - last.y, about: a.point)
+        } else {
+            pan(dx: p.x - last.x, dy: p.y - last.y, depth: dragDepth)
+        }
     }
 
     /// Right-click: Return for a running command, else the object context menu.
@@ -466,8 +457,8 @@ final class ModelSCNView: SCNView {
     }
 
     @objc private func menuRun(_ sender: NSMenuItem) { if let n = sender.representedObject as? String { document?.engine.run(n) } }
-    @objc private func menuZoomSelection() { frameAll() }
-    @objc private func menuZoomExtents() { document?.viewState.selectedRefs = []; document?.viewState.selection = nil; frameAll() }
+    @objc private func menuZoomSelection() { frameAll(resetAngles: false, selection: true) }
+    @objc private func menuZoomExtents() { frameAll(selection: false) }
     @objc private func menuDeselect() { document?.viewState.selectedRefs = []; document?.viewState.selection = nil }
     @objc private func menuProperties() { document?.viewState.showInspector = true }
 
@@ -492,7 +483,8 @@ final class ModelSCNView: SCNView {
         switch event.keyCode {
         case 36, 76: eng.enter()
         case 53:
-            if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.cloudSelection = PointCloudVolume() }
+            if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.cloudSelection = PointCloudVolume(); if !doc.viewState.measure3D.isEmpty { doc.viewState.measure3D = [] } }
+            clearHover()
         case 51:
             if !eng.inputText.isEmpty { eng.inputText.removeLast() } else if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") } else if !eng.isActive, !doc.viewState.cloudSelection.isEmpty { eng.run("POINTCLOUDDELETEPOINTS") }
         case 117:
@@ -507,67 +499,67 @@ final class ModelSCNView: SCNView {
 
     override func otherMouseDragged(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        defer { dragLast = p }
-        guard let last = dragLast else { return }
-        if event.modifierFlags.contains(.shift) { orbit(dx: p.x - last.x, dy: p.y - last.y) } else { pan(dx: p.x - last.x, dy: p.y - last.y) }
+        drag(to: p, orbits: event.modifierFlags.contains(.shift))
     }
 
     override var acceptsFirstResponder: Bool { true }
 
+    // The cursor is followed only to show the object snap while a command asks for a point.
+    private var moveTracking: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = moveTracking { removeTrackingArea(t) }
+        let t = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(t); moveTracking = t
+    }
+    override func mouseMoved(with event: NSEvent) { hover(at: convert(event.locationInWindow, from: nil)) }
+    override func mouseExited(with event: NSEvent) { clearHover() }
+
     // MARK: Coordinate mapping (drawing E,N,Z → SceneKit x, y(up), z)
 
-    private func map(_ p: Point3D, exaggeration: Double) -> SCNVector3 {
+    func map(_ p: Point3D, exaggeration: Double) -> SCNVector3 {
         SCNVector3(CGFloat(p.x - origin.x), CGFloat((p.z - origin.z) * exaggeration), CGFloat(-(p.y - origin.y)))
     }
 
     /// Where a drawing point lands in the view (points, origin bottom-left);
     /// nil when it is behind the camera.
     func screenPoint(of p: Point3D) -> CGPoint? {
-        let v = projectPoint(map(p, exaggeration: document?.viewState.exaggeration3D ?? 1))
-        guard v.z > 0, v.z < 1 else { return nil }
-        return CGPoint(x: v.x, y: v.y)
+        guard let q = projector.project(vec(map(p, exaggeration: document?.viewState.exaggeration3D ?? 1)), near: Double(cameraNode.camera?.zNear ?? 1e-3)) else { return nil }
+        return CGPoint(x: q.x, y: q.y)
     }
 
     /// Scene coordinates back to drawing E, N, Z.
-    private func unmap(_ v: SCNVector3) -> Point3D {
-        let ex = max(document?.viewState.exaggeration3D ?? 1, 1e-9)
-        return Point3D(x: Double(v.x) + origin.x, y: -Double(v.z) + origin.y, z: Double(v.y) / ex + origin.z)
+    func unmap(_ v: SCNVector3) -> Point3D { unmap(vec(v)) }
+    func unmap(_ v: SIMD3<Double>) -> Point3D {
+        let ex = max(builtExaggeration, 1e-9)
+        return Point3D(x: v.x + origin.x, y: -v.z + origin.y, z: v.y / ex + origin.z)
     }
 
-    /// Frames the selected pipe network, run or structure when one is selected
-    /// (they sit under the ground), else the whole model.
-    func frameAll() {
-        var d = max(extent, 10)
-        target = SCNVector3(0, 0, 0)
-        if let doc = document, let sel = doc.viewState.selection {
-            let p = doc.project
-            var b: Bounds2D? = nil
-            var zs: [Double] = []
-            switch sel {
-            case .pipeNetwork(let id):
-                if let n = p.pipeNetwork(id: id) { b = n.bounds; zs = n.runs.flatMap { $0.points.map(\.z) } + n.structures.map(\.rimElevation) }
-            case .pipe(let nid, let rid):
-                if let r = p.pipeNetwork(id: nid)?.run(id: rid) { b = r.bounds; zs = r.points.map(\.z) }
-            case .structure(let nid, let sid):
-                if let n = p.pipeNetwork(id: nid), let st = n.structure(id: sid) { b = Bounds2D(points: [st.location])?.expanded(by: 8); zs = [st.rimElevation, n.sumpElevation(of: st, catalog: p.structureCatalog)] }
-            default: break
-            }
-            if let b, !zs.isEmpty {
-                let ex = doc.viewState.exaggeration3D
-                let zmid = (zs.min()! + zs.max()!) / 2
-                let c = map(Point3D(x: b.center.x, y: b.center.y, z: zmid), exaggeration: ex)
-                target = c
-                d = max(b.width, b.height, (zs.max()! - zs.min()!) * ex, 10)
-            }
+    /// Frames the whole model, or what is selected. Left to itself (the Zoom Extents button) it frames the
+    /// pipe network, run or structure picked in the Prospector when one is (they sit under the ground, so
+    /// this is how to get to them), else everything. Zoom Extents turns the view back to its starting
+    /// angles; Zoom to Selection and a double-click of the wheel keep the view as it is turned.
+    func frameAll(resetAngles: Bool = true, selection: Bool? = nil) {
+        let yaw = resetAngles ? Double.pi / 4 : cam.yaw, pitch = resetAngles ? 0.55 : cam.pitch
+        let sphere = selection == false ? nil : selectionSphere(networkOnly: selection == nil)
+        // Showing everything again puts the origin back in the middle of the drawing.
+        if sphere == nil, originOverride != nil, !isPlotting { originOverride = nil; forceRebuild = true; rebuildIfNeeded() }
+        if let (c, r) = sphere {
+            // The sphere around what is selected, with a little room.
+            cam = OrbitCamera(eye: c, yaw: yaw, pitch: pitch)
+            cam.frame(centre: c, radius: r * 1.08, tanHalfFov: tanHalfFov, aspect: viewAspect)
+            focusDepth = cam.depth(of: c)
+        } else {
+            // Back off until the full extent fits the narrower field of view.
+            let vfov = (cameraNode.camera?.fieldOfView ?? 50) * .pi / 180
+            let aspect = bounds.height > 0 ? Double(bounds.width / bounds.height) : 1
+            let hfov = 2 * atan(tan(Double(vfov) / 2) * aspect)
+            focusDepth = max(extent, 10) * 0.6 / tan(min(Double(vfov), hfov) / 2)
+            cam = OrbitCamera(target: sceneCentre, distance: focusDepth, yaw: yaw, pitch: pitch)
         }
-        // Back off until the full extent fits the narrower field of view.
-        let vfov = (cameraNode.camera?.fieldOfView ?? 50) * .pi / 180
-        let aspect = bounds.height > 0 ? Double(bounds.width / bounds.height) : 1
-        let hfov = 2 * atan(tan(Double(vfov) / 2) * aspect)
-        distance = d * 0.6 / tan(min(Double(vfov), hfov) / 2)
-        yaw = Double.pi / 4
-        pitch = 0.55
-        updateCamera()
+        zoomMemo = nil
+        applyCamera()
+        rebaseIfNeeded()
     }
 
     override func layout() {
@@ -596,14 +588,19 @@ final class ModelSCNView: SCNView {
         let fp = h.finalize()
         var sh = Hasher(); sh.combine(vs.selectedRefs); sh.combine(vs.selection)
         let sfp = sh.finalize()
-        guard fp != fingerprint else {
+        guard fp != fingerprint || forceRebuild else {
             if sfp != selectionFingerprint { selectionFingerprint = sfp; applyHighlights() }
             return
         }
+        forceRebuild = false
         let firstBuild = fingerprint == 0
+        // The eye in drawing coordinates, to put back once the scene has its (possibly new) origin and
+        // exaggeration: an edit that moves the drawing's middle must not move the view.
+        let keepEye = firstBuild ? nil : unmap(cam.eye)
         fingerprint = fp
         selectionFingerprint = sfp
         picks.removeAll(); baseColors.removeAll(); pointHighlight = nil
+        snapCandidates.removeAll(); clearHover(); zoomMemo = nil
         root.childNodes.forEach { $0.removeFromParentNode() }
         scene?.background.contents = ThemeStore.shared.canvas.profileBackground
         let project = doc.project
@@ -613,10 +610,17 @@ final class ModelSCNView: SCNView {
         for c in project.pointClouds where !c.isUnloaded && project.isLayerVisible(c.layer) { let r = c.elevationRange(drawingUnit: project.linearUnit); zs.append(r.lowerBound); zs.append(r.upperBound) }
         if zs.isEmpty { zs = project.points.map(\.location.z) }
         let zmid = zs.isEmpty ? 0 : (zs.min()! + zs.max()!) / 2
-        origin = Point3D(x: b.center.x, y: b.center.y, z: zmid)
+        origin = originOverride ?? Point3D(x: b.center.x, y: b.center.y, z: zmid)
         extent = max(b.width, b.height)
         let ex = vs.exaggeration3D
+        builtExaggeration = ex
+        sceneCentre = vec(map(Point3D(x: b.center.x, y: b.center.y, z: zmid), exaggeration: ex))
         let zlo = zs.min() ?? 0, zhi = zs.max() ?? 1
+        // Everything drawn sits inside this sphere about the origin: pipes and sumps reach below the lowest
+        // surface, so the height gets room to spare.
+        let tall = ((zhi - zlo) * ex + 100) / 2
+        sceneRadius = (b.width * b.width / 4 + b.height * b.height / 4 + tall * tall).squareRoot() * 1.1 + 10
+        groundIsTranslucent = vs.showPipeNetworks && project.pipeNetworks.contains { !project.isHidden($0.id) && (!$0.runs.isEmpty || !$0.structures.isEmpty) }
         let hiddenRefs = doc.hiddenRefs
         let clouds = doc.pointClouds.visible().filter { !hiddenRefs.contains(.pointCloud($0.0.id)) }
         let share = PointCloudSettings.budget / max(clouds.count, 1)
@@ -643,19 +647,19 @@ final class ModelSCNView: SCNView {
         // Ground reference grid at the lowest elevation.
         root.addChildNode(gridNode(bounds: b, z: zlo, exaggeration: ex))
         applyHighlights()
-        if firstBuild { frameAll() }
+        if firstBuild { frameAll() } else if let keepEye { cam.eye = vec(map(keepEye, exaggeration: ex)); applyCamera() }
     }
 
     // MARK: Picking and selection
 
     /// Registers a node as a selectable object; `vertices` (scene coordinates)
     /// are what lines and points are picked by.
-    private func register(_ node: SCNNode, _ target: Selection, _ kind: PickItem.Kind, vertices: [SCNVector3] = [], closed: Bool = false) {
+    private func register(_ node: SCNNode, _ target: Selection, _ kind: PickItem.Kind, vertices: [SCNVector3] = [], closed: Bool = false, translucent: Bool = false) {
         node.name = "pick:\(picks.count)"
-        picks.append(PickItem(target: target, kind: kind, node: node, vertices: vertices, closed: closed))
+        picks.append(PickItem(target: target, kind: kind, node: node, vertices: vertices, closed: closed, translucent: translucent))
     }
 
-    private func pickItem(for node: SCNNode) -> PickItem? {
+    func pickItem(for node: SCNNode) -> PickItem? {
         var n: SCNNode? = node
         while let cur = n {
             if let name = cur.name, name.hasPrefix("pick:"), let i = Int(name.dropFirst(5)), i < picks.count { return picks[i] }
@@ -664,67 +668,97 @@ final class ModelSCNView: SCNView {
         return nil
     }
 
+    /// What a pick found: the object, the scene point on it, and how far from the eye that is.
+    struct PickHit {
+        var target: Selection
+        var point: SIMD3<Double>
+        var kind: PickItem.Kind
+        var translucent: Bool
+        var distance: Double
+    }
+
     /// The object under a view point and the scene point hit: solids
     /// (pipes, structures) first, then lines and points within the aperture,
     /// then surfaces, then point clouds — lines draped on the ground win over
     /// the ground, as a CAD pick would.
-    func pick(at p: CGPoint) -> (Selection, SCNVector3)? {
+    func pick(at p: CGPoint) -> (Selection, SCNVector3)? { pickDetail(at: p).map { ($0.target, scn($0.point)) } }
+
+    /// The same with the detail a zoom or a snap needs. `beyond` leaves out whatever is nearer the eye than
+    /// that, which is how a zoom gets past something the eye is already up against. The ray is cast from
+    /// the eye itself, not from the near clip plane, and lines are projected here rather than by SceneKit,
+    /// so nothing is missed for being close.
+    func pickDetail(at p: CGPoint, beyond: Double = 0) -> PickHit? {
         let hidden = document?.hiddenRefs ?? []
         func isHidden(_ s: Selection) -> Bool { EntityRef(s).map { hidden.contains($0) } ?? false }
-        var solid: (Selection, SCNVector3)?, surface: (Selection, SCNVector3)?, cloud: (Selection, SCNVector3)?
-        let hits = hitTest(p, options: [.searchMode: SCNHitTestSearchMode.all.rawValue, .ignoreHiddenNodes: true, .rootNode: root, .boundingBoxOnly: false])
-        for h in hits {
+        var solid: PickHit?, surface: PickHit?, cloud: PickHit?
+        let eye = cam.eye
+        for h in rayHits(rayDirection(at: p)) {
             guard let item = pickItem(for: h.node), !isHidden(item.target) else { continue }
+            let w = vec(h.worldCoordinates), dist = simd_length(w - eye)
+            guard dist > beyond else { continue }
+            let hit = PickHit(target: item.target, point: w, kind: item.kind, translucent: item.translucent, distance: dist)
             switch item.kind {
-            case .solid: if solid == nil { solid = (item.target, h.worldCoordinates) }
-            case .surface: if surface == nil { surface = (item.target, h.worldCoordinates) }
-            case .cloud: if cloud == nil { cloud = (item.target, h.worldCoordinates) }
+            case .solid: if solid == nil { solid = hit }
+            case .surface: if surface == nil { surface = hit }
+            case .cloud: if cloud == nil { cloud = hit }
             default: break
             }
         }
         // Lines and points in screen space.
-        let tol = Self.pickTolerance
-        var bestLine: (Selection, SCNVector3, CGFloat)?
+        let proj = projector
+        let tol = Double(Self.pickTolerance), px = Double(p.x), py = Double(p.y)
+        let near = max(Double(cameraNode.camera?.zNear ?? 1e-3), 1e-9)
+        let forward = cam.forward
+        var best: (hit: PickHit, off: Double)?
         for item in picks where (item.kind == .line || item.kind == .point) && !isHidden(item.target) {
-            let proj = item.vertices.map { projectPoint($0) }
             if item.kind == .point {
-                guard let q = proj.first, q.z > 0, q.z < 1 else { continue }
-                let d = hypot(q.x - p.x, q.y - p.y)
-                if d <= tol, bestLine == nil || d < bestLine!.2 { bestLine = (item.target, item.vertices[0], d) }
+                guard let v = item.vertices.first.map(vec), let q = proj.project(v, near: near) else { continue }
+                let d = hypot(q.x - px, q.y - py)
+                guard d <= tol, best == nil || d < best!.off else { continue }
+                let dist = simd_length(v - eye)
+                if dist > beyond { best = (PickHit(target: item.target, point: v, kind: .point, translucent: false, distance: dist), d) }
                 continue
             }
-            guard proj.count >= 2 else { continue }
-            let n = proj.count
-            for i in 0..<(item.closed ? n : n - 1) {
-                let a = proj[i], b = proj[(i + 1) % n]
-                guard a.z > 0, a.z < 1, b.z > 0, b.z < 1 else { continue }
-                let dx = b.x - a.x, dy = b.y - a.y
+            let n = item.vertices.count
+            guard n >= 2 else { continue }
+            var a3 = vec(item.vertices[0]), da = simd_dot(a3 - eye, forward)
+            for i in 1...(item.closed ? n : n - 1) {
+                let b3 = vec(item.vertices[i % n]), db = simd_dot(b3 - eye, forward)
+                defer { a3 = b3; da = db }
+                guard da > near || db > near else { continue }
+                // A segment that runs behind the eye is cut at the near plane first.
+                var u = a3, w = b3
+                if da <= near { u = a3 + (b3 - a3) * ((near * 1.0001 - da) / (db - da)) } else if db <= near { w = a3 + (b3 - a3) * ((near * 1.0001 - da) / (db - da)) }
+                guard let qa = proj.project(u, near: near * 0.5), let qb = proj.project(w, near: near * 0.5) else { continue }
+                guard min(qa.x, qb.x) - tol <= px, max(qa.x, qb.x) + tol >= px, min(qa.y, qb.y) - tol <= py, max(qa.y, qb.y) + tol >= py else { continue }
+                let dx = qb.x - qa.x, dy = qb.y - qa.y
                 let len2 = dx * dx + dy * dy
-                let t = len2 > 1e-9 ? max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0
-                let d = hypot(a.x + dx * t - p.x, a.y + dy * t - p.y)
-                if d <= tol, bestLine == nil || d < bestLine!.2 {
-                    let va = item.vertices[i], vb = item.vertices[(i + 1) % n]
-                    bestLine = (item.target, SCNVector3(va.x + (vb.x - va.x) * t, va.y + (vb.y - va.y) * t, va.z + (vb.z - va.z) * t), d)
-                }
+                let t = len2 > 1e-9 ? max(0, min(1, ((px - qa.x) * dx + (py - qa.y) * dy) / len2)) : 0
+                let d = hypot(qa.x + dx * t - px, qa.y + dy * t - py)
+                guard d <= tol, best == nil || d < best!.off else { continue }
+                // Halfway along the line on screen is not halfway along it in space: the far half looks shorter.
+                let s = (t / qb.depth) / ((1 - t) / qa.depth + t / qb.depth)
+                let at = u + (w - u) * s, dist = simd_length(at - eye)
+                if dist > beyond { best = (PickHit(target: item.target, point: at, kind: .line, translucent: false, distance: dist), d) }
             }
         }
         // A solid exactly under the cursor wins unless a line or point is right there too.
-        if let s = solid, bestLine == nil || bestLine!.2 > 1.5 { return s }
-        if let l = bestLine { return (l.0, l.1) }
+        if let s = solid, best == nil || best!.off > 1.5 { return s }
+        if let l = best { return l.hit }
         if let s = surface { return s }
         if let c = cloud { return c }
         return nil
     }
 
-    /// Where a click lands on the horizontal plane through the orbit target
-    /// (for point prompts over empty space).
-    private func groundPoint(at p: CGPoint) -> SCNVector3? {
-        let near = unprojectPoint(SCNVector3(p.x, p.y, 0)), far = unprojectPoint(SCNVector3(p.x, p.y, 1))
-        let dy = far.y - near.y
-        guard abs(dy) > 1e-9 else { return nil }
-        let t = (target.y - near.y) / dy
-        guard t >= 0 else { return nil }
-        return SCNVector3(near.x + (far.x - near.x) * t, target.y, near.z + (far.z - near.z) * t)
+    /// Where a view ray meets the level plane through what is being looked at (for point prompts over
+    /// empty space).
+    func groundPoint(at p: CGPoint) -> SIMD3<Double>? {
+        let dir = rayDirection(at: p)
+        let y = (cam.eye + cam.forward * focusDepth).y
+        guard abs(dir.y) > 1e-9 else { return nil }
+        let t = (y - cam.eye.y) / dir.y
+        guard t > 0, t < maximumRange * 4 else { return nil }
+        return cam.eye + dir * t
     }
 
     /// A click: feeds the running command's prompt (object selection, pick or
@@ -735,14 +769,21 @@ final class ModelSCNView: SCNView {
         guard let doc = document else { return "" }
         let vs = doc.viewState
         let eng = doc.engine
-        let hit = pick(at: p)
         if let pr = eng.currentPrompt {
             switch pr.kind {
             case .point, .distance, .angle:
-                guard let v = hit?.1 ?? groundPoint(at: p) else { return "no point" }
-                let w = unmap(v)
-                eng.clickPoint(Point2D(x: w.x, y: w.y))
-                return String(format: "point %.3f,%.3f", w.x, w.y)
+                // The object snap under the cursor, else the spot of the object there, with its elevation.
+                guard let s = pointForPrompt(at: p) else { return "no point" }
+                let w = s.world
+                eng.clickPoint(w.plan, elevation: w.z)
+                clearHover()
+                return String(format: "point %.3f,%.3f,%.3f (%@)", w.x, w.y, w.z, s.label)
+            default: break
+            }
+        }
+        let hit = pick(at: p)
+        if let pr = eng.currentPrompt {
+            switch pr.kind {
             case .pick, .selection:
                 let ref = hit.flatMap { EntityRef($0.0) }
                 let w = hit.map { unmap($0.1) }.map { Point2D(x: $0.x, y: $0.y) } ?? .zero
@@ -863,11 +904,28 @@ final class ModelSCNView: SCNView {
             pick(n, target, .line, vertices: pts.map { map($0, exaggeration: ex) }, closed: closed)
             return n
         }
+        // Where object snaps land: each at the true place of the thing (lines are drawn a touch above the
+        // ground so they show; a snap gives the ground's own elevation).
+        func snap(_ w: Point3D, _ mode: SnapCandidate3D.Mode, _ label: String, weight: Float = 0) {
+            let v = map(w, exaggeration: ex)
+            snapCandidates.append(SnapCandidate3D(scene: SIMD3<Float>(Float(v.x), Float(v.y), Float(v.z)), world: w, mode: mode, label: label, weight: weight))
+        }
+        func snapPath(_ pts: [Point3D], closed: Bool, label: String, midpoints: Bool = true) {
+            for q in pts { snap(q, .endpoint, label) }
+            guard midpoints, pts.count >= 2 else { return }
+            for i in 1..<(closed ? pts.count + 1 : pts.count) {
+                let a = pts[i - 1], b = pts[i % pts.count]
+                snap(Point3D(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2), .midpoint, label, weight: 0.3)
+            }
+        }
+        let seeThrough = vs.showPipeNetworks && project.pipeNetworks.contains { !project.isHidden($0.id) && (!$0.runs.isEmpty || !$0.structures.isEmpty) }
         for s in project.surfaces where !project.isHidden(s.id) {
             // Ground goes see-through when there are pipes to look at underneath.
-            let n = surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: nil, translucent: vs.showPipeNetworks && project.pipeNetworks.contains { !project.isHidden($0.id) && (!$0.runs.isEmpty || !$0.structures.isEmpty) })
-            pick(n, .surface(s.id), .surface)
+            let n = surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: nil, translucent: seeThrough)
+            register(n, reference ?? .surface(s.id), .surface, translucent: seeThrough)
             parent.addChildNode(n)
+            // The corners of the triangles, after everything else: a vertex of a line on the ground wins.
+            if s.vertices.count <= 250_000 { for v in s.vertices { snap(v, .endpoint, "Surface vertex", weight: 0.45) } }
         }
         if !isReference {
             // Corridor and grading surfaces pick as their corridor / grading group.
@@ -895,6 +953,11 @@ final class ModelSCNView: SCNView {
                 let (r, g, b) = ACIPalette.rgb(project.effectiveColor(of: e))
                 let color = NSColor(calibratedRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: 1)
                 let pts = e.polylinePoints(chordTolerance: 0.1)
+                func at(_ q: Point2D) -> Point3D { Point3D(x: q.x, y: q.y, z: e.elevation) }
+                if case .point(let q) = e.geometry { snap(at(q), .node, "Node") }
+                for q in e.endpoints { snap(at(q), .endpoint, "Endpoint") }
+                for q in e.midpoints { snap(at(q), .midpoint, "Midpoint", weight: 0.3) }
+                for q in e.centers { snap(at(q), .center, "Center", weight: 0.3) }
                 guard pts.count >= 2 else { continue }
                 parent.addChildNode(line(pts.map { Point3D(x: $0.x, y: $0.y, z: e.elevation) }, color: color, closed: e.isClosed && pts.count > 2, target: .entity(top.id)))
             }
@@ -913,12 +976,16 @@ final class ModelSCNView: SCNView {
                 }
                 s += step
             }
+            for q in [pts.first, pts.last].compactMap({ $0 }) { snap(Point3D(x: q.x, y: q.y, z: q.z - 0.1), .endpoint, "Alignment end") }
             parent.addChildNode(line(pts, color: NSColor(calibratedRed: 0.95, green: 0.3, blue: 0.25, alpha: 1), closed: false, target: .alignment(a.id)))
         }
         if vs.showCorridors, !isReference {
             for c in project.corridors where !project.isHidden(c.id) {
                 let m = doc.cache.corridorModel(for: c, project: project)
-                for fl in m.featureLines { parent.addChildNode(line(fl.points.map { Point3D(x: $0.x, y: $0.y, z: $0.z + 0.05) }, color: CodeColors.color(for: fl.code), closed: false, target: .corridor(c.id))) }
+                for fl in m.featureLines {
+                    parent.addChildNode(line(fl.points.map { Point3D(x: $0.x, y: $0.y, z: $0.z + 0.05) }, color: CodeColors.color(for: fl.code), closed: false, target: .corridor(c.id)))
+                    snapPath(fl.points, closed: false, label: "Corridor \(fl.code)", midpoints: false)
+                }
             }
         }
         if vs.showParcels {
@@ -926,6 +993,7 @@ final class ModelSCNView: SCNView {
                 for p in site.parcels where p.vertices.count >= 2 {
                     let pts = p.vertices.map { v in Point3D(x: v.x, y: v.y, z: (doc.elevation(at: v)?.0 ?? zmid) + 0.3) }
                     parent.addChildNode(line(pts, color: NSColor(calibratedRed: 0.95, green: 0.85, blue: 0.5, alpha: 1), closed: p.vertices.count >= 3, target: .parcel(site: site.id, parcel: p.id)))
+                    snapPath(pts.map { Point3D(x: $0.x, y: $0.y, z: $0.z - 0.3) }, closed: p.vertices.count >= 3, label: "Parcel corner")
                 }
             }
         }
@@ -933,23 +1001,52 @@ final class ModelSCNView: SCNView {
             for site in project.sites {
                 for fl in site.featureLines where fl.points.count >= 2 && !hidden.contains(.featureLine(site: site.id, line: fl.id)) {
                     parent.addChildNode(line(fl.points, color: NSColor(calibratedRed: 0.3, green: 0.9, blue: 0.5, alpha: 1), closed: fl.closed, target: .featureLine(site: site.id, line: fl.id)))
+                    snapPath(fl.points, closed: fl.closed, label: "Feature line")
                 }
                 for g in (isReference ? [] : site.gradingGroups) {
                     let m = doc.cache.gradingModel(for: g, site: site, project: project)
                     for gm in m.gradings where gm.daylight.count >= 2 {
                         parent.addChildNode(line(gm.daylight, color: .systemCyan, closed: gm.closed, target: .gradingGroup(site: site.id, group: g.id)))
+                        snapPath(gm.daylight, closed: gm.closed, label: "Daylight", midpoints: false)
                     }
                 }
             }
         }
         if vs.showPipeNetworks {
-            for n in project.pipeNetworks where !project.isHidden(n.id) { parent.addChildNode(networkNode(n, exaggeration: ex, project: project, reference: reference, hidden: hidden)) }
+            for n in project.pipeNetworks where !project.isHidden(n.id) {
+                parent.addChildNode(networkNode(n, exaggeration: ex, project: project, reference: reference, hidden: hidden))
+                // Pipes snap at each vertex to the invert, the middle and the outside top and bottom (cover and
+                // clearance are measured from those); structures at the rim and the sump.
+                for r in n.runs where r.points.count >= 2 && !hidden.contains(.pipeRun(network: n.id, run: r.id)) {
+                    guard let t = project.pipeCatalog.type(id: r.pipeTypeID) else { continue }
+                    let centre = t.insideRise / 2, half = t.outerHeight / 2
+                    for v in r.points {
+                        snap(v, .endpoint, "Pipe invert")
+                        snap(Point3D(x: v.x, y: v.y, z: v.z + centre + half), .endpoint, "Top of pipe", weight: 0.05)
+                        snap(Point3D(x: v.x, y: v.y, z: v.z + centre), .endpoint, "Pipe centre", weight: 0.1)
+                        snap(Point3D(x: v.x, y: v.y, z: v.z + centre - half), .endpoint, "Bottom of pipe", weight: 0.15)
+                    }
+                    for i in 1..<r.points.count {
+                        let a = r.points[i - 1], b = r.points[i]
+                        let m = Point3D(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2)
+                        snap(Point3D(x: m.x, y: m.y, z: m.z + centre + half), .midpoint, "Top of pipe, middle", weight: 0.3)
+                        snap(m, .midpoint, "Pipe invert, middle", weight: 0.35)
+                    }
+                }
+                for st in n.structures where !hidden.contains(.structure(network: n.id, structure: st.id)) {
+                    snap(Point3D(x: st.location.x, y: st.location.y, z: st.rimElevation), .node, "Rim")
+                    snap(Point3D(x: st.location.x, y: st.location.y, z: n.sumpElevation(of: st, catalog: project.structureCatalog)), .node, "Sump")
+                }
+            }
         }
         if vs.showPoints, !project.points.isEmpty, project.points.count <= 50_000 {
             let shown = project.points.filter { !hidden.contains(.cogoPoint($0.id)) }
             parent.addChildNode(pointsNode(shown.map(\.location), exaggeration: ex))
             // One pick item per point, so a click selects the point itself.
-            for pt in shown { picks.append(PickItem(target: reference ?? .point(pt.id), kind: .point, node: parent, vertices: [map(pt.location, exaggeration: ex)], closed: false)) }
+            for pt in shown {
+                picks.append(PickItem(target: reference ?? .point(pt.id), kind: .point, node: parent, vertices: [map(pt.location, exaggeration: ex)], closed: false))
+                snap(pt.location, .node, "Point")
+            }
         }
     }
 
@@ -1172,24 +1269,5 @@ final class ModelSCNView: SCNView {
             }
         }
         return node
-    }
-}
-
-/// The window or polygon being drawn for a region prompt over the 3D view
-/// (orange, like the plan view's); clicks pass through to the view.
-final class RegionOverlayView: NSView {
-    var rect: CGRect? { didSet { needsDisplay = true } }
-    var points: [CGPoint] = [] { didSet { needsDisplay = true } }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.setStrokeColor(NSColor.systemOrange.cgColor); ctx.setFillColor(NSColor.systemOrange.withAlphaComponent(0.12).cgColor); ctx.setLineWidth(1.5)
-        ctx.setLineDash(phase: 0, lengths: [5, 3])
-        if let r = rect { ctx.fill(r); ctx.stroke(r) }
-        if points.count >= 2 {
-            ctx.move(to: points[0]); for q in points.dropFirst() { ctx.addLine(to: q) }
-            if points.count > 2 { ctx.closePath() }
-            ctx.strokePath()
-        } else if let p = points.first { ctx.fillEllipse(in: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)) }
     }
 }

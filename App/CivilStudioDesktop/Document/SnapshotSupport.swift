@@ -182,7 +182,9 @@ enum SnapshotSupport {
                         continue
                     }
                     // Where an object of the first kind named projects in the 3D view, for
-                    // @click3d and @wheel3d: pipe|structure|surface|point|entity|alignment|superline.
+                    // @click3d and @wheel3d: pipe|structure|surface|point|entity|alignment|superline, and the
+                    // places snaps land: rim|rim2|rim3|sump (a structure), invert|top (a pipe vertex), vertex (the ground),
+                    // and cloud (the middle of the first point cloud).
                     func objectPoint3D(_ spec: String, in c: ModelSCNView) -> CGPoint? {
                         let pr = document.project
                         var at: Point3D?
@@ -191,6 +193,21 @@ enum SnapshotSupport {
                         case "structure": if let n = pr.pipeNetworks.first, let st = n.structures.first { at = Point3D(x: st.location.x, y: st.location.y, z: st.rimElevation - 4) }
                         case "surface": if let s = pr.surfaces.first, let b = s.bounds { let q = Point2D(x: b.center.x + b.width * 0.3, y: b.center.y + b.height * 0.3); at = Point3D(x: q.x, y: q.y, z: document.cache.query(for: s).elevation(at: q) ?? 0) }
                         case "point": if let pt = pr.points.first { at = pt.location }
+                        case "cloud":
+                            if let cl = pr.pointClouds.first, let b = cl.bounds(drawingUnit: pr.linearUnit) {
+                                let zr = cl.elevationRange(drawingUnit: pr.linearUnit)
+                                at = Point3D(x: b.center.x, y: b.center.y, z: (zr.lowerBound + zr.upperBound) / 2)
+                            }
+                        case "rim", "rim2", "rim3", "sump":
+                            if let n = pr.pipeNetworks.first, let st = n.structures.dropFirst(spec == "rim2" ? 1 : spec == "rim3" ? 2 : 0).first {
+                                at = Point3D(x: st.location.x, y: st.location.y, z: spec == "sump" ? n.sumpElevation(of: st, catalog: pr.structureCatalog) : st.rimElevation)
+                            }
+                        case "invert", "top":
+                            if let n = pr.pipeNetworks.first, let r = n.runs.first, r.points.count >= 2, let t = pr.pipeCatalog.type(id: r.pipeTypeID) {
+                                let v = r.points[r.points.count / 2]
+                                at = Point3D(x: v.x, y: v.y, z: spec == "top" ? v.z + t.insideRise / 2 + t.outerHeight / 2 : v.z)
+                            }
+                        case "vertex": if let s = pr.surfaces.first, let b = s.bounds, let v = s.vertices.min(by: { $0.plan.distance(to: b.center) < $1.plan.distance(to: b.center) }) { at = v }
                         case "entity": if let e = pr.entities.first, let q = e.polylinePoints(chordTolerance: 0.1).first { at = Point3D(x: q.x, y: q.y, z: e.elevation) }
                         case "alignment": if let a = pr.alignments.first, let g = document.geometry(for: a.id), let (q, _) = g.point(at: (g.startingStation + g.endStation) / 2) { at = Point3D(x: q.x, y: q.y, z: (document.elevation(at: q)?.0 ?? 0) + 0.1) }
                         case "superline": if let s = pr.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first, let q = fl.points.first { at = q }
@@ -249,6 +266,57 @@ enum SnapshotSupport {
                                 document.engine.log(String(format: "script: wheel3d %@ %g: distance %.4g → %.4g", precise ? "precise" : "notched", dy, before, c.distance))
                             }
                         }
+                        continue
+                    }
+                    if line.hasPrefix("@orbit3d ") || line.hasPrefix("@pan3d ") || line.hasPrefix("@hover3d ") || line == "@cam3d" || line.hasPrefix("@frame3d") || line == "@bench3d" {
+                        // The 3D view's moves, each logged with the camera after it:
+                        //   @orbit3d fx,fy,dx,dy   drag from a spot (fractions of the view, origin bottom-left) by dx,dy points
+                        //   @orbit3d pipe,dx,dy    the same from where that object shows (pipe|structure|surface|point|…)
+                        //   @pan3d …               the same as a pan
+                        //   @hover3d fx,fy | spec  move the cursor there and log the object snap a click would take
+                        //   @cam3d                 log the camera
+                        //   @frame3d [selection]   zoom extents (or to the selection, the view kept as turned)
+                        //   @bench3d               time what a mouse move and a wheel step look up, over a grid of spots
+                        func view(in v: NSView?) -> ModelSCNView? {
+                            guard let v else { return nil }
+                            if let c = v as? ModelSCNView { return c }
+                            for s in v.subviews { if let c = view(in: s) { return c } }
+                            return nil
+                        }
+                        guard let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.first(where: { $0.isVisible }), let c = view(in: w.contentView) else { document.engine.log("script: \(line) needs the 3D view"); continue }
+                        let parts = line.split(separator: " ", maxSplits: 1).dropFirst().first.map { $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } } ?? []
+                        // The spot: two fractions, or the name of an object.
+                        var at: CGPoint?, rest = parts[...]
+                        if parts.count >= 2, let fx = Double(parts[0]), let fy = Double(parts[1]) { at = CGPoint(x: c.bounds.width * fx, y: c.bounds.height * fy); rest = parts.dropFirst(2) }
+                        else if let spec = parts.first, Double(spec) == nil { at = objectPoint3D(spec, in: c); rest = parts.dropFirst() }
+                        let nums = rest.compactMap { Double($0) }
+                        if line == "@bench3d" {
+                            var spots: [CGPoint] = []
+                            for i in 1...6 { for j in 1...5 { spots.append(CGPoint(x: c.bounds.width * CGFloat(i) / 7, y: c.bounds.height * CGFloat(j) / 6)) } }
+                            var t = CFAbsoluteTimeGetCurrent()
+                            var snaps = 0
+                            for p in spots { if c.pointForPrompt(at: p)?.mode != nil { snaps += 1 } }
+                            let hover = (CFAbsoluteTimeGetCurrent() - t) * 1000 / Double(spots.count)
+                            t = CFAbsoluteTimeGetCurrent()
+                            var kinds: [String: Int] = [:]
+                            for p in spots { kinds[c.anchor(at: p).what, default: 0] += 1 }
+                            let anchor = (CFAbsoluteTimeGetCurrent() - t) * 1000 / Double(spots.count)
+                            document.engine.log(String(format: "script: bench3d %d spots: snap lookup %.2f ms each (%d snapped, %d places to snap to), zoom anchor %.2f ms each (%@)", spots.count, hover, snaps, c.snapCandidates.count, anchor, kinds.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")))
+                        } else if line == "@cam3d" {
+                            document.engine.log("script: cam3d " + c.cameraSummary)
+                        } else if line.hasPrefix("@frame3d") {
+                            c.frameAll(resetAngles: !line.contains("selection"), selection: line.contains("selection"))
+                            document.engine.log("script: \(line): " + c.cameraSummary)
+                        } else if line.hasPrefix("@hover3d ") {
+                            guard let at else { document.engine.log("script: \(line): nothing there"); continue }
+                            c.hover(at: at)
+                            if let s = c.hoverSnap { document.engine.log(String(format: "script: hover3d at %.0f,%.0f: %@ (%@) %.3f,%.3f,%.3f", at.x, at.y, s.label, s.mode?.rawValue ?? "no snap", s.world.x, s.world.y, s.world.z)) }
+                            else { document.engine.log(String(format: "script: hover3d at %.0f,%.0f: %@", at.x, at.y, c.wantsPoint ? "no point" : "no command is asking for a point")) }
+                        } else if let at, nums.count >= 2 {
+                            // "hold" leaves the pivot marker up, for a screenshot.
+                            let said = c.scriptedDrag(from: at, dx: CGFloat(nums[0]), dy: CGFloat(nums[1]), orbits: line.hasPrefix("@orbit3d "), hold: parts.contains("hold"))
+                            document.engine.log("script: \(said); " + c.cameraSummary)
+                        } else { document.engine.log("script: \(line): needs a spot and dx,dy") }
                         continue
                     }
                     if line.hasPrefix("@click3d ") {
@@ -689,6 +757,12 @@ enum SnapshotSupport {
                     var f = s.convert(s.bounds, to: view)
                     if view.isFlipped { f.origin.y = view.bounds.height - f.origin.y - f.height }
                     ((s as? ModelSCNView)?.offscreenSnapshot() ?? s.snapshot()).draw(in: f)
+                    // What the 3D view draws over its scene: the snap marker, measurements, the orbit pivot.
+                    if let m = s as? ModelSCNView, let ctx = NSGraphicsContext.current?.cgContext {
+                        ctx.saveGState(); ctx.translateBy(x: f.minX, y: f.minY); ctx.clip(to: CGRect(origin: .zero, size: f.size))
+                        m.regionOverlay.draw(m.regionOverlay.bounds)
+                        ctx.restoreGState()
+                    }
                 }
                 for (rep, r, title) in panels {
                     let bar = CGRect(x: r.minX, y: r.maxY, width: r.width, height: 22)

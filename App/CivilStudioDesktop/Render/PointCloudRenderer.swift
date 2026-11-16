@@ -22,6 +22,8 @@ struct PointCloudCamera {
     /// Pixels per render unit at distance 1 (perspective) or pixels per unit (orthographic).
     var projFactor: Double
     var isOrthographic: Bool
+    /// The depth buffer runs from 1 at the near plane to 0 at the far one (the 3D view, to match SceneKit's).
+    var reversedDepth = false
     /// Drawing space → render space.
     var toRender: (Point3D) -> SIMD3<Double>
     /// Linear part of `toRender` (drawing offsets → render offsets).
@@ -125,6 +127,7 @@ final class PointCloudRenderer {
     struct Output {
         var color: MTLTexture
         var depth: MTLTexture
+        var reversedDepth = false
         var stats: PointCloudRenderStats
     }
 
@@ -134,6 +137,8 @@ final class PointCloudRenderer {
     private let pointPipeline: MTLRenderPipelineState
     private let edlPipeline: MTLRenderPipelineState
     private let pointDepth: MTLDepthStencilState
+    private let pointDepthReversed: MTLDepthStencilState
+    private var compositeDepthReversed: MTLDepthStencilState?
     private var compositePipelines: [String: MTLRenderPipelineState] = [:]
     private var compositeDepthState: MTLDepthStencilState?
     private var colorTex: MTLTexture?, linearDepthTex: MTLTexture?, depthTex: MTLTexture?, outTex: MTLTexture?
@@ -202,6 +207,9 @@ final class PointCloudRenderer {
         let ds = MTLDepthStencilDescriptor()
         ds.depthCompareFunction = .less; ds.isDepthWriteEnabled = true
         pointDepth = device.makeDepthStencilState(descriptor: ds)!
+        let dr = MTLDepthStencilDescriptor()
+        dr.depthCompareFunction = .greater; dr.isDepthWriteEnabled = true
+        pointDepthReversed = device.makeDepthStencilState(descriptor: dr)!
     }
 
     // MARK: Textures
@@ -315,11 +323,11 @@ final class PointCloudRenderer {
         rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         rp.colorAttachments[1].texture = linearDepthTex; rp.colorAttachments[1].loadAction = .clear; rp.colorAttachments[1].storeAction = .store
         rp.colorAttachments[1].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        rp.depthAttachment.texture = depthTex; rp.depthAttachment.loadAction = .clear; rp.depthAttachment.storeAction = .store; rp.depthAttachment.clearDepth = 1
+        rp.depthAttachment.texture = depthTex; rp.depthAttachment.loadAction = .clear; rp.depthAttachment.storeAction = .store; rp.depthAttachment.clearDepth = camera.reversedDepth ? 0 : 1
         guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: rp) else { return nil }
         enc.label = "point clouds"
         enc.setRenderPipelineState(pointPipeline)
-        enc.setDepthStencilState(pointDepth)
+        enc.setDepthStencilState(camera.reversedDepth ? pointDepthReversed : pointDepth)
         let planes = camera.planes
         let vp = simd_float4x4(camera.viewProjection)
         var anyEDL = false
@@ -469,7 +477,7 @@ final class PointCloudRenderer {
         e2.setFragmentBytes(&eu, length: MemoryLayout<EdlUniforms>.stride, index: 0)
         e2.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         e2.endEncoding()
-        return Output(color: outTex, depth: depthTex, stats: stats)
+        return Output(color: outTex, depth: depthTex, reversedDepth: camera.reversedDepth, stats: stats)
     }
 
     // MARK: Compositing into another pass (SceneKit)
@@ -497,7 +505,11 @@ final class PointCloudRenderer {
         }
         enc.pushDebugGroup("point clouds")
         enc.setRenderPipelineState(pipeline)
-        if let s = compositeDepthState { enc.setDepthStencilState(s) }
+        if compositeDepthReversed == nil {
+            let ds = MTLDepthStencilDescriptor(); ds.depthCompareFunction = .greater; ds.isDepthWriteEnabled = true
+            compositeDepthReversed = device.makeDepthStencilState(descriptor: ds)
+        }
+        if let s = output.reversedDepth ? compositeDepthReversed : compositeDepthState { enc.setDepthStencilState(s) }
         enc.setCullMode(.none)
         enc.setFragmentTexture(output.color, index: 0)
         enc.setFragmentTexture(output.depth, index: 1)

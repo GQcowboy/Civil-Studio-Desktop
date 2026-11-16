@@ -70,9 +70,10 @@ trackpad (or Magic Mouse) scroll pans, pinch zooms, and ⌘-scroll zooms for
 one gesture (View ▸ Navigation ▸ Trackpad scroll can make the swipe zoom
 instead). The 3D model view follows the same rules and zooms toward the point
 under the cursor, whether that is a surface, a pipe, a line or a single COGO
-point, right down to a thousandth of a unit (the clip planes follow the
-camera, so nothing vanishes close up); middle-drag pans,
-Shift+middle-drag (or a plain drag) orbits, ⌥-drag pans. **Selection works in
+point, right down to a thousandth of a unit; a drag orbits about what was
+grabbed, ⌥-drag and middle-drag pan holding what was grabbed, and the cursor
+snaps and measures in space (see Moving around, snapping and measuring in 3D).
+**Selection works in
 3D for every object**: a click picks pipes, structures, surfaces (ground,
 corridor, grading and trench surfaces), lines, polylines, alignments,
 superlines, parcels, corridor and grading lines, COGO points, external
@@ -85,8 +86,8 @@ found with SceneKit's hit test, lines and points in screen space within the
 pick aperture (lines draped on the ground win over the ground, a solid under
 the cursor wins unless a line or point is right there), and selected objects
 turn blue without rebuilding the scene (`docs/screenshots/select3d-model.png`,
-`docs/scripts/select3d-demo.txt`; `zoom3d-model.png` is the wheel parked a few
-thousandths of a foot from a COGO point, `zoom3d-cloud-model.png` the same inside a
+`docs/scripts/select3d-demo.txt`; `zoom3d-model.png` is the wheel parked a
+thousandth of a foot from a COGO point, `zoom3d-cloud-model.png` the same inside a
 point cloud, where the wheel dollies onto the nearest actual point under the
 cursor rather than the cloud's extent box). The OSNAP button in the status bar opens the running
 snap-mode menu, and Shift+right-click in the drawing pops up the object snap
@@ -1130,6 +1131,100 @@ pinch and drag handlers themselves were not exercised headlessly (the
 script calls the same zoom and pan they call). Not done: zooming one axis
 only, and a zoom window.
 
+## Moving around, snapping and measuring in 3D
+
+The 3D view used to keep an orbit target and a distance to it. A zoom moved the target part of the way
+to what was under the cursor, a pan slid it at the target's depth, and an orbit turned about it, so after
+a few moves the target sat somewhere behind or in front of what was on screen: the orbit swung the model
+about a point out of sight, and the wheel dollied toward a plane through that target whenever the cursor
+was not exactly on an object, which is how it flew past the model. Three more things made close-ups fail:
+the closest approach was a share of the drawing's overall extent, so one stray object far from the site
+(a point at 0,0 on a state plane job) stopped the wheel tens of feet short; scene coordinates are
+single-precision numbers measured from the middle of the drawing, good to an eighth of a foot a million
+feet from it; and SceneKit's own picking works between the clip planes, so anything nearer than the near
+plane (a thousandth of the distance to that target) was not found and the zoom went to whatever was
+behind it.
+
+Now the camera is an eye and a direction (`OrbitCamera` in CivilCore, tested on its own), and every move
+is about a point of the model found under the cursor at that moment:
+
+- **Zoom** (wheel, pinch, trackpad scroll when set to zoom) dollies toward the point under the cursor,
+  which stays under the cursor; each notch covers a fifth of what is left, down to a thousandth of a
+  unit from the object. With the ground drawn see-through over pipes, a pipe or structure within a
+  couple of apertures of the cursor sets the depth, not the ground above it. A run of notches with the
+  cursor held still stays on the point the first one found. At the closest approach one more notch goes on
+  to the next thing behind on the cursor's ray, or a hair's breadth through when there is nothing behind,
+  so the wheel never stalls against the ground or a wall.
+- **Over empty space** there is nothing to hold still, so the zoom heads for the nearest thing on screen
+  (the closest line or point vertex, or what a widening ring of rays around the cursor hits), and with
+  nothing in sight for the middle of the model. With nothing in sight and the model behind the eye, moving
+  in does nothing and moving out backs away at a rate that gets back to the model in a few notches.
+  Zooming out stops twelve model radii away.
+- **Orbit** (drag, or Shift+middle-drag) turns about the object grabbed, which stays where it is on
+  screen; a drag started over empty space turns about what is in the middle of the view. A small orange
+  target marks the pivot while the drag lasts (`docs/screenshots/orbit3d-pivot.png`).
+- **Pan** (⌥-drag, middle-drag, two-finger scroll) moves at the depth of what was grabbed, so it stays
+  under the cursor.
+- **Zoom Extents** shows everything and turns the view back to its starting angles (with a pipe network,
+  run or structure picked in the Prospector it frames that, as before); right-click ▸ Zoom to Selection
+  frames whatever is selected and a double-click of the wheel shows everything, both keeping the view as
+  it is turned.
+
+Under that:
+
+- The view draws with a reversed depth buffer (near plane 1, far plane 0), which keeps one part in ten
+  million at every distance, so the near plane sits a quarter of a thousandth of a unit from the eye
+  while the far plane is past the farthest object, and lines drawn on the ground no longer flicker in the
+  distance of a close-up. The point cloud pass writes its depths the same way (its own projection, built
+  in double precision), so points and CAD geometry hide each other correctly.
+- Picking casts its ray from the eye, not the near plane, and projects lines and points itself, cutting
+  segments that run behind the eye; the spot found on a line is the true one (halfway along a line on
+  screen is not halfway along it in space).
+- The scene's origin follows the view. When the eye is close enough to something for single precision
+  to show (a quarter of a view point), the origin moves to what is being looked at and the scene is built
+  again around it, once; Zoom Extents puts it back. The eye is kept in drawing coordinates across every
+  rebuild, so an edit that moves the drawing's middle no longer moves the view. A sheet's window of the
+  3D view is drawn with its origin at what it looks at.
+
+Checked headless on the point cloud test drawing, whose cloud sits 5.8 million feet from a point at 0,0:
+before, the closest approach there was about 58 ft (a hundred-thousandth of the extent); now the wheel goes from extents to 70 ft off the cloud in
+13 steps, the origin moves once, and the closest approach is a thousandth of a foot.
+
+**Snaps.** While a command asks for a point, the cursor in the 3D view snaps by the running OSNAP modes
+(and the one-shot override), in space: Endpoint and Midpoint on lines, polylines, superlines, parcels,
+corridor lines and daylight lines; Center; Node on COGO points, AutoCAD points and the rim and sump of a
+structure; on a pipe, each vertex gives its invert, the top and bottom of the pipe outside and the
+centre, and each length its middle at the invert and the top; surface vertices come last in line; Nearest
+gives the spot on a line. The marker is AutoCAD's AutoSnap glyph with what it is and its elevation
+("Pipe invert  Z 104.923"). With no snap in the aperture the click takes the spot of the object under
+the cursor (on the surface, pipe or structure, or a point of a cloud), marked with a small cross. An
+opaque surface hides the snaps behind it; the ground drawn see-through over pipes, and the pipes and
+structures themselves, hide nothing, since the inverts worth snapping to are inside them. The point
+goes to the command with its elevation.
+
+**Measuring.** DIST, Measure ▸ Distance and ID use that elevation. Between two points picked in the 3D
+view DIST reports the distance in space, the plan distance, the rise, the slope as a percentage, an angle
+and a ratio, the bearing and the deltas; Measure chains legs with a running total; ID gives the point's
+own elevation and the ground's there. While the second point is being picked a rubber band runs from the
+first with the distance, plan distance, rise and slope so far, and the finished legs stay drawn in the
+view with their figures until Escape or the next measurement (`docs/screenshots/measure3d-snap.png`:
+rim to pipe invert 4.333 ft straight down, and the cursor snapped to a ground point 20.339 ft away,
++3.697, 18.49 %). The ruler button in the 3D pane's header starts Measure ▸ Distance. Points from the
+plan view or the keyboard carry no elevation, so a measurement that mixes them is the plan one, as before.
+
+Timing on the 20,000-point benchmark drawing (optimised build): finding the snap for a mouse move
+0.8 ms with 40,000 places to snap to, finding a zoom's anchor 0.75 ms.
+
+`docs/scripts/nav3d-demo.txt` runs all of it and logs the camera; `OrbitCameraTests` covers the maths
+(the anchor stays under the cursor through a zoom and converges without passing it, the pivot stays put
+through an orbit, a pan moves what was grabbed by the pixels dragged, framing, clip planes, and the 3D
+measure).
+
+Not done: snaps to intersections, perpendiculars and tangents in space; snapping to the nearest point
+on a pipe's or structure's surface as a named snap (the click takes that spot, but unnamed); measured
+legs are not drawn in the plan view; an orbit has no roll and stops just short of straight up and down;
+the origin move rebuilds the whole scene, which on a very large drawing is a pause of a moment, once.
+
 ## Escape ends a command from anywhere
 
 Escape cancels the command in progress wherever the keyboard is: in the
@@ -1696,7 +1791,7 @@ document path; it renders the window (compositing the SceneKit view) to the
 PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
 first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@zoom` zooms to the drawing's extents with nothing selected; `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
-`@wheel3d` does the same in the 3D model view (`@wheel3d n,fx,fy` or `@wheel3d n,point` dollies about that spot or object and logs what it anchored on, as in `docs/scripts/zoom3d-demo.txt` and `zoom3d-cloud-demo.txt`); `@surface name` creates a surface from the
+`@wheel3d` does the same in the 3D model view (`@wheel3d n,fx,fy` or `@wheel3d n,point` dollies about that spot or object and logs what it anchored on, as in `docs/scripts/zoom3d-demo.txt` and `zoom3d-cloud-demo.txt`); `@orbit3d spot,dx,dy[,hold]` and `@pan3d spot,dx,dy` drag the 3D view from a spot (`fx,fy` or an object: `pipe`, `structure`, `surface`, `point`, `entity`, `alignment`, `superline`, `cloud`, and the places snaps land, `rim`, `rim2`, `rim3`, `sump`, `invert`, `top`, `vertex`) and log what was held and where it sat on screen before and after, `@hover3d spot` logs the object snap a click there would take, `@cam3d` logs the camera, `@frame3d [selection]` zooms to extents or to the selection, and `@bench3d` times the snap and zoom lookups (`docs/scripts/nav3d-demo.txt`); `@surface name` creates a surface from the
 selection; `@cs CODE` ties the drawing to a catalog coordinate system (e.g. `CO83-C`), `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
 (`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`, `exportPointCloud`, `classifyPointCloud`; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud, `CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=tolerance` then classifies the cloud's ground against it, and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment; `@stakeout interval,offset[,vertical[,NSEW]]` stakes the selection (the letters are the structure offset directions) and `@trench [interval]` saves the stock trench template on the first network and builds its surfaces; `@click3d fx,fy[,shift]` clicks the 3D view at a fraction of its size and `@click3d pipe|structure|surface|point|entity|alignment|superline[,shift]` clicks where that object projects, logging what was picked; `@pcselect x1,y1,x2,y2[,remove]` adds a plan window to the point cloud selection (`CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClasses` opens the floating classes panel, which the capture draws over the window) and `@pcselect3d fx1,fy1,fx2,fy2[,remove]` a window of the 3D view, logging the loaded points inside); `@bench [frames]` times redraws of the plan view pass by pass and `@benchmove [moves]` times mouse moves across it (see Drawing speed with many points); `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a

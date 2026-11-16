@@ -189,6 +189,9 @@ final class ViewState: ObservableObject {
         set { if cursor.world != newValue { cursor.world = newValue } }
     }
     @Published var zoomExtentsRequested = 0
+    /// The points of the measurement being taken (or last taken) in the 3D view, drawn there leg by leg
+    /// with its distances until Escape or the next one.
+    @Published var measure3D: [Point3D] = []
     /// The ribbon tab showing, by its layout id (the layout is `RibbonStore.shared.config`).
     @Published var ribbonTabID = "home"
     @Published var profileExaggeration: Double = 10
