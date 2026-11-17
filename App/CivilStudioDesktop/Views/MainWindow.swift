@@ -265,6 +265,7 @@ struct SheetRouter: View {
         case .hardscape(let draft): HardscapeSheet(document: document, commands: commands, draft: draft)
         case .hardscapeReport(let id): HardscapeReportSheet(document: document, commands: commands, preselected: id)
         case .formwork(let id): FormworkSheet(document: document, commands: commands, preselected: id)
+        case .hardscapeSurfaces(let id): HardscapeSurfacesSheet(document: document, commands: commands, preselected: id)
         case .exportPoints: ExportPointsSheet(document: document, commands: commands)
         case .pointDisplay: PointDisplaySheet(document: document, viewState: viewState, commands: commands)
         case .floorFlatness: FloorFlatnessSheet(document: document, viewState: viewState, commands: commands)

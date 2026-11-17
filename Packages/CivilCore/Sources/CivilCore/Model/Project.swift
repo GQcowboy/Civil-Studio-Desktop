@@ -254,6 +254,7 @@ public struct Project: Codable, Hashable, Sendable {
             + alignments.map { Switchable(kind: "alignment", name: $0.name, id: $0.id) }
             + corridors.map { Switchable(kind: "corridor", name: $0.name, id: $0.id) }
             + pipeNetworks.map { Switchable(kind: "pipe network", name: $0.name, id: $0.id) }
+            + hardscapes.flatMap { h in h.listedLevels.map { Switchable(kind: "surface", name: h.surfaceName($0), id: h.surfaceID($0)) } }
             + hardscapes.map { Switchable(kind: "hardscape", name: $0.name, id: $0.id) }
             + namedBlocks.map { Switchable(kind: "block", name: $0.name, id: $0.id) }
             + xrefs.map { Switchable(kind: "reference", name: $0.name, id: $0.id) }
@@ -298,6 +299,8 @@ public struct Project: Codable, Hashable, Sendable {
         guard !hidden.ids.isEmpty else { return }
         var live = Set(pointGroups.map(\.id) + surfaces.map(\.id) + alignments.map(\.id) + corridors.map(\.id) + pipeNetworks.map(\.id) + hardscapes.map(\.id) + blocks.map(\.id) + xrefs.map(\.id) + pointClouds.map(\.id))
         for site in sites { live.insert(site.id); for g in site.gradingGroups { live.insert(g.id) } }
+        // The surfaces a hardscape lists have eyes of their own.
+        for h in hardscapes { for level in h.listedLevels { live.insert(h.surfaceID(level)) } }
         hidden.ids.formIntersection(live)
     }
 

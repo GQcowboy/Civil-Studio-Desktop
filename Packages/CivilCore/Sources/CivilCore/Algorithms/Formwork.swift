@@ -523,8 +523,8 @@ public extension FormworkBuilder {
                     continue
                 }
                 let whole = s.height + s.depth
-                out.append(Edge(owner: "\(h.name), \(s.name) face", ring: c.path, thickness: s.kind == .curbAndGutter ? s.depth : whole, closed: c.closed, pour: pour))
-                out.append(Edge(owner: "\(h.name), \(s.name) back", ring: c.offsetPath(s.outsideWidth), thickness: whole, closed: c.closed, pour: pour))
+                out.append(Edge(owner: "\(h.name), \(s.name) face", ring: c.facePath, thickness: s.kind == .curbAndGutter ? s.depth : whole, closed: c.closed, pour: pour))
+                out.append(Edge(owner: "\(h.name), \(s.name) back", ring: c.backPath, thickness: whole, closed: c.closed, pour: pour))
             }
             out.append(Edge(owner: h.name, ring: m.ring, thickness: rim, closed: true, pour: pour))
             for (i, island) in m.rings.dropFirst().enumerated() {

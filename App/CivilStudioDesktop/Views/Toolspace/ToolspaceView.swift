@@ -28,6 +28,9 @@ struct ToolspaceView: View {
     @State private var hardscapesOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"] != nil
 
     /// A row with the eye that switches its object off and on (kept in the drawing, not drawn or picked).
+    /// The surfaces the hardscapes list: finish surface, finish grade, subgrade.
+    private var pavingSurfaces: [UUID] { p.hardscapes.flatMap { h in h.listedLevels.map { h.surfaceID($0) } } }
+
     private func eyeRow<L: View>(_ id: UUID, _ what: String, @ViewBuilder label: () -> L) -> some View {
         let off = p.isOff(id)
         return HStack(spacing: 4) {
@@ -108,10 +111,22 @@ struct ToolspaceView: View {
                             }
                     }
                     ForEach(document.derivedSurfaces) { s in
-                        Label(s.name, systemImage: "mountain.2").foregroundStyle(.secondary).tag(Selection.surface(s.id))
-                            .contextMenu { Button("Extract as static surface") { commands.extractSurface(s) } }
+                        if pavingSurfaces.contains(s.id) {
+                            // A hardscape's finish surface, finish grade or subgrade: switched off by its eye like any surface.
+                            eyeRow(s.id, "Surface \(s.name)") {
+                                // Cut in the middle when the panel is narrow, so the level at the end still reads.
+                                Label { Text(s.name).lineLimit(1).truncationMode(.middle) } icon: { Image(systemName: "mountain.2") }.foregroundStyle(.secondary).help(s.name)
+                            }.tag(Selection.surface(s.id))
+                                .contextMenu {
+                                    Button(p.isOff(s.id) ? "Show" : "Hide") { commands.setHidden([s.id], !p.isOff(s.id), what: "Surface \(s.name)") }
+                                    Button("Extract as static surface") { commands.extractSurface(s) }
+                                }
+                        } else {
+                            Label(s.name, systemImage: "mountain.2").foregroundStyle(.secondary).tag(Selection.surface(s.id))
+                                .contextMenu { Button("Extract as static surface") { commands.extractSurface(s) } }
+                        }
                     }
-                } label: { eyeHeading("Surfaces", systemImage: "square.3.layers.3d", ids: p.surfaces.map(\.id), what: "surface") }
+                } label: { eyeHeading("Surfaces", systemImage: "square.3.layers.3d", ids: p.surfaces.map(\.id) + pavingSurfaces, what: "surface") }
 
                 DisclosureGroup {
                     ForEach(Alignment.Kind.allCases, id: \.self) { kind in
@@ -164,6 +179,7 @@ struct ToolspaceView: View {
                         .contextMenu {
                             Button("Edit…") { commands.present(.hardscape(HardscapeDraft(id: h.id))) }
                             Button(p.isOff(h.id) ? "Show" : "Hide") { commands.setHidden([h.id], !p.isOff(h.id), what: "Hardscape \(h.name)") }
+                            Button("Create Surfaces…") { commands.present(.hardscapeSurfaces(h.id)) }
                             Button("Quantities…") { commands.present(.hardscapeReport(h.id)) }
                             if h.section.isConcrete { Button("Formwork…") { commands.present(.formwork(h.id)) } }
                             Button("Delete", role: .destructive) { commands.deleteHardscape(h.id) }

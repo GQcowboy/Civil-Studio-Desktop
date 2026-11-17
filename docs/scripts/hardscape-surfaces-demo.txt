@@ -1,0 +1,38 @@
+# Surface from Hardscape demo (feet; run on a drawing with a ground surface around 0..500, 0..600). Three
+# hardscapes: a concrete pavement on a base (listed with its finish surface), an asphalt road with a binder
+# on a base, and a plain concrete slab with no base. @hardscapesurfaces then lists finish grade (the top of
+# the base, under the hardscape) and subgrade (the bottom of the base) for all three, as Design ▸ Sitework ▸
+# Surface from Hardscape does; the log names the six surfaces made. For the asphalt road finish grade is 6 in
+# down (under the binder) and subgrade 16 in down; for the plain slab the two are the same level.
+# CIVILSTUDIO_SNAPSHOT_SHEET=hardscapeSurfaces opens the dialog.
+PLINE
+150,250
+230,250
+230,300
+150,300
+C
+PLINE
+236,250
+290,250
+290,312
+236,312
+C
+PLINE
+150,320
+230,320
+230,350
+150,350
+C
+SUPERLINEFROMOBJECTS
+ALL
+
+RAISELOWER
+ALL
+
+1
+@hardscape 2,finish
+@hardscape 5
+@hardscape single
+@hardscapesurfaces grade,subgrade
+@zoom
+@wait

@@ -31,7 +31,7 @@ public extension ReportDocument {
             let z = m.elevationRange.map { "\(n($0.lowerBound)) to \(n($0.upperBound))" } ?? ""
             for c in m.curbs {
                 let tons = c.tons(q), cost = c.cost(q)
-                curbRows.append([h.name, c.section.name, c.section.kind.label, c.onPerimeter ? "Perimeter" : "Superline", n(c.length), n(c.area, 3), n(q.reported(c.volume)), tons.map { n($0) } ?? "", cost.map { n($0) } ?? ""])
+                curbRows.append([h.name, c.section.name, c.section.kind.label, c.onPerimeter ? (c.section.kind == .thickenedEdge ? "Perimeter" : (c.inside ? "Perimeter, inside" : "Perimeter, beyond")) : "Superline", n(c.length), n(c.area, 3), n(q.reported(c.volume)), tons.map { n($0) } ?? "", cost.map { n($0) } ?? ""])
                 curbVolume += c.volume
                 if let tons { curbTons += tons; curbHasTons = true }
                 if let cost { curbCost += cost; curbHasCost = true }
@@ -49,7 +49,7 @@ public extension ReportDocument {
                 steelRows.append([h.name, r.kind.label, r.summary, amount])
             }
             areaRows.append([h.name + (m.rings.count > 1 ? " (\(m.rings.count - 1) island\(m.rings.count == 2 ? "" : "s"))" : ""), h.section.name, n(m.planArea), n(m.surfaceArea), n(m.perimeter + m.islandPerimeter), thickness(h.section.totalThickness, u), z, slope,
-                             (h.finishSurface ? "Finish" : "") + (h.finishSurface && h.subgradeSurface ? ", " : "") + (h.subgradeSurface ? "Subgrade" : "")])
+                             h.listedLevels.map(\.label).joined(separator: ", ")])
             for l in m.layers {
                 let tons = l.tons(q), cost = l.cost(q)
                 courseRows.append([h.name, l.layer.name, l.layer.material.label, l.layer.spec, thickness(l.layer.thickness, u), n(m.planArea), n(q.reported(l.volume)),

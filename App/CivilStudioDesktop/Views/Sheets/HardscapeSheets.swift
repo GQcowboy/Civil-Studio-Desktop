@@ -55,6 +55,21 @@ private struct ScaledField: View {
     }
 }
 
+/// What a dialog shows, in a scroll view once it is taller than the screen has room for, so that nothing
+/// at its top or bottom is pushed out of reach.
+private struct ScrollWhenTall<Content: View>: View {
+    var tall: Bool
+    var height: CGFloat
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if tall { ScrollView(.vertical) { content.padding(.trailing, 14) }.frame(height: height) } else { content }
+    }
+}
+
+/// The height a dialog can take on the screen it opens on.
+private var dialogRoom: CGFloat { max(480, (NSScreen.main?.visibleFrame.height ?? 800) - 70) }
+
 private struct OptionalNumberField: View {
     @Binding var value: Double?
     var width: CGFloat = 58
@@ -81,6 +96,7 @@ struct HardscapeSheet: View {
     @State private var section = PavementSection(name: "", layers: [])
     @State private var finish = true
     @State private var subgrade = false
+    @State private var finishGrade = false
     @State private var notes = ""
     @State private var loaded = false
     @State private var islands: Set<SuperlineRef> = []
@@ -104,7 +120,7 @@ struct HardscapeSheet: View {
         if let kind = reinforcementKind { steel = reinforcement; steel?.kind = kind }
         return Hardscape(id: hardscapeID, name: name.trimmingCharacters(in: .whitespaces), perimeter: perimeter, gradeBreaks: all.filter { breaks.contains($0) && !islands.contains($0) },
                          section: section, finishSurface: finish, subgradeSurface: subgrade, notes: notes,
-                         islands: all.filter { islands.contains($0) }, joints: jointsOn ? joints : nil, reinforcement: steel, edges: edges)
+                         islands: all.filter { islands.contains($0) }, joints: jointsOn ? joints : nil, reinforcement: steel, edges: edges, finishGradeSurface: finishGrade)
     }
     private var model: HardscapeBuilder.Model? { hardscape.map { HardscapeBuilder.build($0, project: p) } }
 
@@ -114,6 +130,9 @@ struct HardscapeSheet: View {
         let q = p.quantities
         VStack(alignment: .leading, spacing: 10) {
             Text(isEditing ? "Hardscape" : "Create Hardscape").font(.title3).fontWeight(.semibold)
+            // Courses, curbs and warnings each add a row: past what the screen holds, the settings scroll.
+            let rows = CGFloat(section.layers.count) * 28 + CGFloat(max(edges.count, 1)) * 26 + CGFloat(m?.warnings.count ?? 0) * 30
+            ScrollWhenTall(tall: 540 + rows > dialogRoom, height: dialogRoom - 110) {
             HStack(alignment: .top, spacing: 18) {
                 // What it is drawn from.
                 VStack(alignment: .leading, spacing: 8) {
@@ -152,11 +171,12 @@ struct HardscapeSheet: View {
                     }
                     .frame(height: 58)
                     .background(Color(nsColor: .textBackgroundColor)).clipShape(RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
-                    Text("The perimeter is the edge of the pavement at finish grade. Grade breaks are superlines inside it (a ridge, a valley, a crown): the finish surface folds along them. Islands are closed superlines left out of the pavement (a planter, a tree well). Everything follows the superlines when they are edited.")
+                    Text("The perimeter is the edge of the pavement at the finish surface. Grade breaks are superlines inside it (a ridge, a valley, a crown): the finish surface folds along them. Islands are closed superlines left out of the pavement (a planter, a tree well). Everything follows the superlines when they are edited.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Text("Surfaces").font(.subheadline).fontWeight(.semibold)
-                    Toggle("Finish surface (top of pavement)", isOn: $finish).toggleStyle(.checkbox)
-                    Toggle("Subgrade surface (bottom of the lowest course)", isOn: $subgrade).toggleStyle(.checkbox)
+                    Toggle("Finish Surface (top of the hardscape)", isOn: $finish).toggleStyle(.checkbox)
+                    Toggle("Finish Grade (top of the base, under the hardscape)", isOn: $finishGrade).toggleStyle(.checkbox)
+                    Toggle("Subgrade (bottom of the base)", isOn: $subgrade).toggleStyle(.checkbox)
                     Text("Listed with the drawing's surfaces, for contours, profiles and volumes against the existing ground.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(width: 320)
@@ -226,6 +246,7 @@ struct HardscapeSheet: View {
                 }
                 .frame(width: 560)
             }
+            }
             HStack {
                 if isEditing { Button("Delete", role: .destructive) { commands.deleteHardscape(hardscapeID); dismiss() } }
                 Spacer()
@@ -236,7 +257,7 @@ struct HardscapeSheet: View {
             }
         }
         .padding(18)
-        .frame(width: 940)
+        .frame(width: 954)
         .onAppear(perform: load)
     }
 
@@ -297,12 +318,19 @@ struct HardscapeSheet: View {
                     Text("D"); ScaledField(value: $edge.section.depth, factor: small, width: 40)
                     if edge.section.kind == .curbAndGutter { Text("Pan"); ScaledField(value: $edge.section.gutterWidth, factor: small, width: 40) }
                     Text(smallLabel).foregroundStyle(.secondary)
+                    if edge.section.kind == .thickenedEdge {
+                        Text("Taper")
+                        ScaledField(value: Binding(get: { edge.section.taper ?? 0 }, set: { edge.section.taper = $0 > 0 ? $0 : nil }), factor: 1, width: 34, places: 2)
+                            .help("How far the inside face leans back for each unit it rises to the slab: 0 is plumb, so the edge is exactly W wide; 1 is a haunch at one to one, which adds to W at the slab's underside")
+                        Text(": 1").foregroundStyle(.secondary)
+                    }
                     if edge.line != nil { Toggle("Left", isOn: $edge.flip).toggleStyle(.checkbox).help("Stand the curb on the left of the superline's direction instead of the right") }
+                    else if edge.section.kind != .thickenedEdge { Toggle("Beyond", isOn: $edge.flip).toggleStyle(.checkbox).help("A curb round the perimeter stands inside it, its back on the perimeter, so the perimeter is the border of the work. Ticked, it stands beyond the perimeter instead") }
                     Spacer(minLength: 0)
                     Button { edges.removeAll { $0.id == edge.id } } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless).help("Remove")
                 }.font(.system(size: 12))
             }
-            if edges.isEmpty { Text("None. A curb stands outside the edge it follows; a thickened edge hangs under the slab inside it.").font(.caption).foregroundStyle(.secondary) }
+            if edges.isEmpty { Text("None. Round the perimeter a curb stands inside it, its back on the perimeter; a thickened edge hangs under the slab inside it, W wide and D deep from the finish surface.").font(.caption).foregroundStyle(.secondary) }
         }
         .onChange(of: jointsOn) { _, on in
             if on, joints.spacing <= 0 || !isEditing { joints.spacing = JointSpec.suggested(thickness: max(section.concreteThickness, section.surface?.thickness ?? 0), metric: metric).spacing }
@@ -331,7 +359,7 @@ struct HardscapeSheet: View {
         loaded = true
         if let id = draft.id, let h = p.hardscape(id: id) {
             hardscapeID = h.id; name = h.name; perimeter = h.perimeter; breaks = Set(h.gradeBreaks); section = h.section
-            finish = h.finishSurface; subgrade = h.subgradeSurface; notes = h.notes
+            finish = h.finishSurface; subgrade = h.subgradeSurface; finishGrade = h.finishGradeSurface; notes = h.notes
             islands = Set(h.islands); edges = h.edges
             jointsOn = h.joints != nil
             joints = h.joints ?? JointSpec.suggested(thickness: max(h.section.concreteThickness, h.section.surface?.thickness ?? 0), metric: metric)
@@ -353,11 +381,13 @@ struct HardscapeSheet: View {
 struct PavementSectionPreview: View {
     let section: PavementSection
     let unit: LinearUnit
+    /// The levels to mark in colour (the others are named in grey).
+    var marked: Set<HardscapeLevel> = Set(HardscapeLevel.allCases)
 
     var body: some View {
         Canvas { ctx, size in
             let total = max(section.totalThickness, 1e-9)
-            let top: CGFloat = 20, bottom: CGFloat = 16, left: CGFloat = 14, width = size.width * 0.34
+            let top: CGFloat = 12, bottom: CGFloat = 12, left: CGFloat = 96, width = max(60, size.width * 0.30)
             let room = size.height - top - bottom
             // Thin courses get enough height to read; the rest share what is left in proportion.
             let floor: CGFloat = 13
@@ -365,9 +395,10 @@ struct PavementSectionPreview: View {
             let short = raw.filter { $0 < floor }.count, long = raw.filter { $0 >= floor }.reduce(0, +)
             let scale = long > 0 ? max(0.2, (room - CGFloat(short) * floor) / long) : 1
             var y = top
-            ctx.draw(Text("Finish grade").font(.system(size: 9)).foregroundStyle(.secondary), at: CGPoint(x: left, y: top - 9), anchor: .leading)
-            var line = Path(); line.move(to: CGPoint(x: left - 6, y: top)); line.addLine(to: CGPoint(x: left + width + 6, y: top))
-            ctx.stroke(line, with: .color(.green), style: StrokeStyle(lineWidth: 1.5))
+            // Where the hardscape ends and the base begins: the first course that is base or bedding.
+            var paving = 0
+            for (i, l) in section.layers.enumerated() { if i == 0 || !l.material.isGranular { paving = i + 1 } else { break } }
+            var gradeY = top
             for (i, l) in section.layers.enumerated() {
                 let h = raw[i] < floor ? floor : raw[i] * scale
                 let rect = CGRect(x: left, y: y, width: width, height: h)
@@ -377,8 +408,157 @@ struct PavementSectionPreview: View {
                 let text = "\(l.name): \(l.label), \(ReportDocument.thickness(l.thickness, unit))"
                 ctx.draw(Text(text).font(.system(size: 10)).foregroundStyle(.primary), at: CGPoint(x: left + width + 12, y: y + h / 2), anchor: .leading)
                 y += h
+                if i + 1 == paving { gradeY = y }
             }
-            ctx.draw(Text("Subgrade").font(.system(size: 9)).foregroundStyle(.secondary), at: CGPoint(x: left, y: y + 8), anchor: .leading)
+            // Finish surface on top, finish grade under the hardscape, subgrade under the base.
+            func level(_ l: HardscapeLevel, _ label: String, at ly: CGFloat, _ color: Color, nudge: CGFloat = 0) {
+                let on = marked.contains(l)
+                var line = Path(); line.move(to: CGPoint(x: left - 8, y: ly)); line.addLine(to: CGPoint(x: left + width + 6, y: ly))
+                ctx.stroke(line, with: .color(on ? color : .secondary.opacity(0.5)), style: StrokeStyle(lineWidth: on ? 1.8 : 1, dash: l == .finishSurface ? [] : [4, 3]))
+                ctx.draw(Text(label).font(.system(size: 9, weight: on ? .semibold : .regular)).foregroundStyle(on ? color : .secondary), at: CGPoint(x: left - 12, y: ly + nudge), anchor: .trailing)
+            }
+            level(.finishSurface, "Finish Surface", at: top, .green, nudge: 2)
+            if section.hasBase {
+                level(.finishGrade, "Finish Grade", at: gradeY, .orange)
+                level(.subgrade, "Subgrade", at: y, .brown, nudge: -2)
+            } else {
+                // No base: the hardscape sits on the subgrade, so the two are one level.
+                let both = marked.contains(.finishGrade) || marked.contains(.subgrade)
+                var line = Path(); line.move(to: CGPoint(x: left - 8, y: y)); line.addLine(to: CGPoint(x: left + width + 6, y: y))
+                ctx.stroke(line, with: .color(both ? .orange : .secondary.opacity(0.5)), style: StrokeStyle(lineWidth: both ? 1.8 : 1, dash: [4, 3]))
+                ctx.draw(Text("Finish Grade,\nSubgrade").font(.system(size: 9, weight: both ? .semibold : .regular)).foregroundStyle(both ? Color.orange : .secondary), at: CGPoint(x: left - 12, y: y - 8), anchor: .trailing)
+            }
+        }
+    }
+}
+
+// MARK: - Surface from Hardscape
+
+/// Sitework ▸ Surface from Hardscape: the levels of the hardscapes ticked, listed as surfaces. The finish
+/// surface is the top of the hardscape, finish grade the top of the base under it, subgrade the bottom of
+/// the base; any of them, or all.
+struct HardscapeSurfacesSheet: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var commands: AppCommands
+    var preselected: UUID?
+    @Environment(\.dismiss) private var dismiss
+    @State private var chosen: Set<UUID> = []
+    @State private var levels: Set<HardscapeLevel> = []
+    /// Off: a level left unticked is left as it is. On: it stops being a surface.
+    @State private var removeOthers = false
+    @State private var loaded = false
+
+    private var p: Project { document.project }
+    private var picked: [Hardscape] { p.hardscapes.filter { chosen.contains($0.id) } }
+    /// What there will be after Create: one row for each hardscape ticked and each level ticked.
+    private var rows: [(id: String, name: String, level: HardscapeLevel, depth: Double, range: ClosedRange<Double>?, isNew: Bool)] {
+        picked.flatMap { h -> [(id: String, name: String, level: HardscapeLevel, depth: Double, range: ClosedRange<Double>?, isNew: Bool)] in
+            let z = commands.hardscapeModel(h.id)?.elevationRange
+            return HardscapeLevel.allCases.filter { levels.contains($0) }.map { l in
+                let d = l.depth(in: h.section)
+                return (h.surfaceID(l).uuidString, h.surfaceName(l), l, d, z.map { ($0.lowerBound - d)...($0.upperBound - d) }, !h[lists: l])
+            }
+        }
+    }
+    /// Surfaces the hardscapes ticked list at levels left unticked.
+    private var others: [String] { picked.flatMap { h in h.listedLevels.filter { !levels.contains($0) }.map { h.surfaceName($0) } } }
+
+    var body: some View {
+        let u = p.linearUnit
+        let made = rows
+        let kept = others
+        let gone = removeOthers ? kept : []
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Create Surface from Hardscape").font(.title3).fontWeight(.semibold)
+            HStack(alignment: .top, spacing: 18) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Hardscapes").font(.subheadline).fontWeight(.semibold)
+                        Spacer()
+                        Button("All") { chosen = Set(p.hardscapes.map(\.id)) }.controlSize(.small)
+                        Button("None") { chosen = [] }.controlSize(.small)
+                    }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(p.hardscapes) { h in
+                                Toggle(isOn: Binding(get: { chosen.contains(h.id) }, set: { on in if on { chosen.insert(h.id) } else { chosen.remove(h.id) } })) {
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        Text(h.name)
+                                        Text(h.section.name + ", " + ReportDocument.thickness(h.section.totalThickness, u)).foregroundStyle(.secondary).font(.caption)
+                                    }
+                                }.toggleStyle(.checkbox)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
+                    }
+                    .frame(height: 236)
+                    .background(Color(nsColor: .textBackgroundColor)).clipShape(RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
+                    Text("Each surface follows its hardscape: it moves when the superlines or the pavement section change, and it is listed under Surfaces for contours, profiles and volumes against the existing ground.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(width: 290)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Surfaces to create").font(.subheadline).fontWeight(.semibold)
+                    ForEach(HardscapeLevel.allCases) { l in
+                        Toggle(isOn: Binding(get: { levels.contains(l) }, set: { on in if on { levels.insert(l) } else { levels.remove(l) } })) {
+                            Text(l.label).fontWeight(.medium) + Text("  " + l.meaning).foregroundColor(.secondary)
+                        }.toggleStyle(.checkbox)
+                    }
+                    if let h = picked.first {
+                        PavementSectionPreview(section: h.section, unit: u, marked: levels)
+                            .frame(height: 112)
+                            .background(Color(nsColor: .textBackgroundColor)).clipShape(RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
+                        if picked.count > 1 { Text("The section shown is \(h.name)'s; each hardscape uses its own.").font(.caption).foregroundStyle(.secondary) }
+                    }
+                    ScrollView {
+                        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 3) {
+                            GridRow { Text("Surface"); Text("Below finish surface"); Text("Elevations (\(u.abbreviation))"); Text("") }.font(.caption).foregroundStyle(.secondary)
+                            ForEach(made, id: \.id) { r in
+                                GridRow {
+                                    Text(r.name)
+                                    Text(r.depth > 0 ? ReportDocument.thickness(r.depth, u) : "at it").monospacedDigit()
+                                    Text(r.range.map { String(format: "%.2f to %.2f", $0.lowerBound, $0.upperBound) } ?? "").monospacedDigit()
+                                    Text(r.isNew ? "new" : "already listed").foregroundStyle(r.isNew ? Color.accentColor : .secondary)
+                                }
+                            }
+                        }.font(.system(size: 11)).frame(maxWidth: .infinity, alignment: .leading).padding(6)
+                    }
+                    .frame(height: 118)
+                    .background(Color(nsColor: .textBackgroundColor)).clipShape(RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
+                    if picked.contains(where: { !$0.section.hasBase }) && (levels.contains(.finishGrade) || levels.contains(.subgrade)) {
+                        let plain = picked.filter { !$0.section.hasBase }.map(\.name)
+                        Text("\(plain.joined(separator: ", ")) \(plain.count == 1 ? "has" : "have") no base course, so finish grade and subgrade are the same level there.")
+                            .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !kept.isEmpty {
+                        Toggle("Remove the surfaces of the levels left unticked", isOn: $removeOthers).toggleStyle(.checkbox)
+                        Text(removeOthers ? "Removes \(kept.joined(separator: ", "))." : "\(kept.joined(separator: ", ")) \(kept.count == 1 ? "stays" : "stay") as \(kept.count == 1 ? "it is" : "they are").")
+                            .font(.caption).foregroundStyle(removeOthers ? Color.orange : .secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(width: 520)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(made.contains { $0.isNew } || gone.isEmpty ? "Create Surfaces" : "Remove Surfaces") {
+                    var set: [HardscapeLevel: Bool] = [:]
+                    for l in HardscapeLevel.allCases { if levels.contains(l) { set[l] = true } else if removeOthers { set[l] = false } }
+                    commands.setHardscapeSurfaces(chosen, levels: set)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(picked.isEmpty || (!made.contains { $0.isNew } && gone.isEmpty))
+            }
+        }
+        .padding(18)
+        .frame(width: 866)
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            if let id = preselected, p.hardscape(id: id) != nil { chosen = [id] } else { chosen = Set(p.hardscapes.map(\.id)) }
+            // All three to begin with: untick what is not wanted. What is already a surface says so in the list.
+            levels = Set(HardscapeLevel.allCases)
         }
     }
 }
@@ -460,6 +640,8 @@ struct FormworkSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Formwork").font(.headline)
             HStack(alignment: .top, spacing: 16) {
+                // The settings scroll, so that with Costs open everything from the top down can still be reached.
+                ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Concrete").font(.subheadline).fontWeight(.semibold)
                     ScrollView {
@@ -526,12 +708,15 @@ struct FormworkSheet: View {
                             GridRow { Text("Stake, each"); ScaledField(value: $template.stakeCost, factor: 1, places: 2) }
                             GridRow { Text("Fastener, each"); ScaledField(value: $template.fastenerCost, factor: 1, places: 3) }
                             GridRow { Text("Curved form per \(u)"); ScaledField(value: $template.flexibleCost, factor: 1, places: 2) }
-                        }.font(.system(size: 12)).padding(.top, 2)
+                        }.font(.system(size: 12)).padding(.top, 2).frame(maxWidth: .infinity, alignment: .leading)
                     }.font(.system(size: 12))
                     Text("Boards are picked by the concrete thickness (a board may stand up to \(metric ? "19 mm" : "3/4 in") short of the slab, as a 2x4 forms a 4 in walk) and stacked when none is tall enough. Bends gentler than the corner angle in short segments are curves and take the curved form.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(width: 350)
+                .frame(width: 350, alignment: .leading)
+                .padding(.trailing, 14)
+                }
+                .frame(width: 364)
                 if let r { ReportView(report: r) } else {
                     Text(concrete.isEmpty ? "No concrete hardscapes." : "Choose the concrete to form.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -543,11 +728,13 @@ struct FormworkSheet: View {
             }
         }
         .padding(16)
-        .frame(width: 1120, height: 720)
+        .frame(width: 1134, height: min(720, dialogRoom))
         .onAppear {
             guard !loaded else { return }
             loaded = true
             template = p.formworkTemplates.first ?? FormworkTemplate.stock(metric: metric)[0]
+            // CIVILSTUDIO_SNAPSHOT_COSTS=1 opens the dialog with Costs expanded (headless captures).
+            if ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_COSTS"] == "1" { showCosts = true }
             if let id = preselected, concrete.contains(where: { $0.id == id }) { chosen = [id] } else { chosen = Set(concrete.map(\.id)) }
         }
     }

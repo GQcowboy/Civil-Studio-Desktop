@@ -38,6 +38,29 @@ public struct CurbRun: Identifiable, Sendable {
     /// The solid, swept along the path with mitred corners.
     public var mesh: HardscapeBuilder.Mesh?
     public var onPerimeter: Bool
+    /// The section as it is swept: offset from the path (positive on the section's side) and height above
+    /// the finish surface.
+    public var profile: [(offset: Double, z: Double)] = []
+    /// Where the pavement-side edge of the section is, as an offset from the path: nothing for a curb that
+    /// stands beyond the line it follows, minus its width for one that stands inside the perimeter, so that
+    /// its back is on the perimeter and the perimeter stays the border.
+    public var shift = 0.0
+    public var inside: Bool { shift < 0 }
+
+    /// The edge of the section against the pavement (a curb's face, or the lip of a gutter), and its back.
+    public var facePath: [Point3D] { offsetPath(shift) }
+    public var backPath: [Point3D] { offsetPath(shift + section.outsideWidth) }
+    /// Curb and gutter: the line of the curb's face, where the pan ends.
+    public var gutterPath: [Point3D] { offsetPath(shift + section.gutterWidth) }
+
+    /// The solid made a hair larger all round (`by`, in drawing units), for drawing: where a face of it lies
+    /// in the same plane as a face of the pavement, the curb's is the one seen.
+    public func solid(inflatedBy e: Double) -> HardscapeBuilder.Mesh? {
+        guard profile.count >= 3, e > 0 else { return mesh }
+        let cx = profile.map(\.offset).reduce(0, +) / Double(profile.count), cz = profile.map(\.z).reduce(0, +) / Double(profile.count)
+        let grown = profile.map { (offset: $0.offset + ($0.offset >= cx ? e : -e), z: $0.z + ($0.z >= cz ? e : -e)) }
+        return HardscapeBuilder.sweep(grown, along: path, closed: closed, side: side)
+    }
 
     public func tons(_ u: QuantityUnits) -> Double? { u.tons(volume, unitWeight: section.unitWeight) }
     public func cost(_ u: QuantityUnits) -> Double? { section.unitCost.map { $0 * u.volume(volume) } }
@@ -77,6 +100,25 @@ extension HardscapeBuilder {
             }
         }
         return out
+    }
+
+    /// A section cut down to what lies on the pavement's side of the path (offsets of zero or less) between
+    /// two depths below the finish surface.
+    static func clip(_ profile: [(offset: Double, z: Double)], top: Double, bottom: Double) -> [(offset: Double, z: Double)] {
+        typealias P = (offset: Double, z: Double)
+        func cut(_ pts: [P], _ inside: (P) -> Double) -> [P] {
+            var out: [P] = []
+            for i in pts.indices {
+                let a = pts[i], b = pts[(i + 1) % pts.count], da = inside(a), db = inside(b)
+                if da >= 0 { out.append(a) }
+                if (da > 0 && db < 0) || (da < 0 && db > 0) { let t = da / (da - db); out.append((a.offset + (b.offset - a.offset) * t, a.z + (b.z - a.z) * t)) }
+            }
+            return out
+        }
+        var pts = cut(profile) { -$0.offset }
+        if pts.count >= 3 { pts = cut(pts) { -top - $0.z } }
+        if pts.count >= 3 { pts = cut(pts) { $0.z + bottom } }
+        return pts.count >= 3 ? pts : []
     }
 
     /// Lines across a polygon with holes, in two directions at right angles: `positions` says where they
@@ -261,7 +303,11 @@ extension HardscapeBuilder {
             guard path.count >= 2 else { continue }
             // A thickened edge hangs below the concrete (below the whole section when there is no concrete).
             let slab = concrete > 0 ? concrete : h.section.totalThickness
-            let profile = e.section.profile(slab: slab)
+            var profile = e.section.profile(slab: slab)
+            // Round the perimeter a curb stands inside it, its back on the perimeter, so the perimeter is the
+            // border of the work (flipped, it stands beyond it). Along another line it stands beside the line.
+            let shift = e.line == nil && !e.flip && e.section.kind != .thickenedEdge ? -e.section.outsideWidth : 0
+            if shift != 0 { profile = profile.map { (offset: $0.offset + shift, z: $0.z) } }
             var length = 0.0
             for i in 0..<(closed ? path.count : path.count - 1) {
                 let a = path[i], b = path[(i + 1) % path.count], d = a.plan.distance(to: b.plan)
@@ -270,8 +316,25 @@ extension HardscapeBuilder {
             if e.section.kind == .thickenedEdge, profile.isEmpty {
                 m.warnings.append("\(e.section.name) is no deeper than the pavement, so it adds nothing.")
             }
+            // Round the perimeter, an edge half as wide as the slab meets itself in the middle.
+            if e.section.kind == .thickenedEdge, e.line == nil, !profile.isEmpty, let box = Bounds2D(points: outer) {
+                let reach = e.section.insideWidth(slab: slab)
+                if reach * 2 >= min(box.width, box.height) - 1e-9 {
+                    m.warnings.append("\(e.section.name) reaches in as far as the middle of the slab, so it thickens all of it. Give it a smaller width.")
+                }
+            }
             m.curbs.append(CurbRun(id: e.id, section: e.section, path: path, closed: closed, side: side, length: length, area: e.section.area(slab: slab),
-                                   mesh: sweep(profile, along: path, closed: closed, side: side), onPerimeter: e.line == nil))
+                                   mesh: sweep(profile, along: path, closed: closed, side: side), onPerimeter: e.line == nil, profile: profile, shift: shift))
+            // What stands inside the perimeter takes the place of the courses it passes through: a curb's
+            // width of the slab and base, a thickened edge's share of the base.
+            if e.line == nil {
+                for i in m.layers.indices {
+                    let part = clip(profile, top: m.layers[i].top, bottom: m.layers[i].bottom)
+                    guard part.count >= 3, let solid = sweep(part, along: path, closed: closed, side: side) else { continue }
+                    let taken = min(abs(solid.volume), m.layers[i].volume)
+                    m.layers[i].volume -= taken; m.layers[i].displaced += taken
+                }
+            }
         }
     }
 }

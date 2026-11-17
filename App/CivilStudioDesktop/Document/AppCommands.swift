@@ -24,7 +24,7 @@ enum SheetKind: Identifiable {
     case trenchTemplate(UUID?), trenchMaterials(UUID?)
     case exportIFC, exportPoints, pointDisplay, floorFlatness
     case agentConnector
-    case hardscape(HardscapeDraft), hardscapeReport(UUID?), formwork(UUID?)
+    case hardscape(HardscapeDraft), hardscapeReport(UUID?), formwork(UUID?), hardscapeSurfaces(UUID?)
 
     var id: String {
         switch self {
@@ -85,6 +85,7 @@ enum SheetKind: Identifiable {
         case .hardscape(let d): return "hardscape:\(d.id?.uuidString ?? d.perimeter?.line.uuidString ?? "")"
         case .hardscapeReport(let id): return "hardscapeReport:\(id?.uuidString ?? "")"
         case .formwork(let id): return "formwork:\(id?.uuidString ?? "")"
+        case .hardscapeSurfaces(let id): return "hardscapeSurfaces:\(id?.uuidString ?? "")"
         }
     }
 }

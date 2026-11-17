@@ -145,6 +145,12 @@ final class ModelSCNView: SCNView {
         let sun = SCNNode(); sun.light = SCNLight(); sun.light!.type = .directional; sun.light!.intensity = 900
         sun.eulerAngles = SCNVector3(-Double.pi / 3, Double.pi / 5, 0)
         s.rootNode.addChildNode(sun)
+        // A weaker light from underneath, from the other side: what faces down or away from the sun is still
+        // shaded by which way it faces, so the underside of a slab, a thickened edge or a structure reads as
+        // a shape and not as one flat tone.
+        let fill = SCNNode(); fill.light = SCNLight(); fill.light!.type = .directional; fill.light!.intensity = 380
+        fill.eulerAngles = SCNVector3(Double.pi / 3.4, Double.pi / 5 + 2.4, 0)
+        s.rootNode.addChildNode(fill)
         scene = s
         allowsCameraControl = false
         autoenablesDefaultLighting = false
@@ -1014,6 +1020,21 @@ final class ModelSCNView: SCNView {
                 }
             }
         }
+        // A hardscape that is switched off still shows the surfaces it lists that are on: its finish surface,
+        // finish grade and subgrade, each in its own tone. (With the hardscape on they are inside its solids.)
+        if !isReference {
+            for h in project.hardscapes where project.isHidden(h.id) && !h.listedLevels.isEmpty {
+                let m = doc.cache.hardscapeModel(for: h, project: project)
+                guard m.isValid else { continue }
+                for level in h.listedLevels where !project.isHidden(h.surfaceID(level)) {
+                    let s = m.surface(level, unit: project.linearUnit)
+                    let tone = AppCommands.pavingColor(level == .finishSurface ? (h.section.surface?.material ?? .concrete) : (level == .finishGrade ? .aggregate : .soil))
+                    let n = surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: tone)
+                    pick(n, .surface(s.id), .surface)
+                    parent.addChildNode(n)
+                }
+            }
+        }
         // Hardscapes: each course of the pavement a solid in its material's colour, as it goes to IFC.
         for h in project.hardscapes where !project.isHidden(h.id) {
             let m = isReference ? HardscapeBuilder.build(h, project: project) : doc.cache.hardscapeModel(for: h, project: project)
@@ -1023,8 +1044,13 @@ final class ModelSCNView: SCNView {
                 node.addChildNode(solidNode(m.solid(of: q), color: AppCommands.pavingColor(q.layer.material), exaggeration: ex))
             }
             // Curbs and thickened edges, a shade off the slab so they read against it.
+            // A thickened edge is under the slab, so it is darker again: from below it must not pass for the slab.
             let curbColor = AppCommands.pavingColor(.concrete).blended(withFraction: 0.12, of: .black) ?? AppCommands.pavingColor(.concrete)
-            for c in m.curbs { if let mesh = c.mesh { node.addChildNode(solidNode(mesh, color: curbColor, exaggeration: ex)) } }
+            let edgeColor = AppCommands.pavingColor(.concrete).blended(withFraction: 0.34, of: .black) ?? curbColor
+            // A hair larger than it is, so that where a curb's face lies in the plane of the slab's edge or top
+            // (a curb inside the perimeter, a flush band) the curb is what shows, without flicker.
+            let hair = project.linearUnit.isMetric ? 0.0012 : 0.004
+            for c in m.curbs { if let mesh = c.solid(inflatedBy: hair) { node.addChildNode(solidNode(mesh, color: c.section.kind == .thickenedEdge ? edgeColor : curbColor, exaggeration: ex)) } }
             register(node, reference ?? .hardscape(h.id), .solid)
             parent.addChildNode(node)
             // The corners under the pavement, for measuring down to subgrade (the top is the superline's).

@@ -126,14 +126,14 @@ points, and build the existing ground and the storm network from it."*
 
 ![Agent Connector](docs/screenshots/agent-connector.png)
 
-**What an agent can do** (32 tools, in `CivilCore/Agent`):
+**What an agent can do** (33 tools, in `CivilCore/Agent`):
 
 | | |
 |---|---|
 | The drawing | `get_drawing`, `set_unit` (feet or metres, and the volume unit), `list_points`, `delete_objects`, `undo` |
 | Points and surfaces | `add_points`, `add_polylines` (contours at an elevation), `add_breaklines`, `create_surface`, `get_surface`, `sample_surface` |
 | Pipe networks | `list_catalog` (pipe and structure types, pavement sections, formwork templates), `create_pipe_network`, `add_structures`, `add_pipes`, `get_pipe_network`, `remove_from_network` |
-| Sitework | `create_hardscape` (from breaklines by name or from vertices; a pavement section, courses, or a material and thickness; finish and subgrade surfaces; `replace` updates), `get_hardscape`, `save_formwork_template`, `export_ifc` (pipes and hardscapes) |
+| Sitework | `create_hardscape` (from breaklines by name or from vertices; a pavement section, courses, or a material and thickness; finish surface, finish grade and subgrade surfaces; `replace` updates), `get_hardscape`, `hardscape_surfaces` (the three levels of one hardscape or all of them as surfaces), `save_formwork_template`, `export_ifc` (pipes and hardscapes) |
 | PDF sheets | `pdf_info`, `pdf_render`, `pdf_text`, `pdf_linework`, `pdf_crossings`, `place_pdf`, `import_pdf_linework` |
 | Reports | `create_report`: volumes, takeoff, trench, corridor, parcel, alignment, hardscape or formwork, as text, and as a PDF or CSV file when asked |
 | The app itself | `run_command` (the whole command line), `render_plan` (a picture of the plan view), `render_3d` (a picture of the 3D model from a compass direction and tilt, of everything or a box of the drawing) |
@@ -1099,7 +1099,7 @@ Reports menu lists the same items. Verified headlessly with
 ## Sitework: hardscapes, pavement sections and formwork
 
 A **hardscape** is a paved area (a walk, a slab, a drive, a pad) built from superlines. A closed superline
-is its perimeter at finish grade; any superlines inside it are grade breaks (a ridge, a valley, a crown);
+is its perimeter at the finish surface; any superlines inside it are grade breaks (a ridge, a valley, a crown);
 a pavement section says what it is made of from the finish surface down. Thickness is measured straight
 down, so the pavement goes in the -z direction from the superlines.
 
@@ -1115,8 +1115,9 @@ superline, then the grade breaks (Return for none), or select the superlines fir
   4 in of base, concrete pavement 6 on 6, heavy concrete 8 on 6, asphalt drive 3 on 8, asphalt road 2 over
   4 on 10, pavers on sand and base, gravel) and any saved in the drawing; Save Section keeps the one
   being edited. A picture of the section is drawn to scale beside it;
-- **Finish surface** and **Subgrade surface** checkboxes: either or both are listed with the drawing's
-  surfaces ("<Name> Finish", "<Name> Subgrade") for contours, profiles and volumes against the ground;
+- **Finish Surface**, **Finish Grade** and **Subgrade** checkboxes: any of them are listed with the
+  drawing's surfaces ("<Name> Finish Surface", "<Name> Finish Grade", "<Name> Subgrade") for contours,
+  profiles and volumes against the ground (see Surface from Hardscape below for what each level is);
 - the plan area, perimeter, slope range and each course's volume as you type, and any warnings.
 
 The finish surface is a triangulation of the perimeter with the grade breaks held as triangle edges. A
@@ -1196,13 +1197,61 @@ builds one on the first closed superline without one, `@select hardscape` select
 covers areas, volumes and closed solids on flat, sloped and concave slabs, grade breaks, the cut plan,
 runs, board choice, formwork with shared and curved edges, the reports, IFC and the agent tool.
 
+### Surface from Hardscape
+
+A hardscape has three levels, and each can be a surface of the drawing:
+
+| Level | What it is |
+| --- | --- |
+| **Finish Surface** | the top of the hardscape |
+| **Finish Grade** | the top of the base, which is the bottom of the hardscape (the concrete, asphalt or pavers) |
+| **Subgrade** | the bottom of the base: the bottom of the lowest course |
+
+The hardscape is the surface course and any bound courses under it (a binder under an asphalt surface);
+the base is everything from the first aggregate, sand or soil course down. A section with no base has
+its finish grade at its subgrade, and the dialog says so.
+
+**Design ▸ Sitework ▸ Surface from Hardscape** (`HARDSCAPESURFACE`; also Civil ▸ Surface from Hardscape,
+Create Surfaces on a hardscape in the Prospector, and Surfaces on its properties) opens a dialog
+(`docs/screenshots/hardscape-surfaces-dialog.png`): tick the hardscapes (the one selected, or all of
+them), tick any of the three levels, and Create Surfaces. The section is drawn with the three levels
+marked, and a list shows each surface that will be made, how far below the finish surface it is and its
+elevations, and whether it is new or already listed. Each surface is called "<Hardscape> Finish Surface",
+"<Hardscape> Finish Grade" or "<Hardscape> Subgrade", follows its hardscape when the superlines or the
+section change, and is listed under Surfaces like the other derived surfaces: contours, profiles, the
+3D view, LandXML export and volumes against the existing ground. A level left unticked is left as it is
+unless Remove the surfaces of the levels left unticked is on. One undo step.
+
+Each of these surfaces has its own **eye** in the Prospector, under Surfaces
+(`docs/screenshots/hardscape-surface-eyes.png`), and Show / Hide on its menu; the eye on the Surfaces
+heading and `OBJECTOFF` / `OBJECTON` by name take them too. On, a hardscape surface draws in the plan view
+as any surface does (contours and triangles, by the view's switches); off, it is not drawn, selected or
+not. In the 3D view the surfaces are inside the hardscape's solids, so they show there when the
+hardscape itself is switched off: its finish surface, finish grade and subgrade, whichever are on.
+
+**Picking them in the plan view.** A click on the paving picks the hardscape; clicking the same paving
+again goes on to its finish surface, then finish grade, then subgrade, and round to the hardscape again
+(the status line says which, and the one picked is outlined). With the hardscape switched off the first
+click picks the top surface that is on, as a click in the 3D view does. Surfaces that are off are
+skipped.
+
+The Hardscape dialog has the same three checkboxes for the one hardscape, and its section picture marks
+the levels. Agents: `hardscape_surfaces` (hardscapes by name or all; `finish_surface`, `finish_grade`,
+`subgrade`, true to list and false to remove), `create_hardscape` takes `finish_grade_surface`, and
+`get_hardscape` gives the three `levels` with their depths. Headless: `@hardscape` takes `grade`,
+`@hardscapesurfaces [finish][,grade][,subgrade]` does what the dialog does for every hardscape,
+`CIVILSTUDIO_SNAPSHOT_SHEET=hardscapeSurfaces` opens the dialog, and
+`docs/scripts/hardscape-surfaces-demo.txt` builds three hardscapes and makes their surfaces.
+`HardscapeTests.testFinishSurfaceFinishGradeAndSubgrade` covers the levels of each stock section, the
+surfaces' elevations, names and ids, saving, and a drawing saved before finish grade was a level.
+
 ### Islands, joints, reinforcement, curbs
 
 These were the open items of the first hardscape round; all are in the Hardscape dialog
 (`docs/screenshots/hardscape-details-dialog.png`), the reports, IFC and the agent tools.
 
 - **Islands.** Closed superlines inside the perimeter, ticked under Islands, are left out of the pavement
-  (a planter, a tree well, a column pad). Their elevations are the finish grade along the cut-out; grade
+  (a planter, a tree well, a column pad). Their elevations are the finish surface along the cut-out; grade
   breaks stop at them; the solids get a wall round each hole; areas, volumes, joints and bars leave them
   out. An island that crosses the perimeter or another island is refused with a warning.
 - **Joints** (concrete). Control joints every so far (the dialog suggests 30 times the thickness, up to
@@ -1216,9 +1265,18 @@ These were the open items of the first hardscape round; all are in the Hardscape
   fibre (dosage times the concrete volume).
 - **Curbs and thickened edges.** Add picks a curb section (vertical curb, curb and gutter, flush band,
   thickened edge; sizes editable per curb) and what it follows: the whole perimeter, or another superline
-  (to its right, or flipped to its left). A curb stands outside the line it follows, from its depth below
-  finish grade to its height above; a thickened edge hangs under the slab inside the edge and tapers back
-  to it at one to one. Each is reported by length, section area and volume, drawn in the plan view as a
+  (to its right, or flipped to its left). **Round the perimeter a curb stands inside it**, its back on the
+  perimeter superline, so the superline is the border of the work and nothing reaches past it
+  (`docs/screenshots/curb-inside-border.png`); Beyond on its row stands it outside the perimeter instead.
+  The slab and the base stop at the curb: each course's volume leaves out what the curb stands in the
+  place of, and a thickened edge takes its share out of the base in the same way. Along another superline
+  a curb stands beside the line. A curb runs from its depth below the finish surface to its height above; a thickened edge hangs under the slab inside the edge, exactly as wide
+  as its W and as deep (from the finish surface) as its D. Its inside face is plumb unless it is given a Taper
+  (run per unit of rise: 1 is a haunch at one to one), which adds to the width at the slab's underside
+  only; an edge that reaches the middle of the slab says so. In the 3D view it is a darker concrete than
+  the slab, and the view has a second, weaker light from underneath, so from below the edge reads as a
+  rim under the slab and not as one thick slab (`docs/screenshots/thickened-edge-underside.png`). Each is
+  reported by length, section area and volume, drawn in the plan view as a
   band and in the 3D view as a solid swept along the line with mitred corners, and exported to IFC as an
   `IfcBuildingElementProxy` solid.
 - **Plan hatches.** Each material has its own pattern over the colour: concrete stipple with triangles,
@@ -1239,21 +1297,38 @@ Formwork follows (`docs/screenshots/formwork-curbs-islands.png`):
 - **costs**: boards by the foot or metre per size, stakes and fasteners each, curved form by length; the
   report prices each line and totals them.
 
+**Picking a hardscape in the plan view.** A click on its paving (inside the perimeter, outside its
+islands, and not on a line) selects the hardscape, as the Prospector and the 3D view do; a click on the
+perimeter still picks the superline, and a click in an island picks what is under it. A double-click
+opens the Hardscape dialog on it (`docs/screenshots/hardscape-plan-select.png`).
+
+**Dialogs that fit the screen.** The Formwork dialog's settings (the concrete list, the template and
+Costs) scroll, so with Costs open everything from the top down stays in reach, and the dialog is never
+taller than the screen (`docs/screenshots/formwork-costs-scroll.png`); the Hardscape dialog scrolls its
+settings once courses, curbs and warnings make it taller than the screen.
+
 Agents: `create_hardscape` takes `islands` (or `island_vertices`), `joints` (spacing, depth, kind,
 isolation), `reinforcement` (mesh with sheet size and lap; rebar with bar, spacing, mats, stock length and
 cover; fibre with dosage) and `curbs` (a section by name, or a kind with sizes in inches or millimetres;
-`save_as` keeps it in the drawing's list); `get_hardscape` reports them with their sizes; `list_catalog`
+a thickened edge takes `taper`; `save_as` keeps it in the drawing's list); `get_hardscape` reports them
+with their sizes, and for a thickened edge its `taper` and `reach_under_slab`; `list_catalog`
 lists curb sections and bar sizes; `save_formwork_template` takes `reuse_forms` and the costs; the
 connector's instructions say all this. An update that does not mention one of them keeps it; `false`
 removes it. Checked on a file (`HardscapeTests.testAgentsBuildHardscapes`) and against a test instance of
 the app's connector (a plaza with an island, joints, bars and a curb of its own size; both pictures; the
 quantities and a priced, reused formwork report; the IFC file). Headless, `@hardscape` takes the words `islands`, `joints`, `mesh` / `rebar` / `fibre`, and `curb` /
-`gutter` / `thick`; `docs/scripts/hardscape-details-demo.txt` builds a slab with a planter island, joints,
-bars and a curb, a walk against part of its side, and an asphalt drive.
+`gutter` / `thick`, and `single` for one course of concrete; `@clickplan x,y[,2]` clicks (or double-clicks)
+that point of the plan view through the real mouse handling and logs what it selected;
+`CIVILSTUDIO_SNAPSHOT_COSTS=1` opens the Formwork dialog with Costs expanded.
+`docs/scripts/hardscape-details-demo.txt` builds a slab with a planter island, joints,
+bars and a curb, a walk against part of its side, and an asphalt drive;
+`docs/scripts/hardscape-pick-thick-demo.txt` builds a walk with a planter and a thickened edge and clicks
+on its paving, its island and its perimeter.
 
 Not done: curbs have four parametric shapes, not a drawn profile, and no curb transitions or drop curbs;
 a curb's offset is a plain mitre (a tight inside corner narrower than the curb overlaps itself); a
-thickened edge does not take its volume out of the base course under it; bars are straight and not bent
+curb or thickened edge inside the perimeter comes out of the course volumes but not out of the course
+solids (in 3D and IFC the curb's solid overlaps the slab's); bars are straight and not bent
 or hooked, and chairs and ties are not counted; joints are a grid, not laid out by hand; curves are still
 recognised from their segments, since superlines have no true arcs; a hatch has one scale.
 

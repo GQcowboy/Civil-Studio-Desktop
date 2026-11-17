@@ -150,11 +150,8 @@ final class DerivedCache {
                 if let s = gradingModel(for: g, site: site, project: project).surface { out.append(s) }
             }
         }
-        for h in project.hardscapes where h.finishSurface || h.subgradeSurface {
-            let m = hardscapeModel(for: h, project: project)
-            guard m.isValid else { continue }
-            if h.finishSurface { out.append(m.finishSurface(unit: project.linearUnit)) }
-            if h.subgradeSurface { out.append(m.subgradeSurface(unit: project.linearUnit)) }
+        for h in project.hardscapes where !h.listedLevels.isEmpty {
+            out += hardscapeModel(for: h, project: project).listedSurfaces(unit: project.linearUnit)
         }
         return out
     }

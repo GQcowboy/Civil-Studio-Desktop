@@ -106,6 +106,7 @@ struct CivilMenu: View {
         Button("Structure Catalog…") { document?.commands.present(.structureCatalog) }.disabled(document == nil)
         Button("Trench Template…") { document?.commands.run("TRENCHTEMPLATE") }.disabled(document == nil || (document?.project.pipeNetworks.isEmpty ?? true))
         Button("Hardscape…") { document?.commands.run("HARDSCAPE") }.disabled(document == nil)
+        Button("Surface from Hardscape…") { document?.commands.run("HARDSCAPESURFACE") }.disabled(document == nil || (document?.project.hardscapes.isEmpty ?? true))
         Divider()
         Button("Zoom Extents") { document?.viewState.zoomExtentsRequested += 1 }.keyboardShortcut("e", modifiers: [.command, .shift]).disabled(document == nil)
         Picker("Model Viewports", selection: Binding(get: { document?.viewState.modelLayout ?? .plan }, set: { document?.viewState.modelLayout = $0 })) {

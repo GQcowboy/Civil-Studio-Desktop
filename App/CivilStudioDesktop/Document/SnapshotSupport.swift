@@ -159,6 +159,24 @@ enum SnapshotSupport {
                         }
                         continue
                     }
+                    if line.hasPrefix("@clickplan ") {
+                        // "@clickplan x,y[,2]": a plain click (or a double-click) at that point of the drawing in the plan
+                        // view, through the same mouse handling as a real one, and what it selected.
+                        let parts = line.dropFirst(11).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                        func planIn(_ v: NSView?) -> PlanNSView? {
+                            guard let v else { return nil }
+                            if let p = v as? PlanNSView { return p }
+                            for c in v.subviews { if let p = planIn(c) { return p } }
+                            return nil
+                        }
+                        let plan = NSApp.windows.filter { $0.isVisible && $0.sheetParent == nil }.compactMap { planIn($0.contentView) }.first
+                        if parts.count >= 2, let plan {
+                            plan.scriptedClick(at: Point2D(x: parts[0], y: parts[1]), count: parts.count > 2 ? Int(parts[2]) : 1)
+                            let sel = document.viewState.selection.map { "\($0)" } ?? "nothing"
+                            document.engine.log("script: clickplan \(parts[0]),\(parts[1]) selected \(sel.prefix(40)), \(document.viewState.selectedRefs.count) ref(s), sheet \(document.commands.sheet.map { "\($0)".prefix(24) } ?? "none")")
+                        } else { document.engine.log("script: @clickplan needs x,y and the plan view") }
+                        continue
+                    }
                     if line.hasPrefix("@wheel ") {
                         // Send a scroll-wheel event to the plan canvas: "@wheel 3" is
                         // three notches forward, "@wheel -120,precise" a trackpad swipe.
@@ -438,6 +456,17 @@ enum SnapshotSupport {
                         if sources.isEmpty { document.engine.log("script: @stakeout needs a selection") } else { document.commands.createStakeout(sources: sources, options: o, surfaceID: nil) }
                         continue
                     }
+                    if line.hasPrefix("@hardscapesurfaces") {
+                        // "@hardscapesurfaces [finish][,grade][,subgrade]": lists those levels of every hardscape as
+                        // surfaces, as Surface from Hardscape does (no words: all three).
+                        let parts = line.dropFirst("@hardscapesurfaces".count).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+                        var set: [HardscapeLevel: Bool] = [:]
+                        if parts.isEmpty || parts.contains("finish") { set[.finishSurface] = true }
+                        if parts.isEmpty || parts.contains("grade") { set[.finishGrade] = true }
+                        if parts.isEmpty || parts.contains("subgrade") { set[.subgrade] = true }
+                        document.commands.setHardscapeSurfaces(Set(document.project.hardscapes.map(\.id)), levels: set)
+                        continue
+                    }
                     if line.hasPrefix("@hardscape") {
                         // @hardscape [n][,finish][,subgrade]: builds a hardscape on the first closed superline that
                         // has none yet, with the open superlines that reach into it as grade breaks and the n-th
@@ -455,12 +484,13 @@ enum SnapshotSupport {
                             }.map(\.ref)
                             let sections = document.project.pavementSections
                             let n = parts.compactMap { Int($0) }.first ?? 1
-                            let section = sections[max(0, min(sections.count - 1, n - 1))]
+                            let metric = document.project.linearUnit.isMetric
+                            // "single": one course of concrete (4 in or 100 mm), as the dialog's plain material and thickness give.
+                            let section = parts.contains("single") ? PavementSection.single(.concrete, thickness: metric ? 0.1 : 4.0 / 12, metric: metric) : sections[max(0, min(sections.count - 1, n - 1))]
                             var h = Hardscape(name: document.commands.nextHardscapeName(), perimeter: edge.ref, gradeBreaks: breaks, section: section,
-                                              finishSurface: parts.contains("finish"), subgradeSurface: parts.contains("subgrade"))
+                                              finishSurface: parts.contains("finish"), subgradeSurface: parts.contains("subgrade"), finishGradeSurface: parts.contains("grade"))
                             // More words add what goes with concrete: "islands" (closed superlines inside the edge), "joints",
                             // "mesh" | "rebar" | "fibre", "curb" | "gutter" | "thick" (round the perimeter).
-                            let metric = document.project.linearUnit.isMetric
                             if parts.contains("islands") {
                                 let ring = edge.line.points.map(\.plan)
                                 h.islands = lines.filter { l in l.line.closed && l.ref != edge.ref && !used.contains(l.ref) && l.line.points.allSatisfy { PolygonGeometry.contains(ring, $0.plan) } }.map(\.ref)
@@ -725,6 +755,7 @@ enum SnapshotSupport {
                 if let h = p.hardscapes.first { document.commands.present(.hardscape(HardscapeDraft(id: h.id))) }
                 else if let edge = document.commands.superlines().first(where: { $0.line.closed }) { document.commands.present(.hardscape(HardscapeDraft(id: nil, perimeter: edge.ref))) }
             case "hardscapeReport": document.commands.present(.hardscapeReport(nil))
+            case "hardscapeSurfaces": document.commands.present(.hardscapeSurfaces(nil))
             case "formwork": document.commands.present(.formwork(nil))
             case "trenchTemplate": document.commands.present(.trenchTemplate(p.pipeNetworks.first?.id))
             case "trenchMaterials": document.commands.present(.trenchMaterials(p.pipeNetworks.first?.id))

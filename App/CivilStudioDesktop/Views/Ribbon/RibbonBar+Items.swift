@@ -103,7 +103,7 @@ extension RibbonBar {
         case "design.sites.elevation-editor": return !({ if case .featureLine = viewState.selection { return false } else { return true } }())
         case "cmd.TRENCHTEMPLATE": return !(!hasNetwork)
         case "cmd.HARDSCAPE": return hasFeatureLine || !document.project.hardscapes.isEmpty
-        case "cmd.HARDSCAPEREPORT": return !document.project.hardscapes.isEmpty
+        case "cmd.HARDSCAPEREPORT", "cmd.HARDSCAPESURFACE": return !document.project.hardscapes.isEmpty
         case "cmd.FORMWORK": return document.project.hardscapes.contains { $0.section.isConcrete }
         case "app.exportPoints": return !(!hasPoints)
         case "cmd.APPLYDESCKEYS": return !(!hasPoints)

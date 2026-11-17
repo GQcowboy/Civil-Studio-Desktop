@@ -17,7 +17,7 @@ struct HardscapeDraft: Hashable {
 final class HardscapeCommand: CadCommand {
     static let names = ["HARDSCAPE", "CREATEHARDSCAPE", "PAVEMENT"]
     static let title = "Hardscape"
-    static let help = "Builds a paved area from a closed superline (the perimeter at finish grade) and superlines inside it (grade breaks): material, thickness, base courses, surfaces"
+    static let help = "Builds a paved area from a closed superline (the perimeter at the finish surface) and superlines inside it (grade breaks): material, thickness, base courses, surfaces"
     private var perimeter: SuperlineRef?
 
     private func superline(_ r: EntityRef) -> SuperlineRef? {
@@ -98,7 +98,39 @@ final class FormworkCommand: CadCommand {
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
 }
 
+/// HARDSCAPESURFACE: lists the levels of hardscapes as surfaces: the finish surface, finish grade, subgrade.
+final class HardscapeSurfacesCommand: CadCommand {
+    static let names = ["HARDSCAPESURFACE", "HARDSCAPESURFACES", "SURFACEFROMHARDSCAPE", "CREATESURFACEFROMHARDSCAPE"]
+    static let title = "Surface from Hardscape"
+    static let help = "Creates surfaces from hardscapes: the finish surface (top of the hardscape), finish grade (top of the base, under the hardscape) and subgrade (bottom of the base), any or all of them"
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        guard !ctx.project.hardscapes.isEmpty else { ctx.error("No hardscapes in the drawing. Hardscape builds one from a closed superline."); return .done }
+        var id: UUID?
+        if case .hardscape(let h) = ctx.viewState.selection { id = h }
+        ctx.document.commands.present(.hardscapeSurfaces(id))
+        return .done
+    }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
+}
+
 extension AppCommands {
+    /// Lists, or stops listing, levels of the hardscapes named as surfaces, and says which there are now.
+    func setHardscapeSurfaces(_ ids: Set<UUID>, levels: [HardscapeLevel: Bool]) {
+        let before = Set(document.project.hardscapes.filter { ids.contains($0.id) }.flatMap { h in h.listedLevels.map { h.surfaceName($0) } })
+        var after: [String] = []
+        document.mutate("Hardscape Surfaces") { p in after = p.setHardscapeSurfaces(ids, levels: levels) }
+        let made = after.filter { !before.contains($0) }, removed = before.subtracting(after).sorted()
+        var msg = made.isEmpty ? "No new hardscape surfaces" : "Created \(made.count) surface\(made.count == 1 ? "" : "s") from hardscapes: \(made.joined(separator: ", "))"
+        if !removed.isEmpty { msg += "; removed \(removed.joined(separator: ", "))" }
+        msg += ". They follow their hardscapes and are listed under Surfaces."
+        document.viewState.log(msg); document.engine.log(msg)
+        // The first new one is selected, so it shows at once.
+        if let name = made.first, let s = document.derivedSurfaces.first(where: { $0.name == name }) {
+            document.viewState.selectedRefs = []
+            document.viewState.selection = .surface(s.id)
+        }
+    }
+
     /// Every superline of the drawing with where it is, for the dialog's pickers.
     func superlines() -> [(ref: SuperlineRef, line: FeatureLine, site: String)] {
         document.project.sites.flatMap { s in s.featureLines.map { (SuperlineRef(site: s.id, line: $0.id), $0, s.name) } }
@@ -133,9 +165,7 @@ extension AppCommands {
         let p = document.project, q = p.quantities
         var msg = "\(isNew ? "Created" : "Updated") \(h.name): \(h.section.name), " + String(format: "%.1f %@² in plan", m.planArea, p.linearUnit.abbreviation)
         msg += m.layers.map { String(format: ", %@ %.2f %@", $0.layer.name.lowercased(), q.reported($0.volume), q.reportedLabel) }.joined()
-        var surfaces: [String] = []
-        if h.finishSurface { surfaces.append("\(h.name) Finish") }
-        if h.subgradeSurface { surfaces.append("\(h.name) Subgrade") }
+        let surfaces = h.listedLevels.map { h.surfaceName($0) }
         if !surfaces.isEmpty { msg += "; surface\(surfaces.count == 1 ? "" : "s") \(surfaces.joined(separator: " and "))" }
         msg += "."
         document.viewState.log(msg); document.engine.log(msg)

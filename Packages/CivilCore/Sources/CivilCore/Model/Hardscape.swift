@@ -23,6 +23,10 @@ public enum PavingMaterial: String, Codable, CaseIterable, Identifiable, Sendabl
         }
     }
 
+    /// Loose material placed and compacted under a pavement (base, bedding, fill), as against the pavement
+    /// itself.
+    public var isGranular: Bool { self == .aggregate || self == .sand || self == .soil }
+
     /// In-place unit weight: short tons per cubic yard, or tonnes per cubic metre.
     public func stockUnitWeight(metric: Bool) -> Double {
         switch self {
@@ -83,6 +87,16 @@ public struct PavementSection: Identifiable, Hashable, Codable, Sendable {
         return t
     }
 
+    /// How deep the hardscape itself goes: the surface course and the bound courses under it (concrete,
+    /// asphalt, pavers), down to the top of the first base or bedding course. Its bottom is finish grade.
+    public var pavingThickness: Double {
+        var t = 0.0
+        for (i, l) in layers.enumerated() { if i == 0 || !l.material.isGranular { t += max(l.thickness, 0) } else { break } }
+        return t
+    }
+    /// Whether there is a base or bedding course under the hardscape (so finish grade is above subgrade).
+    public var hasBase: Bool { totalThickness - pavingThickness > 1e-9 }
+
     /// A one-course section: just a material and a thickness.
     public static func single(_ material: PavingMaterial, thickness: Double, metric: Bool) -> PavementSection {
         PavementSection(name: material.label, layers: [PavementLayer(name: "Surface", material: material, thickness: thickness, unitWeight: material.stockUnitWeight(metric: metric))])
@@ -117,16 +131,53 @@ public struct SuperlineRef: Hashable, Codable, Sendable {
 /// A paved area: a closed superline for the perimeter at finish grade, superlines inside it for grade
 /// breaks, and the pavement section under it. The solid, the surfaces and the quantities are worked out
 /// from the superlines as they are now, so editing a superline moves the hardscape with it.
+/// The three levels of a hardscape that can be listed as surfaces, from the top down.
+public enum HardscapeLevel: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// The top of the hardscape.
+    case finishSurface
+    /// The top of the base, which is the bottom of the hardscape (the concrete, asphalt or pavers).
+    case finishGrade
+    /// The bottom of the base: the bottom of the lowest course.
+    case subgrade
+
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .finishSurface: return "Finish Surface"
+        case .finishGrade: return "Finish Grade"
+        case .subgrade: return "Subgrade"
+        }
+    }
+    /// What the level is, in a few words.
+    public var meaning: String {
+        switch self {
+        case .finishSurface: return "top of the hardscape"
+        case .finishGrade: return "top of the base, under the hardscape"
+        case .subgrade: return "bottom of the base"
+        }
+    }
+    /// How far below the finish surface the level is, for a pavement section.
+    public func depth(in section: PavementSection) -> Double {
+        switch self {
+        case .finishSurface: return 0
+        case .finishGrade: return section.pavingThickness
+        case .subgrade: return section.totalThickness
+        }
+    }
+}
+
 public struct Hardscape: Identifiable, Hashable, Codable, Sendable {
     public var id: UUID
     public var name: String
     public var perimeter: SuperlineRef
     public var gradeBreaks: [SuperlineRef]
     public var section: PavementSection
-    /// Lists the finish surface (the top of the pavement) with the drawing's surfaces.
+    /// Lists the finish surface (the top of the hardscape) with the drawing's surfaces.
     public var finishSurface: Bool
     /// Lists the subgrade surface (the bottom of the lowest course) with the drawing's surfaces.
     public var subgradeSurface: Bool
+    /// Lists the finish grade surface (the top of the base, under the hardscape) with the drawing's surfaces.
+    public var finishGradeSurface: Bool = false
     public var notes: String
     /// Closed superlines inside the perimeter that are left out of the pavement: a planter, a tree well, a
     /// column pad. Their elevations are the finish grade along the cut-out.
@@ -139,13 +190,13 @@ public struct Hardscape: Identifiable, Hashable, Codable, Sendable {
     public var edges: [HardscapeEdge] = []
 
     public init(id: UUID = UUID(), name: String, perimeter: SuperlineRef, gradeBreaks: [SuperlineRef] = [], section: PavementSection, finishSurface: Bool = true, subgradeSurface: Bool = false, notes: String = "",
-                islands: [SuperlineRef] = [], joints: JointSpec? = nil, reinforcement: Reinforcement? = nil, edges: [HardscapeEdge] = []) {
+                islands: [SuperlineRef] = [], joints: JointSpec? = nil, reinforcement: Reinforcement? = nil, edges: [HardscapeEdge] = [], finishGradeSurface: Bool = false) {
         self.id = id; self.name = name; self.perimeter = perimeter; self.gradeBreaks = gradeBreaks; self.section = section
-        self.finishSurface = finishSurface; self.subgradeSurface = subgradeSurface; self.notes = notes
+        self.finishSurface = finishSurface; self.subgradeSurface = subgradeSurface; self.finishGradeSurface = finishGradeSurface; self.notes = notes
         self.islands = islands; self.joints = joints; self.reinforcement = reinforcement; self.edges = edges
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, perimeter, gradeBreaks, section, finishSurface, subgradeSurface, notes, islands, joints, reinforcement, edges }
+    private enum CodingKeys: String, CodingKey { case id, name, perimeter, gradeBreaks, section, finishSurface, subgradeSurface, finishGradeSurface, notes, islands, joints, reinforcement, edges }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -156,6 +207,7 @@ public struct Hardscape: Identifiable, Hashable, Codable, Sendable {
         section = try c.decode(PavementSection.self, forKey: .section)
         finishSurface = try c.decodeIfPresent(Bool.self, forKey: .finishSurface) ?? true
         subgradeSurface = try c.decodeIfPresent(Bool.self, forKey: .subgradeSurface) ?? false
+        finishGradeSurface = try c.decodeIfPresent(Bool.self, forKey: .finishGradeSurface) ?? false
         notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
         islands = try c.decodeIfPresent([SuperlineRef].self, forKey: .islands) ?? []
         joints = try c.decodeIfPresent(JointSpec.self, forKey: .joints)
@@ -166,6 +218,36 @@ public struct Hardscape: Identifiable, Hashable, Codable, Sendable {
     /// Ids of the surfaces a hardscape lists, the same from one launch to the next.
     public var finishSurfaceID: UUID { PipeNetwork.stableID("hardscape-finish|\(id.uuidString)") }
     public var subgradeSurfaceID: UUID { PipeNetwork.stableID("hardscape-subgrade|\(id.uuidString)") }
+    public var finishGradeSurfaceID: UUID { PipeNetwork.stableID("hardscape-finish-grade|\(id.uuidString)") }
+
+    /// Whether a level is listed as a surface.
+    public subscript(lists level: HardscapeLevel) -> Bool {
+        get {
+            switch level {
+            case .finishSurface: return finishSurface
+            case .finishGrade: return finishGradeSurface
+            case .subgrade: return subgradeSurface
+            }
+        }
+        set {
+            switch level {
+            case .finishSurface: finishSurface = newValue
+            case .finishGrade: finishGradeSurface = newValue
+            case .subgrade: subgradeSurface = newValue
+            }
+        }
+    }
+    /// The levels listed as surfaces, from the top down.
+    public var listedLevels: [HardscapeLevel] { HardscapeLevel.allCases.filter { self[lists: $0] } }
+    public func surfaceID(_ level: HardscapeLevel) -> UUID {
+        switch level {
+        case .finishSurface: return finishSurfaceID
+        case .finishGrade: return finishGradeSurfaceID
+        case .subgrade: return subgradeSurfaceID
+        }
+    }
+    /// What a level's surface is called: "Patio Finish Grade".
+    public func surfaceName(_ level: HardscapeLevel) -> String { "\(name) \(level.label)" }
 }
 
 // MARK: - Joints, reinforcement, curbs
@@ -268,8 +350,8 @@ public struct CurbSection: Identifiable, Hashable, Codable, Sendable {
     public var id: UUID
     public var name: String
     public var kind: Kind
-    /// Vertical curb and band: the width. Curb and gutter: the top of the curb. Thickened edge: the width at
-    /// full depth.
+    /// Vertical curb and band: the width. Curb and gutter: the top of the curb. Thickened edge: how far it
+    /// reaches in under the slab from the edge, at its full depth.
     public var width: Double
     /// How far the top stands above finish grade (zero for a band or a thickened edge).
     public var height: Double
@@ -281,15 +363,26 @@ public struct CurbSection: Identifiable, Hashable, Codable, Sendable {
     public var gutterDrop: Double
     public var unitWeight: Double?
     public var unitCost: Double?
+    /// Thickened edge: how far the inside face leans back for each unit it rises to the slab (1 = a haunch at
+    /// one to one). Nothing: the inside face is plumb, and the edge is exactly its width.
+    public var taper: Double?
 
-    public init(id: UUID = UUID(), name: String, kind: Kind, width: Double, height: Double, depth: Double, gutterWidth: Double = 0, gutterDrop: Double = 0, unitWeight: Double? = nil, unitCost: Double? = nil) {
+    public init(id: UUID = UUID(), name: String, kind: Kind, width: Double, height: Double, depth: Double, gutterWidth: Double = 0, gutterDrop: Double = 0, unitWeight: Double? = nil, unitCost: Double? = nil, taper: Double? = nil) {
         self.id = id; self.name = name; self.kind = kind; self.width = width; self.height = height; self.depth = depth
-        self.gutterWidth = gutterWidth; self.gutterDrop = gutterDrop; self.unitWeight = unitWeight; self.unitCost = unitCost
+        self.gutterWidth = gutterWidth; self.gutterDrop = gutterDrop; self.unitWeight = unitWeight; self.unitCost = unitCost; self.taper = taper
+    }
+
+    /// How far a thickened edge reaches in under a slab of this thickness, at the slab's underside: its width,
+    /// and the lean of its inside face when it has one.
+    public func insideWidth(slab: Double) -> Double {
+        guard kind == .thickenedEdge else { return 0 }
+        return width + max(taper ?? 0, 0) * max(depth - slab, 0)
     }
 
     /// The outline of the section, counter-clockwise: offset away from the pavement, and height above finish
-    /// grade. A thickened edge needs the slab's thickness (it is what hangs below the slab, tapering back
-    /// to it at one to one), and runs to negative offsets, under the slab.
+    /// grade. A thickened edge needs the slab's thickness (it is what hangs below the slab, as wide as its
+    /// width, with its inside face plumb or leaning back by its taper), and runs to negative offsets, under
+    /// the slab.
     public func profile(slab: Double = 0) -> [(offset: Double, z: Double)] {
         switch kind {
         case .vertical, .band:
@@ -300,7 +393,7 @@ public struct CurbSection: Identifiable, Hashable, Codable, Sendable {
         case .thickenedEdge:
             let extra = max(depth - slab, 0)
             guard extra > 0 else { return [] }
-            return [(0, -depth), (0, -slab), (-(width + extra), -slab), (-width, -depth)]
+            return [(0, -depth), (0, -slab), (-insideWidth(slab: slab), -slab), (-width, -depth)]
         }
     }
 
@@ -337,7 +430,8 @@ public struct HardscapeEdge: Identifiable, Hashable, Codable, Sendable {
     /// The superline it follows; nil for the whole perimeter.
     public var line: SuperlineRef?
     public var section: CurbSection
-    /// Along a superline, the curb stands to the right of the line's direction; flipped, to the left.
+    /// Along a superline, the curb stands to the right of the line's direction; flipped, to the left. Round
+    /// the perimeter, a curb stands inside it, its back on the perimeter; flipped, beyond it.
     public var flip: Bool
 
     public init(id: UUID = UUID(), line: SuperlineRef? = nil, section: CurbSection, flip: Bool = false) {

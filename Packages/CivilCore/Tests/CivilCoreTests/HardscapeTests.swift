@@ -41,7 +41,7 @@ final class HardscapeTests: XCTestCase {
         XCTAssertEqual(SurfaceQuery(surface: finish).elevation(at: Point2D(x: 13, y: 7))!, 100, accuracy: 1e-9)
         XCTAssertEqual(SurfaceQuery(surface: sub).elevation(at: Point2D(x: 13, y: 7))!, 99, accuracy: 1e-9)
         XCTAssertEqual(finish.id, m.hardscape.finishSurfaceID); XCTAssertNotEqual(finish.id, sub.id)
-        XCTAssertEqual(finish.name, "Slab Finish"); XCTAssertEqual(sub.name, "Slab Subgrade")
+        XCTAssertEqual(finish.name, "Slab Finish Surface"); XCTAssertEqual(sub.name, "Slab Subgrade")
         // Drawn the other way round, or with the first point repeated at the end, it is the same slab.
         let closed = rect(40, 20).reversed() + [rect(40, 20).reversed().first!]
         let again = HardscapeBuilder.build(hardscape(), perimeter: Array(closed), gradeBreaks: [])
@@ -112,6 +112,57 @@ final class HardscapeTests: XCTestCase {
                           section: PavementSection.stock(metric: false)[1], finishSurface: true, subgradeSurface: true)
         p.hardscapes = [h]
         return (p, h)
+    }
+
+    func testFinishSurfaceFinishGradeAndSubgrade() throws {
+        // The hardscape is the surface course and the bound courses under it; finish grade is its bottom,
+        // the top of the base; subgrade is the bottom of the base.
+        let stock = PavementSection.stock(metric: false)
+        XCTAssertEqual(stock[1].pavingThickness, 0.5, accuracy: 1e-12); XCTAssertTrue(stock[1].hasBase)                // 6 in concrete on 6 in base
+        XCTAssertEqual(stock[4].pavingThickness, 0.5, accuracy: 1e-12); XCTAssertEqual(stock[4].totalThickness, 16.0 / 12, accuracy: 1e-12)   // 2 in over 4 in asphalt on 10 in base
+        XCTAssertEqual(stock[5].pavingThickness, 2.375 / 12, accuracy: 1e-12)                                          // pavers, on sand and base
+        XCTAssertEqual(stock[6].pavingThickness, 0.5, accuracy: 1e-12); XCTAssertFalse(stock[6].hasBase)               // gravel is its own surface
+        let plain = PavementSection.single(.concrete, thickness: 4.0 / 12, metric: false)
+        XCTAssertFalse(plain.hasBase); XCTAssertEqual(HardscapeLevel.finishGrade.depth(in: plain), HardscapeLevel.subgrade.depth(in: plain), accuracy: 1e-12)
+        XCTAssertEqual(HardscapeLevel.allCases.map { $0.depth(in: stock[1]) }, [0, 0.5, 1])
+        XCTAssertEqual(HardscapeLevel.allCases.map(\.label), ["Finish Surface", "Finish Grade", "Subgrade"])
+
+        var (p, h) = drawing()
+        XCTAssertEqual(h.listedLevels, [.finishSurface, .subgrade]); XCTAssertFalse(h.finishGradeSurface)
+        XCTAssertEqual(p.hardscapeSurfaces.map(\.name), ["Pad Finish Surface", "Pad Subgrade"])
+        // One hardscape, or all of them: each level named is switched; one left out stays as it was.
+        XCTAssertEqual(p.setHardscapeSurfaces([h.id], levels: [.finishGrade: true]), ["Pad Finish Surface", "Pad Finish Grade", "Pad Subgrade"])
+        h = p.hardscapes[0]
+        let m = HardscapeBuilder.build(h, project: p)
+        let surfaces = m.listedSurfaces(unit: .foot)
+        XCTAssertEqual(surfaces.map(\.name), ["Pad Finish Surface", "Pad Finish Grade", "Pad Subgrade"])
+        XCTAssertEqual(Set(surfaces.map(\.id)).count, 3); XCTAssertEqual(surfaces[1].id, h.finishGradeSurfaceID)
+        XCTAssertEqual(surfaces.map(\.triangles.count), [m.triangles.count, m.triangles.count, m.triangles.count])
+        // Under the ridge at 100.5 the finish grade is 6 in down and the subgrade a foot down.
+        let at = Point2D(x: 20, y: 10)
+        XCTAssertEqual(surfaces.map { SurfaceQuery(surface: $0).elevation(at: at)! }, [100.5, 100, 99.5])
+        XCTAssertEqual(m.finishGradeSurface(unit: .foot).vertices.map(\.z).min()!, 99.5, accuracy: 1e-9)
+        // Saved and read back; a drawing saved before finish grade was a level reads it as not listed.
+        let back = try ProjectCodec.decode(try ProjectCodec.encode(p))
+        XCTAssertEqual(back.hardscapes[0].listedLevels, HardscapeLevel.allCases)
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(h)) as? [String: Any])
+        old["finishGradeSurface"] = nil
+        XCTAssertEqual(try JSONDecoder().decode(Hardscape.self, from: JSONSerialization.data(withJSONObject: old)).listedLevels, [.finishSurface, .subgrade])
+        // Each surface has an eye of its own: off, it stays off; no longer listed, it is forgotten.
+        XCTAssertEqual(p.switchables(matching: "Pad Finish Grade").map(\.id), [h.finishGradeSurfaceID])
+        p.setHidden([h.finishGradeSurfaceID, h.subgradeSurfaceID], true)
+        XCTAssertTrue(p.isHidden(h.finishGradeSurfaceID)); XCTAssertTrue(p.isOff(h.subgradeSurfaceID)); XCTAssertFalse(p.isHidden(h.id))
+        XCTAssertTrue(try ProjectCodec.decode(try ProjectCodec.encode(p)).isHidden(h.finishGradeSurfaceID))
+        p.setHardscapeSurfaces([h.id], levels: [.subgrade: false])
+        p.setHidden([h.finishSurfaceID], true)
+        XCTAssertFalse(p.isHidden(h.subgradeSurfaceID)); XCTAssertTrue(p.isHidden(h.finishGradeSurfaceID))
+        p.setHidden([h.finishSurfaceID, h.finishGradeSurfaceID], false)
+        // Switched off again, for every hardscape.
+        XCTAssertEqual(p.setHardscapeSurfaces(Set(p.hardscapes.map(\.id)), levels: [.finishSurface: false, .finishGrade: false, .subgrade: false]), [])
+        XCTAssertTrue(p.hardscapeSurfaces.isEmpty)
+        // The quantities report says which levels are surfaces.
+        p.setHardscapeSurfaces([h.id], levels: [.finishGrade: true, .subgrade: true])
+        XCTAssertEqual(ReportDocument.hardscapes([HardscapeBuilder.build(p.hardscapes[0], project: p)], project: p).tables[0].rows[0].last, "Finish Grade, Subgrade")
     }
 
     func testAHardscapeOfADrawingFollowsItsSuperlines() throws {
@@ -337,17 +388,17 @@ final class HardscapeTests: XCTestCase {
         XCTAssertEqual(made["courses"]?.array?[0]["volume"]?.double ?? 0, 800 * 0.5 / 27, accuracy: 1e-3)
         XCTAssertEqual(made["courses"]?.array?[1]["material"]?.string, "aggregate")
         XCTAssertEqual(made["grade_break_segments_held"]?.string, "1 of 1")
-        XCTAssertEqual(made["surfaces"]?.array?.compactMap(\.string), ["Patio Finish", "Patio Subgrade"])
+        XCTAssertEqual(made["surfaces"]?.array?.compactMap(\.string), ["Patio Finish Surface", "Patio Subgrade"])
         XCTAssertEqual(host.project.hardscapes.count, 1); XCTAssertTrue(host.project.pavementSections.contains { $0.name == "Patio section" })
         // It is in the drawing's summary, and its surfaces read like any other.
         let drawing = json(call("get_drawing", [:]))
         XCTAssertEqual(drawing["hardscapes"]?.array?.first?["name"]?.string, "Patio")
-        XCTAssertEqual(drawing["derived_surfaces"]?.array?.compactMap { $0["name"]?.string }, ["Patio Finish", "Patio Subgrade"])
+        XCTAssertEqual(drawing["derived_surfaces"]?.array?.compactMap { $0["name"]?.string }, ["Patio Finish Surface", "Patio Subgrade"])
         XCTAssertEqual(drawing["breaklines"]?.array?.first?["closed"]?.bool, true)
         let heights = json(call("sample_surface", ["surface": "Patio Subgrade", "points": [[30, 20], [20, 10]]]))
         XCTAssertEqual(heights["elevations"]?.array?[0].double ?? 0, 101.5 - 10.0 / 12, accuracy: 1e-3)
         XCTAssertEqual(heights["elevations"]?.array?[1].double ?? 0, 101.15 - 10.0 / 12, accuracy: 1e-3)
-        XCTAssertTrue(call("create_report", ["report": "volumes", "base": "EG", "comparison": "Patio Finish"]).text.contains("Fill"))
+        XCTAssertTrue(call("create_report", ["report": "volumes", "base": "EG", "comparison": "Patio Finish Surface"]).text.contains("Fill"))
 
         // By name, from a section; an update in place; and what goes wrong said plainly.
         _ = json(call("add_breaklines", ["lines": [["name": "Walk", "closed": true, "vertices": [[60, 10, 100.5], [90, 10, 100.5], [90, 15, 100.5], [60, 15, 100.5]]]]]))
@@ -418,6 +469,25 @@ final class HardscapeTests: XCTestCase {
         XCTAssertTrue(call("create_hardscape", ["perimeter": "Court edge", "material": "concrete", "thickness": 6, "joints": ["depth": 9]]).text.contains("less than the concrete thickness"))
         let slabs = try String(contentsOf: { _ = call("export_ifc", ["path": "court", "hardscapes": ["Court"]]); return folder.appendingPathComponent("court.ifc") }(), encoding: .utf8)
         XCTAssertTrue(slabs.contains("IFCBUILDINGELEMENTPROXY")); XCTAssertTrue(slabs.contains("'KERB'"))
+        // Surfaces from hardscapes: finish grade and subgrade of the court, on top of its finish surface.
+        let levels = json(call("hardscape_surfaces", ["hardscapes": ["Court"], "finish_grade": true, "subgrade": true]))["hardscapes"]?.array?.first
+        XCTAssertEqual(levels?["surfaces"]?.array?.compactMap { $0["surface"]?.string }, ["Court Finish Surface", "Court Finish Grade", "Court Subgrade"])
+        XCTAssertEqual(levels?["surfaces"]?.array?.compactMap { $0["depth_below_finish_surface"]?.double }, [0, 8, 8]); XCTAssertNotNil(levels?["note"]?.string)   // 8 in of concrete, no base
+        XCTAssertTrue(json(call("get_surface", ["surface": "Court Finish Grade"]))["triangles"]?.double ?? 0 > 0)
+        XCTAssertEqual(json(call("get_hardscape", ["hardscape": "Court"]))["levels"]?.array?.count, 3)
+        let fewer = json(call("hardscape_surfaces", ["finish_grade": false]))["hardscapes"]?.array ?? []
+        XCTAssertFalse(fewer.contains { ($0["surfaces"]?.array ?? []).contains { $0["level"]?.string == "finishGrade" } })
+        XCTAssertTrue(call("hardscape_surfaces", ["hardscapes": ["Court"]]).text.contains("Say which levels"))
+        XCTAssertTrue(call("hardscape_surfaces", ["hardscapes": ["Nowhere"], "subgrade": true]).isError)
+        // A thickened edge is as wide as asked (18 in), and wider at the slab's underside only when it is given a taper.
+        func footing(_ taper: Double?) -> JSONValue? {
+            var curb: [String: JSONValue] = ["kind": "thickened edge", "width": 18, "depth": 24]
+            if let taper { curb["taper"] = .number(taper) }
+            return json(call("create_hardscape", ["name": "Court", "perimeter": "Court edge", "material": "concrete", "thickness": 6, "replace": true, "curbs": [.object(curb)]]))["curbs"]?.array?.first
+        }
+        XCTAssertEqual(footing(nil)?["reach_under_slab"]?.double, 18); XCTAssertEqual(footing(nil)?["taper"]?.double, 0)
+        XCTAssertEqual(footing(1)?["reach_under_slab"]?.double, 36); XCTAssertEqual(footing(1)?["taper"]?.double, 1)
+        XCTAssertTrue(call("create_hardscape", ["name": "Court", "perimeter": "Court edge", "material": "concrete", "thickness": 6, "replace": true, "curbs": [["kind": "thickened edge", "taper": 40]]]).text.contains("taper"))
     }
     // MARK: Islands, joints, reinforcement, curbs
 
@@ -504,8 +574,17 @@ final class HardscapeTests: XCTestCase {
         // Curb and gutter: 24 in by 6 in under the pan and curb, the curb 6 x 6 above, less the 1 in fall of the pan.
         XCTAssertEqual(gutter.area(), 2 * 0.5 + 0.5 * 0.5 - 1.5 * (1.0 / 12) / 2, accuracy: 1e-9)
         XCTAssertEqual(gutter.outsideWidth, 2, accuracy: 1e-12)
-        // A thickened edge 12 in deep under a 6 in slab: 6 in more for 12 in, tapering back at one to one.
-        XCTAssertEqual(thick.area(slab: 0.5), 0.5 * 1 + 0.5 * 0.5 / 2, accuracy: 1e-12); XCTAssertEqual(thick.area(slab: 1), 0)
+        // A thickened edge 12 in deep under a 6 in slab: 6 in more for the 12 in of its width, its inside face plumb.
+        XCTAssertEqual(thick.area(slab: 0.5), 0.5 * 1, accuracy: 1e-12); XCTAssertEqual(thick.area(slab: 1), 0)
+        XCTAssertEqual(thick.insideWidth(slab: 0.5), 1, accuracy: 1e-12)
+        // With a haunch at one to one the inside face leans back 6 in more at the slab's underside.
+        var haunched = thick; haunched.taper = 1
+        XCTAssertEqual(haunched.area(slab: 0.5), 0.5 * 1 + 0.5 * 0.5 / 2, accuracy: 1e-12); XCTAssertEqual(haunched.insideWidth(slab: 0.5), 1.5, accuracy: 1e-12)
+        // A section saved before the taper was a setting reads as plumb.
+        var saved = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(haunched)) as! [String: Any]
+        XCTAssertEqual(saved["taper"] as? Double, 1)
+        saved["taper"] = nil
+        XCTAssertNil(try! JSONDecoder().decode(CurbSection.self, from: JSONSerialization.data(withJSONObject: saved)).taper)
         // Round the whole perimeter.
         var h = hardscape()
         h.edges = [HardscapeEdge(section: vertical)]
@@ -513,12 +592,35 @@ final class HardscapeTests: XCTestCase {
         XCTAssertEqual(m.curbs.count, 1)
         let c = m.curbs[0]
         XCTAssertTrue(c.closed && c.onPerimeter); XCTAssertEqual(c.length, 120, accuracy: 1e-9); XCTAssertEqual(c.volume, 90, accuracy: 1e-9)
-        // The solid stands outside the slab, mitred at the corners: 6 in out all round.
+        // The perimeter is the border of the work: the solid stands inside it, its back on the perimeter and
+        // its face 6 in in, mitred at the corners.
         let mesh = c.mesh!
-        XCTAssertEqual(mesh.vertices.map(\.x).min()!, -0.5, accuracy: 1e-9); XCTAssertEqual(mesh.vertices.map(\.y).max()!, 20.5, accuracy: 1e-9)
+        XCTAssertTrue(c.inside)
+        XCTAssertEqual(mesh.vertices.map(\.x).min()!, 0, accuracy: 1e-9); XCTAssertEqual(mesh.vertices.map(\.x).max()!, 40, accuracy: 1e-9)
+        XCTAssertEqual(mesh.vertices.map(\.y).min()!, 0, accuracy: 1e-9); XCTAssertEqual(mesh.vertices.map(\.y).max()!, 20, accuracy: 1e-9)
+        func inward(_ p: Point3D) -> Double { min(p.x, 40 - p.x, p.y, 20 - p.y) }
+        XCTAssertEqual(mesh.vertices.map(inward).max()!, 0.5, accuracy: 1e-9)
         XCTAssertEqual(mesh.vertices.map(\.z).max()!, 100.5, accuracy: 1e-9); XCTAssertEqual(mesh.vertices.map(\.z).min()!, 99, accuracy: 1e-9)
-        XCTAssertEqual(mesh.volume, 0.75 * (120 + 4 * 0.5), accuracy: 1e-9)          // the mitred corners add half the width each
-        XCTAssertEqual(c.offsetPath(0.5).map(\.x).max()!, 40.5, accuracy: 1e-9)
+        XCTAssertEqual(mesh.volume, 0.75 * (120 - 4 * 0.5), accuracy: 1e-9)          // the mitred corners take half the width each
+        XCTAssertEqual(c.backPath.map(\.x).max()!, 40, accuracy: 1e-9); XCTAssertEqual(c.facePath.map(\.x).max()!, 39.5, accuracy: 1e-9)
+        // The slab and the base stop at the curb: each gives up the 6 in by 6 in the curb stands in.
+        XCTAssertEqual(m.layers.map(\.displaced), [0.25 * 118, 0.25 * 118]); XCTAssertEqual(m.layers.map(\.volume), [400 - 29.5, 400 - 29.5])
+        XCTAssertEqual(m.planArea, 800, accuracy: 1e-9)
+        // Drawn a hair larger, so its faces show where they lie in the slab's.
+        let shown = c.solid(inflatedBy: 0.004)!.vertices
+        XCTAssertEqual(shown.map(\.x).min()!, -0.004, accuracy: 1e-9); XCTAssertEqual(shown.map(\.z).max()!, 100.504, accuracy: 1e-9)
+        // Flipped, it stands beyond the perimeter, 6 in out all round, and takes nothing from the slab.
+        h.edges = [HardscapeEdge(section: vertical, flip: true)]
+        m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [])
+        XCTAssertFalse(m.curbs[0].inside)
+        XCTAssertEqual(m.curbs[0].mesh!.vertices.map(\.x).min()!, -0.5, accuracy: 1e-9); XCTAssertEqual(m.curbs[0].mesh!.vertices.map(\.y).max()!, 20.5, accuracy: 1e-9)
+        XCTAssertEqual(m.curbs[0].mesh!.volume, 0.75 * (120 + 4 * 0.5), accuracy: 1e-9)
+        XCTAssertEqual(m.curbs[0].backPath.map(\.x).max()!, 40.5, accuracy: 1e-9); XCTAssertEqual(m.layers.map(\.volume), [400, 400])
+        // Curb and gutter inside the perimeter: the back of the curb on it, the lip of the pan 24 in in.
+        h.edges = [HardscapeEdge(section: gutter)]
+        m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [])
+        XCTAssertEqual(m.curbs[0].mesh!.vertices.map(inward).max()!, 2, accuracy: 1e-9); XCTAssertEqual(m.curbs[0].mesh!.vertices.map(inward).min()!, 0, accuracy: 1e-9)
+        XCTAssertEqual(m.curbs[0].gutterPath.map(\.x).max()!, 39.5, accuracy: 1e-9)   // the curb's face, 6 in in from its back
         // Along another line, to its right, or flipped to its left; an open one has ends.
         let line = [Point3D(x: 0, y: 30, z: 100), Point3D(x: 40, y: 30, z: 101)]
         let edge = HardscapeEdge(line: SuperlineRef(site: UUID(), line: UUID()), section: gutter)
@@ -535,8 +637,33 @@ final class HardscapeTests: XCTestCase {
         // A thickened edge hangs inside, under the slab, and deepens the edge form.
         h.edges = [HardscapeEdge(section: thick)]
         m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [])
-        XCTAssertEqual(m.curbs[0].volume, 0.625 * 120, accuracy: 1e-9)
+        XCTAssertEqual(m.curbs[0].volume, 0.5 * 120, accuracy: 1e-9)
         XCTAssertEqual(m.curbs[0].mesh!.vertices.map(\.x).min()!, 0, accuracy: 1e-9); XCTAssertEqual(m.curbs[0].mesh!.vertices.map(\.z).min()!, 99, accuracy: 1e-9)
+        // The solid reaches in under the slab by the width asked for and no further: 12 in from each edge of a
+        // 40 by 20 slab, from the slab's underside (6 in down) to the full depth (12 in down).
+        let under = m.curbs[0].mesh!.vertices
+        func reach(_ p: Point3D) -> Double { min(p.x, 40 - p.x, p.y, 20 - p.y) }
+        XCTAssertEqual(under.map(reach).max()!, 1, accuracy: 1e-9); XCTAssertEqual(under.map(reach).min()!, 0, accuracy: 1e-9)
+        XCTAssertEqual(under.map(\.z).max()!, 99.5, accuracy: 1e-9)
+        XCTAssertTrue(m.warnings.isEmpty)
+        // A wider one is still only as wide as asked; one that reaches the middle of the slab says so.
+        var wide = thick; wide.width = 3
+        h.edges = [HardscapeEdge(section: wide)]
+        m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [])
+        XCTAssertEqual(m.curbs[0].mesh!.vertices.map(reach).max()!, 3, accuracy: 1e-9); XCTAssertTrue(m.warnings.isEmpty)
+        wide.width = 10
+        h.edges = [HardscapeEdge(section: wide)]
+        m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [])
+        XCTAssertTrue(m.warnings.contains { $0.contains("middle of the slab") })
+        // Along a superline it hangs to the left of the line's direction, as wide as asked.
+        let footing = HardscapeEdge(line: SuperlineRef(site: UUID(), line: UUID()), section: thick)
+        h.edges = [footing]
+        m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [], edgePaths: [footing.id: ([Point3D(x: 5, y: 10, z: 100), Point3D(x: 35, y: 10, z: 100)], false)])
+        let strip = m.curbs[0].mesh!.vertices
+        XCTAssertEqual(strip.map(\.y).min()!, 10, accuracy: 1e-9); XCTAssertEqual(strip.map(\.y).max()!, 11, accuracy: 1e-9)
+        XCTAssertEqual(m.curbs[0].mesh!.volume, 0.5 * 30, accuracy: 1e-9)
+        h.edges = [HardscapeEdge(section: thick)]
+        m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [])
         let forms = FormworkBuilder.edges(for: [m])
         XCTAssertEqual(forms.count, 1); XCTAssertEqual(forms[0].thickness, 1, accuracy: 1e-12)
         XCTAssertEqual(FormworkBuilder.takeoff(edges: forms, template: FormworkTemplate.stock(metric: false)[0], metric: false).runs.first!.boards, ["2x12"])
@@ -567,7 +694,7 @@ final class HardscapeTests: XCTestCase {
         XCTAssertEqual(edges.map(\.owner), ["Slab, Vertical curb 6 x 18 face", "Slab, Vertical curb 6 x 18 back", "Slab", "Slab, island 1"])
         let k = FormworkBuilder.takeoff(edges: edges, template: t, metric: false)
         XCTAssertEqual(k.sharedLength, 120, accuracy: 1e-9)
-        XCTAssertEqual(k.formLength, 120 + 124 + 32, accuracy: 1e-9)                 // face, back (6 in out all round), island
+        XCTAssertEqual(k.formLength, 116 + 120 + 32, accuracy: 1e-9)                 // face (6 in in all round), back on the perimeter, island
         XCTAssertTrue(k.runs.filter { $0.owner == "Slab" }.isEmpty)
         XCTAssertTrue(k.runs.filter { $0.owner.hasSuffix("face") }.allSatisfy { $0.boards.count == 2 })       // an 18 in curb: two boards stacked
         XCTAssertEqual(k.runs.filter { $0.owner == "Slab, island 1" }.map(\.length).sorted(), [6, 6, 10, 10])

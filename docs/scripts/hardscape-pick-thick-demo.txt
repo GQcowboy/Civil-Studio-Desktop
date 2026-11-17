@@ -1,0 +1,33 @@
+# Hardscape picking and thickened edge demo (feet; run on a drawing with a ground surface around 0..500,
+# 0..600). A concrete walk with a planter left out as an island and a thickened edge 12 in wide and 12 in deep
+# round it. The clicks go through the plan view's own mouse handling and the log says what each selected: the
+# paving picks the hardscape, the planter picks what is under it, the perimeter picks the superline, and a
+# double-click on the paving opens the Hardscape dialog. In the 3D view, from underneath, the edge is a rim
+# 12 in wide under the slab. CIVILSTUDIO_SNAPSHOT_SHEET=formwork with CIVILSTUDIO_SNAPSHOT_COSTS=1 shows the
+# Formwork dialog with Costs open and its settings scrolling.
+PLINE
+150,250
+230,250
+230,300
+150,300
+C
+PLINE
+180,265
+200,265
+200,285
+180,285
+C
+SUPERLINEFROMOBJECTS
+ALL
+
+RAISELOWER
+ALL
+
+6
+@hardscape 1,islands,thick
+@zoom
+@wait
+@clickplan 160,260
+@clickplan 190,275
+@clickplan 150,270
+@clickplan 160,260,2

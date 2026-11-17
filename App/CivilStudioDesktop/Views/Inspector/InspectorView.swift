@@ -534,6 +534,7 @@ struct HardscapeSummary: View {
             ForEach(model.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 Button("Edit…") { commands.present(.hardscape(HardscapeDraft(id: h.id))) }
+                Button("Surfaces…") { commands.present(.hardscapeSurfaces(h.id)) }
                 Button("Quantities…") { commands.present(.hardscapeReport(h.id)) }
                 if h.section.isConcrete { Button("Formwork…") { commands.present(.formwork(h.id)) } }
             }.controlSize(.small)

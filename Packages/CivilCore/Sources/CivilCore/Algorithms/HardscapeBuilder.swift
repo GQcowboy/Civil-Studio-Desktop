@@ -11,8 +11,11 @@ public enum HardscapeBuilder {
         public var layer: PavementLayer
         /// How far below the finish surface the top of the course is.
         public var top: Double
-        /// Drawing units cubed: plan area times thickness (thickness is measured straight down).
+        /// Drawing units cubed: plan area times thickness (thickness is measured straight down), less what
+        /// curbs and thickened edges inside the perimeter take the place of.
         public var volume: Double
+        /// How much of the course a curb or thickened edge inside the perimeter stands in the place of.
+        public var displaced = 0.0
         public var bottom: Double { top + max(layer.thickness, 0) }
         public func tons(_ u: QuantityUnits) -> Double? { u.tons(volume, unitWeight: layer.unitWeight) }
         public func cost(_ u: QuantityUnits) -> Double? { layer.unitCost.map { $0 * u.volume(volume) } }
@@ -81,13 +84,16 @@ public enum HardscapeBuilder {
                        majorContourInterval: unit.defaultMajorContourInterval, minorContourInterval: unit.defaultMinorContourInterval)
         }
 
-        public func finishSurface(unit: LinearUnit) -> TinSurface {
-            surface(depth: 0, id: hardscape.finishSurfaceID, name: "\(hardscape.name) Finish", description: "Hardscape finish surface", unit: unit)
+        /// One of the hardscape's levels as a surface of the drawing: the finish surface dropped to it.
+        public func surface(_ level: HardscapeLevel, unit: LinearUnit) -> TinSurface {
+            surface(depth: level.depth(in: hardscape.section), id: hardscape.surfaceID(level), name: hardscape.surfaceName(level),
+                    description: "Hardscape \(level.label.lowercased()): \(level.meaning)", unit: unit)
         }
-
-        public func subgradeSurface(unit: LinearUnit) -> TinSurface {
-            surface(depth: hardscape.section.totalThickness, id: hardscape.subgradeSurfaceID, name: "\(hardscape.name) Subgrade", description: "Hardscape subgrade surface", unit: unit)
-        }
+        public func finishSurface(unit: LinearUnit) -> TinSurface { surface(.finishSurface, unit: unit) }
+        public func finishGradeSurface(unit: LinearUnit) -> TinSurface { surface(.finishGrade, unit: unit) }
+        public func subgradeSurface(unit: LinearUnit) -> TinSurface { surface(.subgrade, unit: unit) }
+        /// The surfaces the hardscape lists, from the top down.
+        public func listedSurfaces(unit: LinearUnit) -> [TinSurface] { isValid ? hardscape.listedLevels.map { surface($0, unit: unit) } : [] }
 
         /// The solid between two depths below the finish surface: top, bottom and vertical sides.
         public func solid(top: Double, bottom: Double) -> Mesh {

@@ -4,16 +4,22 @@ import Foundation
 // templates they use, and IFC export.
 
 public extension Project {
-    /// The finish and subgrade surfaces the hardscapes list, worked out from their superlines as they are.
+    /// The finish surface, finish grade and subgrade surfaces the hardscapes list, worked out from their
+    /// superlines as they are.
     var hardscapeSurfaces: [TinSurface] {
-        var out: [TinSurface] = []
-        for h in hardscapes where h.finishSurface || h.subgradeSurface {
-            let m = HardscapeBuilder.build(h, project: self)
-            guard m.isValid else { continue }
-            if h.finishSurface { out.append(m.finishSurface(unit: linearUnit)) }
-            if h.subgradeSurface { out.append(m.subgradeSurface(unit: linearUnit)) }
+        hardscapes.filter { !$0.listedLevels.isEmpty }.flatMap { HardscapeBuilder.build($0, project: self).listedSurfaces(unit: linearUnit) }
+    }
+
+    /// Lists (or stops listing) levels of hardscapes as surfaces: each level named is switched on or off for
+    /// the hardscapes named; a level left out is left as it is. Says which surfaces there are afterwards.
+    @discardableResult
+    mutating func setHardscapeSurfaces(_ ids: Set<UUID>, levels: [HardscapeLevel: Bool]) -> [String] {
+        var names: [String] = []
+        for i in hardscapes.indices where ids.contains(hardscapes[i].id) {
+            for (level, on) in levels { hardscapes[i][lists: level] = on }
+            names += hardscapes[i].listedLevels.map { hardscapes[i].surfaceName($0) }
         }
-        return out
+        return names
     }
 }
 
@@ -81,6 +87,7 @@ extension AgentToolbox {
         var o: [String: JSONValue] = ["name": .string(c.name), "kind": .string(c.kind.rawValue), "width": .rounded(c.width * small.perDrawingUnit, 2),
                                       "height_above_finish": .rounded(c.height * small.perDrawingUnit, 2), "depth_below_finish": .rounded(c.depth * small.perDrawingUnit, 2)]
         if c.kind == .curbAndGutter { o["gutter_width"] = .rounded(c.gutterWidth * small.perDrawingUnit, 2); o["gutter_drop"] = .rounded(c.gutterDrop * small.perDrawingUnit, 2) }
+        if c.kind == .thickenedEdge { o["taper"] = .rounded(c.taper ?? 0, 3) }
         return .object(o)
     }
 
@@ -98,9 +105,16 @@ extension AgentToolbox {
                                               "thickness": .rounded(l.layer.thickness * small.perDrawingUnit, 3), "volume": .rounded(q.reported(l.volume), 3)]
                 if let t = l.tons(q) { c["weight_\(q.weightLabel)"] = .rounded(t, 2) }
                 if let cost = l.cost(q) { c["cost"] = .rounded(cost, 2) }
+                // What curbs and thickened edges inside the perimeter stand in the place of is already left out of volume.
+                if l.displaced > 0 { c["displaced_by_curbs"] = .rounded(q.reported(l.displaced), 3) }
                 return .object(c)
             }),
-            "surfaces": .array((h.finishSurface ? [JSONValue.string("\(h.name) Finish")] : []) + (h.subgradeSurface ? [JSONValue.string("\(h.name) Subgrade")] : [])),
+            "surfaces": .array(h.listedLevels.map { .string(h.surfaceName($0)) }),
+            // The three levels, each with how far below the finish surface it is and whether it is listed as a surface.
+            "levels": .array(HardscapeLevel.allCases.map { l in
+                .object(["level": .string(l.rawValue), "is": .string(l.meaning), "depth_below_finish_surface": .rounded(l.depth(in: h.section) * small.perDrawingUnit, 3),
+                         "surface": h[lists: l] ? .string(h.surfaceName(l)) : .null])
+            }),
         ]
         if !h.islands.isEmpty { o["islands"] = .array(h.islands.map { .string(lineName($0)) }); o["islands_cut_out"] = .number(Double(m.rings.count - 1)); o["island_edge_length"] = .rounded(m.islandPerimeter, 3) }
         if let j = h.joints {
@@ -126,6 +140,13 @@ extension AgentToolbox {
                                                "width": .rounded(c.section.width * small.perDrawingUnit, 2), "height": .rounded(c.section.height * small.perDrawingUnit, 2),
                                                "depth": .rounded(c.section.depth * small.perDrawingUnit, 2),
                                                "length": .rounded(c.length, 2), "volume": .rounded(q.reported(c.volume), 3)]
+                if c.onPerimeter, c.section.kind != .thickenedEdge { co["stands"] = .string(c.inside ? "inside the perimeter, its back on it" : "beyond the perimeter") }
+                if c.section.kind == .thickenedEdge {
+                    // How far it reaches in under the slab, so an agent can see it is the width asked for.
+                    let slab = h.section.concreteThickness > 0 ? h.section.concreteThickness : h.section.totalThickness
+                    co["taper"] = .rounded(c.section.taper ?? 0, 3)
+                    co["reach_under_slab"] = .rounded(c.section.insideWidth(slab: slab) * small.perDrawingUnit, 2)
+                }
                 if let t = c.tons(q) { co["weight_\(q.weightLabel)"] = .rounded(t, 2) }
                 return .object(co)
             })
@@ -157,14 +178,15 @@ extension AgentToolbox {
                                                   "material": Schema.string("For one course: concrete, asphalt, pavers, aggregate, sand, soil or other."),
                                                   "spec": Schema.string("For one course: its mix or grade."),
                                                   "thickness": Schema.number("For one course: its thickness in inches or millimetres."),
-                                                  "finish_surface": Schema.bool("List the top of the pavement as a surface (default true)."),
-                                                  "subgrade_surface": Schema.bool("List the bottom of the lowest course as a surface (default false)."),
+                                                  "finish_surface": Schema.bool("List the finish surface, the top of the hardscape, as a surface called \"<name> Finish Surface\" (default true)."),
+                                                  "finish_grade_surface": Schema.bool("List finish grade, the top of the base under the hardscape (the bottom of the concrete, asphalt or pavers), as a surface called \"<name> Finish Grade\" (default false)."),
+                                                  "subgrade_surface": Schema.bool("List subgrade, the bottom of the base (the bottom of the lowest course), as a surface called \"<name> Subgrade\" (default false)."),
                                                   "islands": Schema.strings("Closed breaklines inside the perimeter to leave out of the pavement (a planter, a tree well, a column pad)."),
                                                   "island_vertices": Schema.array(["type": "array", "items": ["type": "array", "items": ["type": "number"]]], "Instead of islands: each island's [[x, y, z], …] (closed for you)."),
                                                   "joints": Schema.loose("Control joints for concrete: {spacing (drawing units; left out, 30 times the thickness up to 15 ft or 4.5 m), depth (inches or millimetres; left out, a quarter of the concrete), kind (Sawcut or Tooled), isolation (true for an isolation joint round the edge, islands included), isolation_material}. false for none."),
                                                   "reinforcement": Schema.loose("Reinforcement for concrete: {kind: mesh | rebar | fibre}. mesh: mesh (designation), sheet_length and sheet_width (drawing units), lap (inches or millimetres), layers. rebar: bar (\"#4\", \"10M\"; list_catalog lists the sizes), spacing (inches or millimetres each way), layers (mats), stock_length (the length bars are bought in, drawing units), cover (clear distance to the edge, inches or millimetres). fibre: dosage (lb per cubic yard or kg per cubic metre). false for none."),
-                                                  "curbs": Schema.array(Schema.loose("One curb or thickened edge: {section, kind, width, height, depth, gutter_width, gutter_drop, line, flip, save_as}"),
-                                                                        "Curbs and thickened edges, each {section: a curb section's name (list_catalog lists them), or kind: vertical | curbAndGutter | band | thickenedEdge to make one; sizes in inches or millimetres override the section's: width (the curb's top, or a thickened edge's width at full depth), height (above finish grade), depth (below finish grade; for a thickened edge its full depth), gutter_width and gutter_drop for curb and gutter; line: a breakline to follow (left out: the whole perimeter); flip: true to stand on the left of the line instead of the right; save_as: a name to keep the section under in the drawing's list}. A curb stands outside the line it follows; a thickened edge hangs under the slab inside it."),
+                                                  "curbs": Schema.array(Schema.loose("One curb or thickened edge: {section, kind, width, height, depth, gutter_width, gutter_drop, taper, line, flip, save_as}"),
+                                                                        "Curbs and thickened edges, each {section: a curb section's name (list_catalog lists them), or kind: vertical | curbAndGutter | band | thickenedEdge to make one; sizes in inches or millimetres override the section's: width (the curb's top, or how far a thickened edge reaches in under the slab from the edge), height (above finish grade), depth (below finish grade; for a thickened edge its full depth), gutter_width and gutter_drop for curb and gutter, taper for a thickened edge (how far its inside face leans back per unit of rise: 0 or left out is plumb, 1 is a haunch at one to one, which adds to the width at the slab's underside); line: a breakline to follow (left out: the whole perimeter); flip: along a breakline, true to stand on the left of the line instead of the right; round the perimeter, true to stand beyond it instead of inside it; save_as: a name to keep the section under in the drawing's list}. Round the perimeter a curb stands inside it with its back on the perimeter, so the perimeter is the border of the work, and the slab and base stop at the curb (their volumes leave out what the curb stands in the place of); along another breakline it stands beside the line. A thickened edge hangs under the slab inside the line."),
                                                   "save_section": Schema.bool("Keep the courses given as a pavement section in the drawing's list, under section_name."),
                                                   "section_name": Schema.string("A name for the section made from courses or material."),
                                                   "replace": Schema.bool("Update the hardscape of this name if there is one.")]),
@@ -235,7 +257,8 @@ extension AgentToolbox {
                 let existing = a["replace"]?.bool == true ? p.hardscapes.first { $0.name.caseInsensitiveCompare(a["name"]?.string ?? "") == .orderedSame } : nil
                 var hardscape = Hardscape(id: existing?.id ?? UUID(), name: existing?.name ?? p.uniqueName(a["name"]?.string ?? "Hardscape", existing: p.hardscapes.map(\.name)),
                                           perimeter: perimeter ?? SuperlineRef(site: UUID(), line: UUID()), gradeBreaks: breaks, section: section,
-                                          finishSurface: a["finish_surface"]?.bool ?? existing?.finishSurface ?? true, subgradeSurface: a["subgrade_surface"]?.bool ?? existing?.subgradeSurface ?? false)
+                                          finishSurface: a["finish_surface"]?.bool ?? existing?.finishSurface ?? true, subgradeSurface: a["subgrade_surface"]?.bool ?? existing?.subgradeSurface ?? false,
+                                          finishGradeSurface: a["finish_grade_surface"]?.bool ?? existing?.finishGradeSurface ?? false)
                 hardscape.islands = (a["islands"] != nil || a["island_vertices"] != nil) ? islandRefs : (existing?.islands ?? [])
                 // Joints: given, switched off, or as they were.
                 if let j = a["joints"] {
@@ -310,6 +333,10 @@ extension AgentToolbox {
                         if let v = try size("depth") { found.depth = v; resized = true }
                         if let v = try size("gutter_width") { found.gutterWidth = v; resized = true }
                         if let v = try size("gutter_drop") { found.gutterDrop = v; resized = true }
+                        if let v = c["taper"]?.double {
+                            guard v >= 0, v <= 10 else { throw AgentToolError("A thickened edge's taper is how far its inside face leans back per unit of rise, from 0 (plumb) to 10; \(v) is not one.") }
+                            found.taper = v > 0 ? v : nil; resized = true
+                        }
                         if found.kind == .band || found.kind == .thickenedEdge { found.height = 0 }
                         guard found.width > 0, found.depth > 0 else { throw AgentToolError("Curb \(i + 1) needs a width and a depth of more than zero.") }
                         if let name = c["save_as"]?.string, !name.isEmpty { found.name = name; curbsToSave.append(found) }
@@ -379,6 +406,39 @@ extension AgentToolbox {
                 }
                 guard !p.hardscapes.isEmpty else { throw AgentToolError("The drawing has no hardscapes. create_hardscape builds one from a closed breakline.") }
                 return AgentToolResult(json: ["hardscapes": .array(p.hardscapes.map { hardscapeSummary(HardscapeBuilder.build($0, project: p), p) })])
+            },
+
+            AgentTool(name: "hardscape_surfaces", title: "Create surfaces from hardscapes",
+                      description: "Lists levels of hardscapes as surfaces of the drawing, or stops listing them: the finish surface (the top of the hardscape), finish grade (the top of the base, which is the bottom of the concrete, asphalt or pavers) and subgrade (the bottom of the base). Each is a surface called \"<hardscape> Finish Surface\", \"<hardscape> Finish Grade\" or \"<hardscape> Subgrade\" that follows the hardscape when its breaklines or section change, and works with get_surface, sample_surface, render_plan and create_report \"volumes\". A level left out is left as it is; false removes its surface. A section with no base has its finish grade at its subgrade.",
+                      inputSchema: Schema.object(["hardscapes": Schema.strings("The hardscapes, by name; leave out for every hardscape."),
+                                                  "finish_surface": Schema.bool("The top of the hardscape."),
+                                                  "finish_grade": Schema.bool("The top of the base, under the hardscape."),
+                                                  "subgrade": Schema.bool("The bottom of the base.")]), readOnly: false) { a in
+                let p = host.project
+                guard !p.hardscapes.isEmpty else { throw AgentToolError("The drawing has no hardscapes. create_hardscape builds one from a closed breakline.") }
+                let wanted = a["hardscapes"]?.array?.compactMap(\.string) ?? (a["hardscapes"]?.string.map { [$0] } ?? [])
+                let chosen = try wanted.isEmpty ? p.hardscapes : wanted.map { try hardscape(named: $0, in: p) }
+                var levels: [HardscapeLevel: Bool] = [:]
+                if let v = a["finish_surface"]?.bool { levels[.finishSurface] = v }
+                if let v = a["finish_grade"]?.bool ?? a["finish_grade_surface"]?.bool { levels[.finishGrade] = v }
+                if let v = a["subgrade"]?.bool ?? a["subgrade_surface"]?.bool { levels[.subgrade] = v }
+                guard !levels.isEmpty else { throw AgentToolError("Say which levels to list: finish_surface, finish_grade, subgrade (true to list, false to remove).") }
+                let ids = Set(chosen.map(\.id))
+                host.mutate("Agent: Hardscape Surfaces") { q in q.setHardscapeSurfaces(ids, levels: levels) }
+                let after = host.project
+                let small = smallUnit(after)
+                return AgentToolResult(json: ["hardscapes": .array(after.hardscapes.filter { ids.contains($0.id) }.map { h in
+                    let m = HardscapeBuilder.build(h, project: after)
+                    return .object(["name": .string(h.name), "section": .string(h.section.name),
+                                    "surfaces": .array(h.listedLevels.map { l in
+                                        let z = m.isValid ? m.surface(l, unit: after.linearUnit).vertices.map(\.z) : []
+                                        var o: [String: JSONValue] = ["surface": .string(h.surfaceName(l)), "level": .string(l.rawValue), "is": .string(l.meaning),
+                                                                      "depth_below_finish_surface": .rounded(l.depth(in: h.section) * small.perDrawingUnit, 3)]
+                                        if let lo = z.min(), let hi = z.max() { o["elevations"] = [.rounded(lo), .rounded(hi)] }
+                                        return .object(o)
+                                    }),
+                                    "note": h.section.hasBase ? .null : .string("This section has no base, so its finish grade is at its subgrade.")])
+                }), "thickness_unit": .string(small.name)])
             },
 
             AgentTool(name: "save_formwork_template", title: "Save a formwork template",

@@ -54,6 +54,7 @@ extension RibbonCatalog {
         b("cmd.HARDSCAPE", "Hardscape", "square.stack.3d.up"),
         b("cmd.HARDSCAPEREPORT", "Hardscape Quantities", "square.stack.3d.up.badge.automatic"),
         b("cmd.FORMWORK", "Formwork", "ruler"),
+        b("cmd.HARDSCAPESURFACE", "Surface from Hardscape", "square.3.layers.3d.top.filled"),
         b("cmd.POINTBYBEARING", "Bearing/Distance", "location.north.line"),
         b("cmd.POINTSFROMENTITIES", "Points from Objects", "arrow.triangle.2.circlepath"),
         b("cmd.STAKEOUT", "Stakeout", "scope"),
@@ -309,7 +310,8 @@ extension RibbonCatalog {
         ]))
         p.append(panel("design.sitework", "Sitework", [
             i("cmd.HARDSCAPE", large: true),
-            i("cmd.HARDSCAPEREPORT", brk: true),
+            i("cmd.HARDSCAPESURFACE", brk: true),
+            i("cmd.HARDSCAPEREPORT"),
             i("cmd.FORMWORK"),
         ]))
         return RibbonTabConfig(id: "design", title: "Design", isHidden: false, panels: p)

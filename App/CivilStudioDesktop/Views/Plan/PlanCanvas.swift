@@ -405,8 +405,19 @@ final class PlanNSView: NSView {
             if vs.showContours { drawContours(ctx, doc.cache.contours(for: s), selected: selected) }
             if selected { drawSurfaceBoundary(ctx, s) }
         }
+        // The surfaces hardscapes list (finish surface, finish grade, subgrade) draw as surfaces do, and are
+        // switched off by their eye in the Prospector.
+        let paving = Set(project.hardscapes.flatMap { h in h.listedLevels.map { h.surfaceID($0) } })
+        if !paving.isEmpty {
+            for s in doc.derivedSurfaces where paving.contains(s.id) && !project.isHidden(s.id) {
+                let selected = selection?.surfaceID == s.id
+                if vs.showTinEdges { drawTin(ctx, s, selected: selected) }
+                if vs.showContours { drawContours(ctx, doc.cache.contours(for: s), selected: selected) }
+                if selected { drawSurfaceBoundary(ctx, s) }
+            }
+        }
         // Derived (corridor / grading) surfaces draw only when selected.
-        if let sid = selection?.surfaceID, let s = doc.derivedSurfaces.first(where: { $0.id == sid }) {
+        if let sid = selection?.surfaceID, !paving.contains(sid), let s = doc.derivedSurfaces.first(where: { $0.id == sid }) {
             drawTin(ctx, s, selected: true)
             drawContours(ctx, doc.cache.contours(for: s), selected: true)
             drawSurfaceBoundary(ctx, s)
@@ -1652,11 +1663,12 @@ final class PlanNSView: NSView {
             outline()
             ctx.setFillColor((selected ? NSColor.systemBlue.withAlphaComponent(0.3) : color.withAlphaComponent(0.5)).cgColor)
             ctx.fillPath(using: .evenOdd)
-            // Curbs: the band they stand on beside the pavement.
+            // Curbs: the band they stand on, from the face against the pavement to the back (round the
+            // perimeter the back is the perimeter itself, and the band is inside it).
             for c in m.curbs where c.section.outsideWidth > 0 && c.path.count >= 2 {
-                let outer = c.offsetPath(c.section.outsideWidth)
-                ctx.move(to: toView(c.path[0].plan))
-                for v in c.path.dropFirst() { ctx.addLine(to: toView(v.plan)) }
+                let outer = c.backPath, face = c.facePath
+                ctx.move(to: toView(face[0].plan))
+                for v in face.dropFirst() { ctx.addLine(to: toView(v.plan)) }
                 if c.closed {
                     ctx.closePath()
                     ctx.move(to: toView(outer[0].plan))
@@ -1669,7 +1681,7 @@ final class PlanNSView: NSView {
                 ctx.setFillColor(AppCommands.pavingColor(.concrete).withAlphaComponent(0.75).cgColor)
                 ctx.fillPath(using: .evenOdd)
                 ctx.setStrokeColor(edgeColor.cgColor); ctx.setLineWidth(0.8)
-                for (line, closes) in [(outer, c.closed)] + (c.section.kind == .curbAndGutter ? [(c.offsetPath(c.section.gutterWidth), c.closed)] : []) {
+                for (line, closes) in [(c.inside ? face : outer, c.closed)] + (c.section.kind == .curbAndGutter ? [(c.gutterPath, c.closed)] : []) {
                     ctx.move(to: toView(line[0].plan))
                     for v in line.dropFirst() { ctx.addLine(to: toView(v.plan)) }
                     if closes { ctx.closePath() }
@@ -2090,6 +2102,13 @@ final class PlanNSView: NSView {
                 if doc.project.block(id: bid)?.attributes.isEmpty == false { cmd.present(.editAttributes(id)) } else { cmd.beginBlockEdit(bid) }
                 return
             }
+            // Double-click the paving of a hardscape (not a line on it): its dialog.
+            if event.clickCount == 2, CommandSupport.hit(at: w, tolerance: pickTolerance, doc) == nil, grip(at: v, doc) == nil, let id = hardscape(at: w) {
+                doc.viewState.selectedRefs = []
+                doc.viewState.selection = .hardscape(id)
+                cmd.present(.hardscape(HardscapeDraft(id: id)))
+                return
+            }
             // Idle: grips, object selection, window selection.
             if let g = grip(at: v, doc) { hotGrip = g; hotKind = g.kind; gripCurrent = g.point; return }
             if let hit = CommandSupport.hit(at: w, tolerance: pickTolerance, doc) {
@@ -2501,6 +2520,14 @@ final class PlanNSView: NSView {
                 for fl in m.featureLines where fl.code != "Crown" { consider(PolygonGeometry.distance(from: w, toPolyline: fl.points.map(\.plan), closed: false), .corridor(c.id)) }
             }
         }
+        // A click on the paving of a hardscape picks it, as the Prospector and the 3D view do; with the
+        // hardscape switched off, the surface of it that is on. Clicking the same paving again goes on to the
+        // next: the hardscape, then its finish surface, finish grade and subgrade, and round again.
+        if best == nil {
+            let stack = pavingStack(at: w)
+            if let now = vs.selection, let i = stack.firstIndex(of: now), stack.count > 1 { best = (0, stack[(i + 1) % stack.count]) }
+            else if let first = stack.first { best = (0, first) }
+        }
         if best == nil, vs.showParcels {
             var smallest: (Double, Selection)? = nil
             for site in doc.project.sites {
@@ -2520,10 +2547,58 @@ final class PlanNSView: NSView {
         else if let b = best { vs.log(describe(b.1, in: doc)) }
     }
 
+    /// A plain click at a point of the drawing, pressed and let go as the mouse does it (headless checks).
+    func scriptedClick(at w: Point2D, count: Int = 1) {
+        guard let window else { return }
+        let at = convert(toView(w), to: nil)
+        for n in 1...max(count, 1) {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: type == .leftMouseDown ? 1 : 0) else { continue }
+                if type == .leftMouseDown { mouseDown(with: e) } else { mouseUp(with: e) }
+            }
+        }
+    }
+
+    /// What a click on paving can pick, top first: the hardscape under the point when it is on, then the
+    /// surfaces it lists that are on (finish surface, finish grade, subgrade). Where one hardscape lies inside
+    /// another, the smaller one that has anything to pick.
+    private func pavingStack(at w: Point2D) -> [Selection] {
+        guard let doc = document else { return [] }
+        var best: (area: Double, stack: [Selection])? = nil
+        for h in doc.project.hardscapes {
+            var stack: [Selection] = doc.project.isHidden(h.id) ? [] : [.hardscape(h.id)]
+            stack += h.listedLevels.map { h.surfaceID($0) }.filter { !doc.project.isHidden($0) }.map { .surface($0) }
+            guard !stack.isEmpty else { continue }
+            let m = doc.cache.hardscapeModel(for: h, project: doc.project)
+            guard m.isValid, let outer = m.rings.first, PolygonGeometry.contains(outer.map(\.plan), w) else { continue }
+            if m.rings.dropFirst().contains(where: { PolygonGeometry.contains($0.map(\.plan), w) }) { continue }
+            if best == nil || m.planArea < best!.area { best = (m.planArea, stack) }
+        }
+        return best?.stack ?? []
+    }
+
+    /// The hardscape whose paving is under a point: inside its perimeter and outside its islands. Where one
+    /// lies inside another, the smaller.
+    private func hardscape(at w: Point2D) -> UUID? {
+        guard let doc = document else { return nil }
+        var best: (area: Double, id: UUID)? = nil
+        for h in doc.project.hardscapes where !doc.project.isHidden(h.id) {
+            let m = doc.cache.hardscapeModel(for: h, project: doc.project)
+            guard m.isValid, let outer = m.rings.first, PolygonGeometry.contains(outer.map(\.plan), w) else { continue }
+            if m.rings.dropFirst().contains(where: { PolygonGeometry.contains($0.map(\.plan), w) }) { continue }
+            if best == nil || m.planArea < best!.area { best = (m.planArea, h.id) }
+        }
+        return best?.id
+    }
+
     private func describe(_ sel: Selection, in doc: ProjectDocument) -> String {
         switch sel {
         case .surface(let id): return "Surface \(doc.surface(id)?.name ?? "")"
         case .corridor(let id): return "Corridor \(doc.corridor(id)?.name ?? "")"
+        case .hardscape(let id):
+            guard let h = doc.project.hardscape(id: id) else { return "" }
+            let more = h.listedLevels.contains { !doc.project.isHidden(h.surfaceID($0)) }
+            return "Hardscape \(h.name): \(h.section.name). Double-click to edit it\(more ? "; click again for its surfaces" : "")."
         case .gradingGroup(let sid, let gid):
             return "Grading group \(doc.site(sid)?.gradingGroups.first { $0.id == gid }?.name ?? "")"
         default: return ""
