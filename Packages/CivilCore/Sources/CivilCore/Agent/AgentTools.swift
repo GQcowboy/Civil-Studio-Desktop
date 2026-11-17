@@ -63,8 +63,9 @@ public enum AgentToolbox {
     Pavement (walks, slabs, drives, pads, patios) is a hardscape:
     1. Its edge is a closed breakline at finish grade, and any ridge, valley or crown inside it is another breakline (a grade break). Take the elevations from the plan's spot grades; where there are none, sample_surface gives the ground. create_hardscape takes the vertices directly, or the names of breaklines made with add_breaklines.
     2. Say what it is made of: a pavement section by name (list_catalog lists them), courses from the top down, or one material and a thickness. Thicknesses are in inches in foot drawings and millimetres in metric ones.
+       Concrete can also have: islands (closed breaklines inside the edge that are left out, such as a planter or tree well), control joints and an isolation joint, reinforcement (welded wire mesh, a rebar grid, or fibre), and curbs or thickened edges round the perimeter or along another breakline (a curb section by name, or a kind with sizes). All of these go in the same create_hardscape call; with replace, one that is not mentioned is kept and false removes it.
     3. Check it with get_hardscape (areas, slope range, each course's volume, warnings) and look at it with render_plan or render_3d. With finish_surface or subgrade_surface it is also a surface: create_report "volumes" compares it with the ground.
-    4. create_report "hardscape" gives quantities; "formwork" gives the form boards, stakes and a cut list for the concrete ones, from a formwork template (save_formwork_template makes or changes one). export_ifc writes pipes and hardscapes to an IFC file.
+    4. create_report "hardscape" gives quantities, with curbs, joints and reinforcement; "formwork" gives the form boards, stakes and a cut list for the concrete ones (islands and both faces of curbs included), from a formwork template (save_formwork_template makes or changes one, and can price it and reuse forms from pour to pour). export_ifc writes pipes, hardscapes and curbs to an IFC file.
 
     Say plainly what you could not read or had to assume. The result is a draft for an engineer to check.
     """

@@ -1166,7 +1166,7 @@ percentage, and what the cut plan saves against cutting each piece from its own 
 saved in the drawing; two stock ones start it off.
 
 How the forms are worked out: the perimeter is walked into straight runs between corners and curved runs
-(short segments with gentle bends); an edge shared by two of the chosen hardscapes is formed once, at the
+(short segments with gentle bends); a stretch shared by two of the chosen hardscapes is formed once, at the
 taller of the two. A straight run is whole stock boards with the last cut to fit, in the combination of
 lengths that overshoots least (a run within half an inch of whole boards takes them uncut; a sliver at
 the end is evened out with the board before it). The pieces of every run are then cut from stock
@@ -1192,14 +1192,70 @@ template, the formwork report, the IFC file, undo).
 `docs/scripts/hardscape-demo.txt` builds three hardscapes (concrete pavement with a ridge, a concrete walk
 beside it, an asphalt drive) and logs their quantities; headless, `@hardscape [n][,finish][,subgrade]`
 builds one on the first closed superline without one, `@select hardscape` selects the first, and
-`CIVILSTUDIO_SNAPSHOT_SHEET=hardscape|hardscapeReport|formwork` opens each dialog. `HardscapeTests` (14)
+`CIVILSTUDIO_SNAPSHOT_SHEET=hardscape|hardscapeReport|formwork` opens each dialog. `HardscapeTests` (20)
 covers areas, volumes and closed solids on flat, sloped and concave slabs, grade breaks, the cut plan,
 runs, board choice, formwork with shared and curved edges, the reports, IFC and the agent tool.
 
-Not done: curbs, joints and reinforcement; holes in a hardscape (an island); a grade break only folds
-the surface (it is not a thickened edge); partial overlaps of shared edges are not found (two edges must
-share both ends); curves are recognised from their segments, since superlines have no true arcs; form
-reuse between pours and lumber cost are not worked out; the hatch in the plan view is a flat colour.
+### Islands, joints, reinforcement, curbs
+
+These were the open items of the first hardscape round; all are in the Hardscape dialog
+(`docs/screenshots/hardscape-details-dialog.png`), the reports, IFC and the agent tools.
+
+- **Islands.** Closed superlines inside the perimeter, ticked under Islands, are left out of the pavement
+  (a planter, a tree well, a column pad). Their elevations are the finish grade along the cut-out; grade
+  breaks stop at them; the solids get a wall round each hole; areas, volumes, joints and bars leave them
+  out. An island that crosses the perimeter or another island is refused with a warning.
+- **Joints** (concrete). Control joints every so far (the dialog suggests 30 times the thickness, up to
+  15 ft or 4.5 m): the fewest evenly spaced lines each way, along and square to the longest edge, that
+  keep panels within the spacing, cut to the pavement. Sawcut or tooled, a quarter of the thickness deep.
+  An isolation joint can run along the whole edge, islands included. The report gives lengths; the plan
+  view draws the joints dashed.
+- **Reinforcement** (concrete). Welded wire mesh (sheets with their laps), a rebar grid (bar size,
+  spacing each way, one or two mats, held 3 in or 75 mm off the edge, bars longer than stock lapped 40
+  diameters, the stock bars to buy worked out by the same cut planner as the forms, and the weight), or
+  fibre (dosage times the concrete volume).
+- **Curbs and thickened edges.** Add picks a curb section (vertical curb, curb and gutter, flush band,
+  thickened edge; sizes editable per curb) and what it follows: the whole perimeter, or another superline
+  (to its right, or flipped to its left). A curb stands outside the line it follows, from its depth below
+  finish grade to its height above; a thickened edge hangs under the slab inside the edge and tapers back
+  to it at one to one. Each is reported by length, section area and volume, drawn in the plan view as a
+  band and in the 3D view as a solid swept along the line with mitred corners, and exported to IFC as an
+  `IfcBuildingElementProxy` solid.
+- **Plan hatches.** Each material has its own pattern over the colour: concrete stipple with triangles,
+  asphalt a dense stipple, pavers a herringbone, aggregate small stones, sand a light stipple, soil short
+  strokes. The pattern keeps its density at every zoom, is tied to the drawing so it does not swim when
+  panning, and plots on sheets (`docs/screenshots/hardscape-details-plan-3d.png`).
+
+Formwork follows (`docs/screenshots/formwork-curbs-islands.png`):
+
+- islands are formed; a thickened edge round the perimeter makes the edge form as deep as it is; both
+  faces of a curb are formed, and where a curb stands against the slab the one form between them is the
+  curb's;
+- **shared edges need not share their ends**: wherever two edges lie on the same line, the stretch they
+  share is formed once, at the taller of the two, and the rest of each is formed as usual;
+- **reuse**: with Reuse forms pour to pour, each hardscape is a pour in the order listed; a piece comes
+  from a board an earlier pour left when one is long enough, only what is left over is bought, and stakes
+  and curved form are bought for the largest pour (fasteners every time);
+- **costs**: boards by the foot or metre per size, stakes and fasteners each, curved form by length; the
+  report prices each line and totals them.
+
+Agents: `create_hardscape` takes `islands` (or `island_vertices`), `joints` (spacing, depth, kind,
+isolation), `reinforcement` (mesh with sheet size and lap; rebar with bar, spacing, mats, stock length and
+cover; fibre with dosage) and `curbs` (a section by name, or a kind with sizes in inches or millimetres;
+`save_as` keeps it in the drawing's list); `get_hardscape` reports them with their sizes; `list_catalog`
+lists curb sections and bar sizes; `save_formwork_template` takes `reuse_forms` and the costs; the
+connector's instructions say all this. An update that does not mention one of them keeps it; `false`
+removes it. Checked on a file (`HardscapeTests.testAgentsBuildHardscapes`) and against a test instance of
+the app's connector (a plaza with an island, joints, bars and a curb of its own size; both pictures; the
+quantities and a priced, reused formwork report; the IFC file). Headless, `@hardscape` takes the words `islands`, `joints`, `mesh` / `rebar` / `fibre`, and `curb` /
+`gutter` / `thick`; `docs/scripts/hardscape-details-demo.txt` builds a slab with a planter island, joints,
+bars and a curb, a walk against part of its side, and an asphalt drive.
+
+Not done: curbs have four parametric shapes, not a drawn profile, and no curb transitions or drop curbs;
+a curb's offset is a plain mitre (a tight inside corner narrower than the curb overlaps itself); a
+thickened edge does not take its volume out of the base course under it; bars are straight and not bent
+or hooked, and chairs and ties are not counted; joints are a grid, not laid out by hand; curves are still
+recognised from their segments, since superlines have no true arcs; a hatch has one scale.
 
 ## Profile view zoom and pan
 

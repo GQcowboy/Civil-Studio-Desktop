@@ -19,7 +19,8 @@ public extension ReportDocument {
     static func hardscapes(_ models: [HardscapeBuilder.Model], project p: Project) -> ReportDocument {
         let u = p.linearUnit, q = p.quantities
         let lu = u.abbreviation, vu = q.reportedLabel
-        var areaRows: [[String]] = [], courseRows: [[String]] = []
+        var areaRows: [[String]] = [], courseRows: [[String]] = [], curbRows: [[String]] = [], jointRows: [[String]] = [], steelRows: [[String]] = []
+        var curbVolume = 0.0, curbTons = 0.0, curbCost = 0.0, curbHasTons = false, curbHasCost = false
         struct Total { var volume = 0.0, area = 0.0, tons = 0.0, cost = 0.0, hasTons = false, hasCost = false }
         var totals: [String: Total] = [:], order: [String] = []
         var planArea = 0.0, notes: [String] = []
@@ -28,7 +29,26 @@ public extension ReportDocument {
             planArea += m.planArea
             let slope = m.slopeRange.map { String(format: "%.2f%% to %.2f%%", $0.lowerBound, $0.upperBound) } ?? ""
             let z = m.elevationRange.map { "\(n($0.lowerBound)) to \(n($0.upperBound))" } ?? ""
-            areaRows.append([h.name, h.section.name, n(m.planArea), n(m.surfaceArea), n(m.perimeter), thickness(h.section.totalThickness, u), z, slope,
+            for c in m.curbs {
+                let tons = c.tons(q), cost = c.cost(q)
+                curbRows.append([h.name, c.section.name, c.section.kind.label, c.onPerimeter ? "Perimeter" : "Superline", n(c.length), n(c.area, 3), n(q.reported(c.volume)), tons.map { n($0) } ?? "", cost.map { n($0) } ?? ""])
+                curbVolume += c.volume
+                if let tons { curbTons += tons; curbHasTons = true }
+                if let cost { curbCost += cost; curbHasCost = true }
+            }
+            if let j = h.joints {
+                jointRows.append([h.name, j.kind, n(j.spacing), thickness(h.section.concreteThickness * j.depthRatio, u), n(m.jointLength), j.isolation ? n(m.isolationLength) : "", j.isolation ? j.isolationMaterial : ""])
+            }
+            if let r = m.reinforcement {
+                let amount: String
+                switch r.kind {
+                case .mesh: amount = "\(r.sheets) sheets for \(n(r.meshArea)) \(lu)²"
+                case .rebar: amount = "\(r.bars) bars, \(n(r.barLength)) \(lu) with laps, \(r.stockBars) bars of \(stockLength(r.stockLength, u)), \(n(r.weight, 0)) \(u.isMetric ? "kg" : "lb")"
+                case .fibre: amount = "\(n(r.weight, 1)) \(u.isMetric ? "kg" : "lb")"
+                }
+                steelRows.append([h.name, r.kind.label, r.summary, amount])
+            }
+            areaRows.append([h.name + (m.rings.count > 1 ? " (\(m.rings.count - 1) island\(m.rings.count == 2 ? "" : "s"))" : ""), h.section.name, n(m.planArea), n(m.surfaceArea), n(m.perimeter + m.islandPerimeter), thickness(h.section.totalThickness, u), z, slope,
                              (h.finishSurface ? "Finish" : "") + (h.finishSurface && h.subgradeSurface ? ", " : "") + (h.subgradeSurface ? "Subgrade" : "")])
             for l in m.layers {
                 let tons = l.tons(q), cost = l.cost(q)
@@ -44,18 +64,22 @@ public extension ReportDocument {
             }
             for w in m.warnings { notes.append("\(h.name): \(w)") }
         }
-        let materialRows = order.map { key -> [String] in
+        var materialRows = order.map { key -> [String] in
             let t = totals[key]!
             return [key, n(t.area), n(q.reported(t.volume)), t.hasTons ? n(t.tons) : "", t.hasCost ? n(t.cost) : ""]
         }
+        if curbVolume > 0 { materialRows.append(["Concrete in curbs and edges", "", n(q.reported(curbVolume)), curbHasTons ? n(curbTons) : "", curbHasCost ? n(curbCost) : ""]) }
         var d = ReportDocument(title: "Hardscape Quantities", subtitle: models.count == 1 ? models[0].hardscape.name : "\(models.count) hardscapes", drawing: p.name)
         d.facts = [Fact("Hardscapes", "\(models.count)"), Fact("Plan area", "\(n(planArea)) \(lu)²" + (u.isMetric ? "" : "  (\(n(planArea / 9)) yd²)")),
-                   Fact("Volume", "\(n(q.reported(models.reduce(0) { $0 + $1.totalVolume }))) \(vu)")]
+                   Fact("Volume", "\(n(q.reported(models.reduce(0) { $0 + $1.totalVolume } + curbVolume))) \(vu)" + (curbVolume > 0 ? " with curbs and edges" : ""))]
         d.tables = [
-            Table(heading: "Hardscapes", columns: ["Hardscape", "Section", "Plan area (\(lu)²)", "Surface area (\(lu)²)", "Perimeter (\(lu))", "Thickness", "Finish elevation (\(lu))", "Slope", "Surfaces"], rows: areaRows),
+            Table(heading: "Hardscapes", columns: ["Hardscape", "Section", "Plan area (\(lu)²)", "Surface area (\(lu)²)", "Edge (\(lu))", "Thickness", "Finish elevation (\(lu))", "Slope", "Surfaces"], rows: areaRows),
             Table(heading: "Courses", columns: ["Hardscape", "Course", "Material", "Spec", "Thickness", "Area (\(lu)²)", "Volume (\(vu))", "Weight (\(q.weightLabel))", "Cost"], rows: courseRows),
             Table(heading: "Materials", columns: ["Material", "Area (\(lu)²)", "Volume (\(vu))", "Weight (\(q.weightLabel))", "Cost"], rows: materialRows),
         ]
+        if !curbRows.isEmpty { d.tables.append(Table(heading: "Curbs and edges", columns: ["Hardscape", "Section", "Kind", "Along", "Length (\(lu))", "Section (\(lu)²)", "Volume (\(vu))", "Weight (\(q.weightLabel))", "Cost"], rows: curbRows)) }
+        if !jointRows.isEmpty { d.tables.append(Table(heading: "Joints", columns: ["Hardscape", "Control joints", "Spacing (\(lu))", "Depth", "Length (\(lu))", "Isolation joint (\(lu))", "Isolation material"], rows: jointRows)) }
+        if !steelRows.isEmpty { d.tables.append(Table(heading: "Reinforcement", columns: ["Hardscape", "Kind", "What", "Quantity"], rows: steelRows)) }
         d.notes = ["Thickness is measured straight down from the finish surface, so a course's volume is its plan area times its thickness."] + notes
         return d
     }
@@ -64,12 +88,15 @@ public extension ReportDocument {
     static func formwork(_ t: FormworkBuilder.Takeoff, subtitle: String, project p: Project) -> ReportDocument {
         let u = p.linearUnit, lu = u.abbreviation
         var buy: [[String]] = []
+        let tt = t.template
+        func money(_ v: Double) -> String { v > 0 ? n(v) : "" }
         for l in t.lumber {
-            for s in l.plan.byStock { buy.append(["Form board \(l.board.name)", stockLength(s.length, u), "\(s.count)", n(s.length * Double(s.count))]) }
+            let rate = tt.boardCosts[l.board.name] ?? 0
+            for s in l.plan.byStock { buy.append(["Form board \(l.board.name)", stockLength(s.length, u), "\(s.count)", n(s.length * Double(s.count)), money(rate * s.length * Double(s.count))]) }
         }
-        if t.flexiblePieces > 0 { buy.append([t.template.flexibleForm, stockLength(t.template.flexibleLength, u), "\(t.flexiblePieces)", n(t.template.flexibleLength * Double(t.flexiblePieces))]) }
-        for s in t.stakes { buy.append([t.template.stake.name, stockLength(s.length, u), "\(s.count)", ""]) }
-        if t.fasteners > 0 { buy.append(["Fasteners (\(t.template.fastenersPerStake) per stake)", "", "\(t.fasteners)", ""]) }
+        if t.flexiblePieces > 0 { buy.append([tt.flexibleForm, stockLength(tt.flexibleLength, u), "\(t.flexiblePieces)", n(tt.flexibleLength * Double(t.flexiblePieces)), money(tt.flexibleCost * tt.flexibleLength * Double(t.flexiblePieces))]) }
+        for s in t.stakes { buy.append([tt.stake.name, stockLength(s.length, u), "\(s.count)", "", money(tt.stakeCost * Double(s.count))]) }
+        if t.fasteners > 0 { buy.append(["Fasteners (\(tt.fastenersPerStake) per stake)", "", "\(t.fasteners)", "", money(tt.fastenerCost * Double(t.fasteners))]) }
         var cuts: [[String]] = []
         for l in t.lumber {
             for b in l.plan.boards {
@@ -77,24 +104,29 @@ public extension ReportDocument {
             }
         }
         let runs = t.runs.map { r in
-            [r.owner, "\(r.id)", r.kind.rawValue, n(r.length), thickness(r.thickness, u), r.boards.joined(separator: " over "), r.pieces.map { n($0) }.joined(separator: " + "), "\(r.stakes)", stockLength(r.stakeLength, u)]
+            [r.owner, "\(r.pour + 1)", "\(r.id)", r.kind.rawValue, n(r.length), thickness(r.thickness, u), r.boards.joined(separator: " over "), r.pieces.map { n($0) }.joined(separator: " + "), "\(r.stakes)", stockLength(r.stakeLength, u)]
         }
         var d = ReportDocument(title: "Formwork Report", subtitle: subtitle, drawing: p.name)
         d.facts = [
             Fact("Template", t.template.name),
             Fact("Form length", "\(n(t.formLength)) \(lu)"),
             Fact("Form contact area", "\(n(t.contactArea)) \(lu)²"),
-            Fact("Lumber to buy", "\(n(t.lumberPurchased)) \(lu) for \(n(t.lumberNeeded)) \(lu) of form"),
+            Fact("Lumber to buy", "\(n(t.lumberPurchased)) \(lu) for \(n(t.lumberSet)) \(lu) of boards set"),
             Fact("Lumber waste", "\(n(t.lumberWaste)) \(lu) (\(n(t.wastePercent, 1))%)"),
             Fact("Stakes", "\(t.stakeCount) at up to \(n(t.template.stakeSpacing)) \(lu)" + (t.template.stakeAtJoints ? ", and one at each board joint" : "")),
         ]
+        if t.pours > 1 {
+            d.facts.insert(Fact("Pours", "\(t.pours), in the order listed" + (tt.reuseForms ? "; forms are stripped and reused" : "; forms are not reused")), at: 1)
+            if tt.reuseForms { d.facts.append(Fact("Reused from earlier pours", "\(n(t.lumberReused)) \(lu) of boards, and stakes (\(t.stakesSet) driven in all)")) }
+        }
+        if let cost = t.cost { d.facts.append(Fact("Cost", n(cost))) }
         if t.naivePurchase > t.lumberPurchased + 1e-6 { d.facts.append(Fact("Saved by the cut plan", "\(n(t.naivePurchase - t.lumberPurchased)) \(lu) against cutting each piece from its own board")) }
         if t.flexibleLength > 0 { d.facts.append(Fact("Curved form", "\(n(t.flexibleLength)) \(lu) of \(t.template.flexibleForm)")) }
-        if t.sharedLength > 0 { d.facts.append(Fact("Shared edges", "\(n(t.sharedLength)) \(lu) between hardscapes, formed once")) }
+        if t.sharedLength > 0 { d.facts.append(Fact("Shared edges", "\(n(t.sharedLength)) \(lu) where two edges run together, formed once")) }
         d.tables = [
-            Table(heading: "Materials to buy", columns: ["Item", "Length", "Quantity", "Total (\(lu))"], rows: buy),
+            Table(heading: "Materials to buy", columns: ["Item", "Length", "Quantity", "Total (\(lu))", "Cost"], rows: buy),
             Table(heading: "Cut list", columns: ["Board", "No.", "Stock length", "Pieces (\(lu))", "Left over (\(lu))"], rows: cuts),
-            Table(heading: "Forms", columns: ["Hardscape", "Run", "Kind", "Length (\(lu))", "Slab edge", "Boards", "Pieces (\(lu))", "Stakes", "Stake length"], rows: runs),
+            Table(heading: "Forms", columns: ["Edge", "Pour", "Run", "Kind", "Length (\(lu))", "Form height", "Boards", "Pieces (\(lu))", "Stakes", "Stake length"], rows: runs),
         ]
         d.notes = ["Each straight form is made of full boards with the last cut to fit; the cut list takes the pieces from stock lengths so that as little as possible is left over. Lengths follow the slope of the edge; a run within half an inch (12 mm) of whole boards takes them uncut."] + t.warnings
         return d

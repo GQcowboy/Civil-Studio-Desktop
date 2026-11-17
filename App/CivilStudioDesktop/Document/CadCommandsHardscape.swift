@@ -159,6 +159,16 @@ extension AppCommands {
         document.engine.log("Saved the pavement section \(s.name) in this drawing.")
     }
 
+    /// Keeps a curb section in the drawing's own list (replacing one of the same name).
+    func saveCurbSection(_ c: CurbSection) {
+        document.mutate("Save Curb Section") { p in
+            var list = p.curbSections
+            if let i = list.firstIndex(where: { $0.name == c.name }) { var kept = c; kept.id = list[i].id; list[i] = kept } else { var added = c; added.id = UUID(); list.append(added) }
+            p.curbSections = list
+        }
+        document.engine.log("Saved the curb section \(c.name) in this drawing.")
+    }
+
     func saveFormworkTemplate(_ t: FormworkTemplate) {
         document.mutate("Save Formwork Template") { p in
             var list = p.formworkTemplates
@@ -170,9 +180,8 @@ extension AppCommands {
 
     /// The formwork for the concrete hardscapes named, from a template.
     func formworkTakeoff(_ ids: Set<UUID>, template: FormworkTemplate) -> FormworkBuilder.Takeoff {
-        let edges = hardscapeModels(ids).filter { $0.isValid && $0.hardscape.section.isConcrete }
-            .map { FormworkBuilder.Edge(owner: $0.hardscape.name, ring: $0.ring, thickness: $0.hardscape.section.concreteThickness) }
-        return FormworkBuilder.takeoff(edges: edges, template: template, metric: document.project.linearUnit.isMetric)
+        // Each hardscape is a pour, in the drawing's order; its islands and curbs are formed with it.
+        FormworkBuilder.takeoff(edges: FormworkBuilder.edges(for: hardscapeModels(ids)), template: template, metric: document.project.linearUnit.isMetric)
     }
 
     /// The colour a paving material is drawn in, in the plan view, the 3D view and the dialogs.

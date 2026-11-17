@@ -1636,22 +1636,143 @@ final class PlanNSView: NSView {
             let m = doc.cache.hardscapeModel(for: h, project: project)
             guard m.ring.count >= 3, let first = m.ring.first else { continue }
             let selected: Bool = { if case .hardscape(h.id) = selection { return true } else { return false } }()
-            let color = AppCommands.pavingColor(h.section.surface?.material ?? .other)
-            ctx.move(to: toView(first.plan))
-            for v in m.ring.dropFirst() { ctx.addLine(to: toView(v.plan)) }
-            ctx.closePath()
-            ctx.setFillColor((selected ? NSColor.systemBlue.withAlphaComponent(0.3) : color.withAlphaComponent(0.5)).cgColor)
-            ctx.setStrokeColor((selected ? NSColor.systemBlue : color.blended(withFraction: 0.35, of: .black) ?? color).cgColor)
-            ctx.setLineWidth(selected ? 2 : 1)
-            ctx.drawPath(using: .fillStroke)
-            guard let b = m.bounds, scale * CGFloat(max(b.width, 1)) > 90, scale * CGFloat(max(b.height, 1)) > 26, let c = PolygonGeometry.centroid(m.ring.map(\.plan)) else { continue }
+            let material = h.section.surface?.material ?? .other
+            let color = AppCommands.pavingColor(material)
             let ink = plot != nil ? NSColor.black : (ThemeStore.shared.isModelDark ? NSColor.white : NSColor.black)
+            let edgeColor = selected ? NSColor.systemBlue : color.blended(withFraction: 0.35, of: .black) ?? color
+            _ = first
+            // The paved area, islands left out.
+            func outline() {
+                for ring in m.rings where ring.count >= 3 {
+                    ctx.move(to: toView(ring[0].plan))
+                    for v in ring.dropFirst() { ctx.addLine(to: toView(v.plan)) }
+                    ctx.closePath()
+                }
+            }
+            outline()
+            ctx.setFillColor((selected ? NSColor.systemBlue.withAlphaComponent(0.3) : color.withAlphaComponent(0.5)).cgColor)
+            ctx.fillPath(using: .evenOdd)
+            // Curbs: the band they stand on beside the pavement.
+            for c in m.curbs where c.section.outsideWidth > 0 && c.path.count >= 2 {
+                let outer = c.offsetPath(c.section.outsideWidth)
+                ctx.move(to: toView(c.path[0].plan))
+                for v in c.path.dropFirst() { ctx.addLine(to: toView(v.plan)) }
+                if c.closed {
+                    ctx.closePath()
+                    ctx.move(to: toView(outer[0].plan))
+                    for v in outer.dropFirst() { ctx.addLine(to: toView(v.plan)) }
+                    ctx.closePath()
+                } else {
+                    for v in outer.reversed() { ctx.addLine(to: toView(v.plan)) }
+                    ctx.closePath()
+                }
+                ctx.setFillColor(AppCommands.pavingColor(.concrete).withAlphaComponent(0.75).cgColor)
+                ctx.fillPath(using: .evenOdd)
+                ctx.setStrokeColor(edgeColor.cgColor); ctx.setLineWidth(0.8)
+                for (line, closes) in [(outer, c.closed)] + (c.section.kind == .curbAndGutter ? [(c.offsetPath(c.section.gutterWidth), c.closed)] : []) {
+                    ctx.move(to: toView(line[0].plan))
+                    for v in line.dropFirst() { ctx.addLine(to: toView(v.plan)) }
+                    if closes { ctx.closePath() }
+                    ctx.strokePath()
+                }
+            }
+            // The material's hatch, and the joints, inside the pavement only.
+            if let b = m.bounds {
+                let a = toView(Point2D(x: b.minX, y: b.minY)), d = toView(Point2D(x: b.maxX, y: b.maxY))
+                let box = CGRect(x: min(a.x, d.x), y: min(a.y, d.y), width: abs(d.x - a.x), height: abs(d.y - a.y)).intersection(plot == nil ? bounds : CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6))
+                if !box.isNull, box.width > 8, box.height > 8 {
+                    ctx.saveGState()
+                    outline()
+                    ctx.clip(using: .evenOdd)
+                    if !selected { drawPavingHatch(ctx, material, in: box, ink: ink) }
+                    if !m.jointLines.isEmpty, scale * CGFloat(h.joints?.spacing ?? 0) > 6 {
+                        ctx.setStrokeColor(ink.withAlphaComponent(0.55).cgColor); ctx.setLineWidth(0.7); ctx.setLineDash(phase: 0, lengths: [5, 3])
+                        for (p, q) in m.jointLines { ctx.move(to: toView(p.plan)); ctx.addLine(to: toView(q.plan)) }
+                        ctx.strokePath()
+                    }
+                    ctx.restoreGState()
+                }
+            }
+            outline()
+            ctx.setStrokeColor(edgeColor.cgColor)
+            ctx.setLineWidth(selected ? 2 : 1)
+            ctx.strokePath()
+            guard let b = m.bounds, scale * CGFloat(max(b.width, 1)) > 90, scale * CGFloat(max(b.height, 1)) > 26 else { continue }
+            // The label sits in the pavement: the middle of the ring unless an island is there.
+            var c = PolygonGeometry.centroid(m.ring.map(\.plan)) ?? b.center
+            if m.rings.dropFirst().contains(where: { PolygonGeometry.contains($0.map(\.plan), c) }), let t = m.triangles.max(by: { area(of: $0, in: m.vertices) < area(of: $1, in: m.vertices) }) {
+                c = Point2D(x: (m.vertices[t.a].x + m.vertices[t.b].x + m.vertices[t.c].x) / 3, y: (m.vertices[t.a].y + m.vertices[t.b].y + m.vertices[t.c].y) / 3)
+            }
             let title = NSAttributedString(string: h.name, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: ink.withAlphaComponent(0.85)])
             let detail = NSAttributedString(string: (h.section.surface?.label ?? "") + ", " + ReportDocument.thickness(h.section.totalThickness, project.linearUnit),
                                             attributes: [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: ink.withAlphaComponent(0.7)])
             let v = toView(c)
             title.draw(at: CGPoint(x: v.x - title.size().width / 2, y: v.y + 1))
             detail.draw(at: CGPoint(x: v.x - detail.size().width / 2, y: v.y - detail.size().height))
+        }
+    }
+
+    private func area(of t: TinTriangle, in v: [Point3D]) -> Double {
+        abs((v[t.b].x - v[t.a].x) * (v[t.c].y - v[t.a].y) - (v[t.b].y - v[t.a].y) * (v[t.c].x - v[t.a].x)) / 2
+    }
+
+    /// A paving material's hatch over a rectangle of the view (the caller clips it to the pavement): a
+    /// pattern of the same density at every zoom, tied to the drawing so it does not swim when panning.
+    /// Concrete is stipple with a few triangles, asphalt a dense stipple, pavers a herringbone, aggregate
+    /// small stones, sand a light stipple, soil short strokes.
+    private func drawPavingHatch(_ ctx: CGContext, _ material: PavingMaterial, in box: CGRect, ink: NSColor) {
+        let tile: CGFloat = material == .asphalt ? 7 : (material == .pavers ? 9 : 12)
+        guard box.width / tile * box.height / tile < 60_000 else { return }
+        let origin = toView(.zero)
+        let i0 = Int(((box.minX - origin.x) / tile).rounded(.down)), i1 = Int(((box.maxX - origin.x) / tile).rounded(.up))
+        let j0 = Int(((box.minY - origin.y) / tile).rounded(.down)), j1 = Int(((box.maxY - origin.y) / tile).rounded(.up))
+        // Two numbers from 0 to 1 for a cell, the same every time.
+        func jitter(_ i: Int, _ j: Int, _ salt: UInt64) -> (CGFloat, CGFloat) {
+            var x = UInt64(bitPattern: Int64(i)) &* 0x9E3779B97F4A7C15 ^ UInt64(bitPattern: Int64(j)) &* 0xC2B2AE3D27D4EB4F ^ salt &* 0x165667B19E3779F9
+            x ^= x >> 31; x = x &* 0x7FB5D329728EA185; x ^= x >> 27
+            return (CGFloat(x & 0xFFFF) / 65535, CGFloat((x >> 16) & 0xFFFF) / 65535)
+        }
+        ctx.setFillColor(ink.withAlphaComponent(material == .asphalt ? 0.5 : 0.38).cgColor)
+        ctx.setStrokeColor(ink.withAlphaComponent(0.4).cgColor)
+        ctx.setLineWidth(0.6); ctx.setLineDash(phase: 0, lengths: [])
+        func dot(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) { ctx.fillEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)) }
+        if material == .pavers {
+            // Herringbone: pairs of bricks turned a quarter turn, cell by cell.
+            for j in j0...j1 {
+                for i in i0...i1 {
+                    let x = origin.x + CGFloat(i) * tile, y = origin.y + CGFloat(j) * tile
+                    if (i + j) & 1 == 0 { ctx.move(to: CGPoint(x: x, y: y)); ctx.addLine(to: CGPoint(x: x + tile, y: y)); ctx.move(to: CGPoint(x: x, y: y + tile / 2)); ctx.addLine(to: CGPoint(x: x + tile, y: y + tile / 2)) }
+                    else { ctx.move(to: CGPoint(x: x, y: y)); ctx.addLine(to: CGPoint(x: x, y: y + tile)); ctx.move(to: CGPoint(x: x + tile / 2, y: y)); ctx.addLine(to: CGPoint(x: x + tile / 2, y: y + tile)) }
+                }
+            }
+            ctx.strokePath()
+            return
+        }
+        for j in j0...j1 {
+            for i in i0...i1 {
+                let x = origin.x + CGFloat(i) * tile, y = origin.y + CGFloat(j) * tile
+                let (a, b) = jitter(i, j, 1), (c, d) = jitter(i, j, 2)
+                switch material {
+                case .concrete:
+                    dot(x + a * tile, y + b * tile, 0.6); dot(x + c * tile, y + d * tile, 0.5)
+                    if (i &* 7 &+ j &* 13) & 3 == 0 {
+                        let px = x + d * tile, py = y + a * tile, s: CGFloat = 2.6
+                        ctx.move(to: CGPoint(x: px, y: py + s)); ctx.addLine(to: CGPoint(x: px - s, y: py - s * 0.7)); ctx.addLine(to: CGPoint(x: px + s, y: py - s * 0.7)); ctx.closePath(); ctx.strokePath()
+                    }
+                case .asphalt:
+                    dot(x + a * tile, y + b * tile, 0.55); dot(x + c * tile, y + d * tile, 0.55)
+                case .aggregate:
+                    let r = 1.3 + c * 1.4
+                    ctx.strokeEllipse(in: CGRect(x: x + a * tile - r, y: y + b * tile - r, width: 2 * r, height: 2 * r * (0.7 + d * 0.3)))
+                    dot(x + d * tile, y + c * tile, 0.5)
+                case .sand:
+                    dot(x + a * tile, y + b * tile, 0.5)
+                case .soil:
+                    let px = x + a * tile, py = y + b * tile
+                    ctx.move(to: CGPoint(x: px, y: py)); ctx.addLine(to: CGPoint(x: px + 3.5, y: py + 3.5)); ctx.strokePath()
+                default: break
+                }
+            }
         }
     }
 

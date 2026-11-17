@@ -39,6 +39,17 @@ public enum HardscapeBuilder {
         /// The perimeter, counter-clockwise, open (the last point joins the first), with a point added
         /// wherever a grade break meets an edge.
         public var ring: [Point3D] = []
+        /// The perimeter and then each island, the islands clockwise, so that outside the pavement is always
+        /// to the right of an edge.
+        public var rings: [[Point3D]] = []
+        /// The length of the islands' edges in plan.
+        public var islandPerimeter = 0.0
+        /// Control joints, as lines at finish grade, and their length; the isolation joint's length.
+        public var jointLines: [(Point3D, Point3D)] = []
+        public var jointLength = 0.0
+        public var isolationLength = 0.0
+        public var reinforcement: ReinforcementTakeoff?
+        public var curbs: [CurbRun] = []
         /// The finish surface: vertices at finish grade, triangles counter-clockwise in plan.
         public var vertices: [Point3D] = []
         public var triangles: [TinTriangle] = []
@@ -89,11 +100,13 @@ public enum HardscapeBuilder {
             for tri in triangles { t.append(TinTriangle(tri.a + n, tri.c + n, tri.b + n)) }
             var index: [Point2D: Int] = [:]
             for (i, p) in vertices.enumerated() { index[p.plan] = i }
-            for i in ring.indices {
-                guard let a = index[ring[i].plan], let b = index[ring[(i + 1) % ring.count].plan], a != b else { continue }
-                // The ring runs counter-clockwise, so outside is to the right of each edge.
-                t.append(TinTriangle(a + n, b + n, b))
-                t.append(TinTriangle(a + n, b, a))
+            for ring in rings {
+                for i in ring.indices {
+                    guard let a = index[ring[i].plan], let b = index[ring[(i + 1) % ring.count].plan], a != b else { continue }
+                    // The perimeter runs counter-clockwise and islands clockwise, so outside is to the right of each edge.
+                    t.append(TinTriangle(a + n, b + n, b))
+                    t.append(TinTriangle(a + n, b, a))
+                }
             }
             return Mesh(vertices: v, triangles: t)
         }
@@ -117,14 +130,40 @@ public enum HardscapeBuilder {
             if fl.closed, let f = pts.first { pts.append(f) }
             breaks.append(pts)
         }
-        var m = build(h, perimeter: line.points, gradeBreaks: breaks)
+        var islands: [[Point3D]] = []
+        for r in h.islands {
+            guard let fl = p.site(id: r.site)?.featureLine(id: r.line), fl.points.count >= 3 else { missing += 1; continue }
+            islands.append(fl.points)
+        }
+        // The lines the curbs follow: another superline, or the perimeter itself.
+        var paths: [UUID: (points: [Point3D], closed: Bool)] = [:]
+        var lost = 0
+        for e in h.edges {
+            guard let r = e.line else { continue }
+            if let fl = p.site(id: r.site)?.featureLine(id: r.line), fl.points.count >= 2 { paths[e.id] = (fl.points, fl.closed) } else { lost += 1 }
+        }
+        var m = build(h, perimeter: line.points, gradeBreaks: breaks, islands: islands, edgePaths: paths, metric: p.linearUnit.isMetric)
         if !line.closed { m.warnings.insert("The perimeter superline \(line.name) is open: it is closed from its last point to its first.", at: 0) }
-        if missing > 0 { m.warnings.append("\(missing) grade break superline(s) no longer exist.") }
+        if missing > 0 { m.warnings.append("\(missing) grade break or island superline(s) no longer exist.") }
+        if lost > 0 { m.warnings.append("\(lost) curb superline(s) no longer exist.") }
         return m
     }
 
-    /// The model from the points themselves.
-    public static func build(_ h: Hardscape, perimeter: [Point3D], gradeBreaks: [[Point3D]]) -> Model {
+    /// A ring without a closing point or repeats; nil with fewer than three points or no area.
+    static func tidyRing(_ points: [Point3D], clockwise: Bool) -> [Point3D]? {
+        var ring: [Point3D] = []
+        for q in points where ring.last.map({ $0.plan.distance(to: q.plan) > 1e-9 }) ?? true { ring.append(q) }
+        if ring.count > 1, ring.first!.plan.distance(to: ring.last!.plan) <= 1e-9 { ring.removeLast() }
+        guard ring.count >= 3 else { return nil }
+        let signed = PolygonGeometry.signedArea(ring.map(\.plan))
+        guard abs(signed) > 1e-9 else { return nil }
+        if (signed < 0) != clockwise { ring.reverse() }
+        return ring
+    }
+
+    /// The model from the points themselves: the perimeter, the grade breaks, the islands cut out of it, and
+    /// the lines the hardscape's curbs follow (by the curb's id; a curb without one follows the perimeter).
+    public static func build(_ h: Hardscape, perimeter: [Point3D], gradeBreaks: [[Point3D]], islands: [[Point3D]] = [], edgePaths: [UUID: (points: [Point3D], closed: Bool)] = [:], metric: Bool = false) -> Model {
         var m = Model(hardscape: h)
         // The ring: no closing point, no repeats, counter-clockwise.
         var ring: [Point3D] = []
@@ -139,28 +178,64 @@ public enum HardscapeBuilder {
         let snap = max(size * 1e-7, 1e-6)
         if selfIntersects(plan) { m.warnings.append("The perimeter crosses itself: areas and volumes are not reliable.") }
 
+        // Islands: closed rings wholly inside the perimeter and clear of each other, clockwise.
+        var holes: [[Point3D]] = []
+        var refused = 0
+        for raw in islands {
+            guard let hole = tidyRing(raw, clockwise: true) else { refused += 1; continue }
+            let hp = hole.map(\.plan)
+            var inside = hp.allSatisfy { PolygonGeometry.contains(plan, $0) && PolygonGeometry.distance(from: $0, toPolyline: plan, closed: true) > snap }
+            if inside {
+                outer: for i in hp.indices {
+                    let a = hp[i], b = hp[(i + 1) % hp.count]
+                    for j in 0..<n where ConstrainedEdges.cross(a, b, plan[j], plan[(j + 1) % n]) { inside = false; break outer }
+                    for other in holes {
+                        let op = other.map(\.plan)
+                        for k in op.indices where ConstrainedEdges.cross(a, b, op[k], op[(k + 1) % op.count]) { inside = false; break outer }
+                        if PolygonGeometry.contains(op, a) { inside = false; break outer }
+                    }
+                }
+            }
+            if inside { holes.append(hole) } else { refused += 1 }
+        }
+        if refused > 0 { m.warnings.append("\(refused) island(s) are not closed rings wholly inside the perimeter and clear of each other: they are left in the pavement.") }
+        let bases: [[Point3D]] = [ring] + holes
+        let basePlans = bases.map { $0.map(\.plan) }
+        func inPavement(_ q: Point2D) -> Bool {
+            guard PolygonGeometry.contains(plan, q) else { return false }
+            for hp in basePlans.dropFirst() where PolygonGeometry.contains(hp, q) { return false }
+            return true
+        }
+        func edgeDistance(_ q: Point2D) -> Double { basePlans.map { PolygonGeometry.distance(from: q, toPolyline: $0, closed: true) }.min() ?? .infinity }
+
         // Grade breaks, cut to the inside of the perimeter. A point of a break that lands on a perimeter
         // vertex takes that vertex (the perimeter rules its own corners); one that lands on an edge puts a
         // point on the edge at the break's elevation.
-        var onEdge: [Int: [(t: Double, p: Point3D)]] = [:]
+        struct EdgeKey: Hashable { var ring: Int; var edge: Int }
+        var onEdge: [EdgeKey: [(t: Double, p: Point3D)]] = [:]
         var mismatch = 0.0
         func settle(_ q: Point3D) -> Point3D {
-            for v in ring where v.plan.distance(to: q.plan) <= snap {
-                mismatch = max(mismatch, abs(v.z - q.z))
-                return v
+            for base in bases {
+                for v in base where v.plan.distance(to: q.plan) <= snap {
+                    mismatch = max(mismatch, abs(v.z - q.z))
+                    return v
+                }
             }
-            for i in 0..<n {
-                let a = plan[i], b = plan[(i + 1) % n]
-                let len2 = (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)
-                guard len2 > 0 else { continue }
-                let t = ((q.x - a.x) * (b.x - a.x) + (q.y - a.y) * (b.y - a.y)) / len2
-                guard t > 0, t < 1 else { continue }
-                let foot = Point2D(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
-                if foot.distance(to: q.plan) <= snap {
-                    let on = Point3D(x: foot.x, y: foot.y, z: q.z)
-                    if let known = onEdge[i]?.first(where: { abs($0.t - t) <= 1e-9 }) { return known.p }
-                    onEdge[i, default: []].append((t, on))
-                    return on
+            for (ri, bp) in basePlans.enumerated() {
+                for i in bp.indices {
+                    let a = bp[i], b = bp[(i + 1) % bp.count]
+                    let len2 = (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)
+                    guard len2 > 0 else { continue }
+                    let t = ((q.x - a.x) * (b.x - a.x) + (q.y - a.y) * (b.y - a.y)) / len2
+                    guard t > 0, t < 1 else { continue }
+                    let foot = Point2D(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+                    if foot.distance(to: q.plan) <= snap {
+                        let on = Point3D(x: foot.x, y: foot.y, z: q.z)
+                        let key = EdgeKey(ring: ri, edge: i)
+                        if let known = onEdge[key]?.first(where: { abs($0.t - t) <= 1e-9 }) { return known.p }
+                        onEdge[key, default: []].append((t, on))
+                        return on
+                    }
                 }
             }
             return q
@@ -170,44 +245,55 @@ public enum HardscapeBuilder {
             for k in 1..<line.count {
                 let a = line[k - 1], c = line[k]
                 guard a.plan.distance(to: c.plan) > 1e-9 else { continue }
-                // Where the segment crosses the perimeter.
+                // Where the segment crosses the perimeter or an island.
                 var ts: [Double] = [0, 1]
-                for i in 0..<n {
-                    if let t = crossing(a.plan, c.plan, plan[i], plan[(i + 1) % n]) { ts.append(t) }
+                for bp in basePlans {
+                    for i in bp.indices {
+                        if let t = crossing(a.plan, c.plan, bp[i], bp[(i + 1) % bp.count]) { ts.append(t) }
+                    }
                 }
                 ts.sort()
                 for j in 1..<ts.count where ts[j] - ts[j - 1] > 1e-9 {
                     let t0 = ts[j - 1], t1 = ts[j], mid = (t0 + t1) / 2
                     let middle = Point2D(x: a.x + (c.x - a.x) * mid, y: a.y + (c.y - a.y) * mid)
-                    guard PolygonGeometry.contains(plan, middle), PolygonGeometry.distance(from: middle, toPolyline: plan, closed: true) > snap else { continue }
+                    guard inPavement(middle), edgeDistance(middle) > snap else { continue }
                     func at(_ t: Double) -> Point3D { Point3D(x: a.x + (c.x - a.x) * t, y: a.y + (c.y - a.y) * t, z: a.z + (c.z - a.z) * t) }
                     let u = settle(at(t0)), w = settle(at(t1))
                     if u.plan.distance(to: w.plan) > 1e-9 { segments.append((u, w)) }
                 }
             }
         }
-        if mismatch > 0.005 { m.warnings.append(String(format: "A grade break meets a perimeter corner at a different elevation (by up to %.3f): the perimeter's elevation is used there.", mismatch)) }
+        if mismatch > 0.005 { m.warnings.append(String(format: "A grade break meets a perimeter or island corner at a different elevation (by up to %.3f): the corner's elevation is used there.", mismatch)) }
 
-        // The ring with the points the breaks put on its edges.
-        var full: [Point3D] = []
-        for i in 0..<n {
-            full.append(ring[i])
-            for e in (onEdge[i] ?? []).sorted(by: { $0.t < $1.t }) { full.append(e.p) }
+        // The rings with the points the breaks put on their edges.
+        var fulls: [[Point3D]] = []
+        for (ri, base) in bases.enumerated() {
+            var full: [Point3D] = []
+            for i in base.indices {
+                full.append(base[i])
+                for e in (onEdge[EdgeKey(ring: ri, edge: i)] ?? []).sorted(by: { $0.t < $1.t }) { full.append(e.p) }
+            }
+            fulls.append(full)
         }
+        let full = fulls[0]
         m.ring = full
-        let fullPlan = full.map(\.plan)
+        m.rings = fulls
+        let fullPlans = fulls.map { $0.map(\.plan) }
+        let fullPlan = fullPlans[0]
 
-        // Triangulate: break points first, ring last, so the ring's elevation stands where they coincide.
+        // Triangulate: break points first, rings last, so a ring's elevation stands where they coincide.
         var points: [Point3D] = []
         for (u, w) in segments { points.append(u); points.append(w) }
-        points += full
+        for f in fulls { points += f }
         let r = DelaunayTriangulator.triangulate(points)
         var tris = r.triangles
         var index: [Point2D: Int] = [:]
         for (i, v) in r.vertices.enumerated() { index[v.plan] = i }
         var constraints: [(Int, Int)] = []
-        for i in full.indices {
-            if let s = index[full[i].plan], let e = index[full[(i + 1) % full.count].plan], s != e { constraints.append((s, e)) }
+        for f in fulls {
+            for i in f.indices {
+                if let s = index[f[i].plan], let e = index[f[(i + 1) % f.count].plan], s != e { constraints.append((s, e)) }
+            }
         }
         let ringConstraints = constraints.count
         for (u, w) in segments { if let s = index[u.plan], let e = index[w.plan], s != e { constraints.append((s, e)) } }
@@ -222,7 +308,7 @@ public enum HardscapeBuilder {
         for t in tris {
             let a = r.vertices[t.a], b = r.vertices[t.b], c = r.vertices[t.c]
             let centre = Point2D(x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3)
-            guard PolygonGeometry.contains(fullPlan, centre) else { continue }
+            guard PolygonGeometry.contains(fullPlan, centre), !fullPlans.dropFirst().contains(where: { PolygonGeometry.contains($0, centre) }) else { continue }
             let cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
             guard abs(cross) > 1e-12 else { continue }
             kept.append(cross > 0 ? t : TinTriangle(t.a, t.c, t.b))
@@ -238,7 +324,7 @@ public enum HardscapeBuilder {
         m.planArea = area
         m.surfaceArea = sloped
         if !kept.isEmpty { m.slopeRange = flattest...steepest }
-        let polygon = PolygonGeometry.area(fullPlan)
+        let polygon = PolygonGeometry.area(fullPlan) - fullPlans.dropFirst().reduce(0) { $0 + PolygonGeometry.area($1) }
         if kept.isEmpty { m.warnings.append("The perimeter could not be triangulated.") }
         else if abs(area - polygon) > polygon * 1e-4 { m.warnings.append(String(format: "The triangulation covers %.1f%% of the perimeter.", area / polygon * 100)) }
         for i in full.indices {
@@ -253,6 +339,10 @@ public enum HardscapeBuilder {
             depth += max(l.thickness, 0)
         }
         if h.section.layers.isEmpty { m.warnings.append("The pavement section has no courses.") }
+        for f in fulls.dropFirst() {
+            for i in f.indices { m.islandPerimeter += f[i].plan.distance(to: f[(i + 1) % f.count].plan) }
+        }
+        if m.isValid { details(&m, edgePaths: edgePaths, metric: metric) }
         return m
     }
 

@@ -83,6 +83,12 @@ struct HardscapeSheet: View {
     @State private var subgrade = false
     @State private var notes = ""
     @State private var loaded = false
+    @State private var islands: Set<SuperlineRef> = []
+    @State private var jointsOn = false
+    @State private var joints = JointSpec(spacing: 10)
+    @State private var reinforcementKind: Reinforcement.Kind?
+    @State private var reinforcement = Reinforcement.stock(.mesh, metric: false)
+    @State private var edges: [HardscapeEdge] = []
 
     private var p: Project { document.project }
     private var metric: Bool { p.linearUnit.isMetric }
@@ -93,8 +99,12 @@ struct HardscapeSheet: View {
 
     private var hardscape: Hardscape? {
         guard let perimeter else { return nil }
-        return Hardscape(id: hardscapeID, name: name.trimmingCharacters(in: .whitespaces), perimeter: perimeter, gradeBreaks: commands.superlines().map(\.ref).filter { breaks.contains($0) },
-                         section: section, finishSurface: finish, subgradeSurface: subgrade, notes: notes)
+        let all = commands.superlines().map(\.ref)
+        var steel: Reinforcement?
+        if let kind = reinforcementKind { steel = reinforcement; steel?.kind = kind }
+        return Hardscape(id: hardscapeID, name: name.trimmingCharacters(in: .whitespaces), perimeter: perimeter, gradeBreaks: all.filter { breaks.contains($0) && !islands.contains($0) },
+                         section: section, finishSurface: finish, subgradeSurface: subgrade, notes: notes,
+                         islands: all.filter { islands.contains($0) }, joints: jointsOn ? joints : nil, reinforcement: steel, edges: edges)
     }
     private var model: HardscapeBuilder.Model? { hardscape.map { HardscapeBuilder.build($0, project: p) } }
 
@@ -120,15 +130,29 @@ struct HardscapeSheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             if candidates.isEmpty { Text("No other superlines cross this perimeter.").font(.caption).foregroundStyle(.secondary) }
                             ForEach(candidates, id: \.ref) { l in
-                                Toggle(isOn: Binding(get: { breaks.contains(l.ref) }, set: { on in if on { breaks.insert(l.ref) } else { breaks.remove(l.ref) } })) {
+                                Toggle(isOn: Binding(get: { breaks.contains(l.ref) && !islands.contains(l.ref) }, set: { on in if on { breaks.insert(l.ref); islands.remove(l.ref) } else { breaks.remove(l.ref) } })) {
                                     Text(l.line.name) + Text(String(format: "  %.1f %@", l.line.length, p.linearUnit.abbreviation)).foregroundColor(.secondary).font(.caption)
                                 }.toggleStyle(.checkbox)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
                     }
-                    .frame(height: 96)
+                    .frame(height: 80)
                     .background(Color(nsColor: .textBackgroundColor)).clipShape(RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
-                    Text("The perimeter is the edge of the pavement at finish grade. Grade breaks are superlines inside it (a ridge, a valley, a crown): the finish surface folds along them. Everything follows the superlines when they are edited.")
+                    Text("Islands").font(.subheadline).fontWeight(.semibold)
+                    let rings = candidates.filter { $0.line.closed }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if rings.isEmpty { Text("No closed superlines inside this perimeter.").font(.caption).foregroundStyle(.secondary) }
+                            ForEach(rings, id: \.ref) { l in
+                                Toggle(isOn: Binding(get: { islands.contains(l.ref) }, set: { on in if on { islands.insert(l.ref); breaks.remove(l.ref) } else { islands.remove(l.ref) } })) {
+                                    Text(l.line.name) + Text(String(format: "  %.1f %@²", PolygonGeometry.area(l.line.points.map(\.plan)), p.linearUnit.abbreviation)).foregroundColor(.secondary).font(.caption)
+                                }.toggleStyle(.checkbox)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(6)
+                    }
+                    .frame(height: 58)
+                    .background(Color(nsColor: .textBackgroundColor)).clipShape(RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
+                    Text("The perimeter is the edge of the pavement at finish grade. Grade breaks are superlines inside it (a ridge, a valley, a crown): the finish surface folds along them. Islands are closed superlines left out of the pavement (a planter, a tree well). Everything follows the superlines when they are edited.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Text("Surfaces").font(.subheadline).fontWeight(.semibold)
                     Toggle("Finish surface (top of pavement)", isOn: $finish).toggleStyle(.checkbox)
@@ -182,12 +206,19 @@ struct HardscapeSheet: View {
                         Text("Total " + ReportDocument.thickness(section.totalThickness, p.linearUnit)).monospacedDigit().foregroundStyle(.secondary)
                     }
                     PavementSectionPreview(section: section, unit: p.linearUnit)
-                        .frame(height: 132)
+                        .frame(height: 104)
                         .background(Color(nsColor: .textBackgroundColor)).clipShape(RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
+                    details(lines)
                     if let m, m.isValid {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(String(format: "Plan area %.1f %@²   perimeter %.1f %@", m.planArea, p.linearUnit.abbreviation, m.perimeter, p.linearUnit.abbreviation) + (m.slopeRange.map { String(format: "   slope %.2f%% to %.2f%%", $0.lowerBound, $0.upperBound) } ?? ""))
-                            Text(m.layers.map { String(format: "%@ %.2f %@", $0.layer.name, q.reported($0.volume), q.reportedLabel) }.joined(separator: "   "))
+                            Text(String(format: "Plan area %.1f %@²   perimeter %.1f %@", m.planArea, p.linearUnit.abbreviation, m.perimeter, p.linearUnit.abbreviation) + (m.slopeRange.map { String(format: "   slope %.2f%% to %.2f%%", $0.lowerBound, $0.upperBound) } ?? "")
+                                 + (m.rings.count > 1 ? "   \(m.rings.count - 1) island\(m.rings.count == 2 ? "" : "s")" : ""))
+                            Text(m.layers.map { String(format: "%@ %.2f %@", $0.layer.name, q.reported($0.volume), q.reportedLabel) }.joined(separator: "   ")
+                                 + (m.curbs.isEmpty ? "" : String(format: "   curbs and edges %.2f %@", q.reported(m.curbs.reduce(0) { $0 + $1.volume }), q.reportedLabel)))
+                            if jointsOn || m.reinforcement != nil {
+                                Text((jointsOn ? String(format: "Control joints %.1f %@", m.jointLength, p.linearUnit.abbreviation) + (joints.isolation ? String(format: ", isolation joint %.1f %@", m.isolationLength, p.linearUnit.abbreviation) : "") : "")
+                                     + (jointsOn && m.reinforcement != nil ? "   " : "") + (m.reinforcement.map { steelText($0) } ?? ""))
+                            }
                         }.font(.system(size: 11)).monospacedDigit()
                     }
                     ForEach(m?.warnings ?? [], id: \.self) { Text($0).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
@@ -209,13 +240,82 @@ struct HardscapeSheet: View {
         .onAppear(perform: load)
     }
 
+    private func steelText(_ r: ReinforcementTakeoff) -> String {
+        let u = p.linearUnit.abbreviation, w = metric ? "kg" : "lb"
+        switch r.kind {
+        case .mesh: return "\(r.summary): \(r.sheets) sheets"
+        case .rebar: return String(format: "%@: %d bars, %.0f %@, %d stock bars, %.0f %@", r.summary, r.bars, r.barLength, u, r.stockBars, r.weight, w)
+        case .fibre: return String(format: "%@: %.1f %@", r.summary, r.weight, w)
+        }
+    }
+
+    /// Joints, reinforcement, and curbs and thickened edges.
+    @ViewBuilder private func details(_ lines: [(ref: SuperlineRef, line: FeatureLine, site: String)]) -> some View {
+        let u = p.linearUnit.abbreviation
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Toggle("Control joints every", isOn: $jointsOn).toggleStyle(.checkbox)
+                ScaledField(value: $joints.spacing, factor: 1, width: 50).disabled(!jointsOn)
+                Text(u)
+                Picker("", selection: $joints.kind) { Text("Sawcut").tag("Sawcut"); Text("Tooled").tag("Tooled") }.labelsHidden().frame(width: 92).disabled(!jointsOn)
+                Toggle("Isolation joint at the edge", isOn: $joints.isolation).toggleStyle(.checkbox).disabled(!jointsOn)
+            }
+            HStack(spacing: 6) {
+                Text("Reinforcement")
+                Picker("", selection: $reinforcementKind) {
+                    Text("None").tag(Reinforcement.Kind?.none)
+                    ForEach(Reinforcement.Kind.allCases) { Text($0.label).tag(Reinforcement.Kind?.some($0)) }
+                }.labelsHidden().frame(width: 150)
+                switch reinforcementKind {
+                case .mesh?:
+                    TextField("", text: $reinforcement.mesh).textFieldStyle(.roundedBorder).frame(width: 150)
+                case .rebar?:
+                    Picker("", selection: $reinforcement.bar) { ForEach(RebarSize.table(metric: metric), id: \.name) { Text($0.name).tag($0.name) } }.labelsHidden().frame(width: 70)
+                    Text("at"); ScaledField(value: $reinforcement.barSpacing, factor: small, width: 46); Text("\(smallLabel) each way")
+                    Stepper("\(reinforcement.layers) mat\(reinforcement.layers == 1 ? "" : "s")", value: $reinforcement.layers, in: 1...2).fixedSize()
+                case .fibre?:
+                    ScaledField(value: $reinforcement.fibreDosage, factor: 1, width: 50); Text(metric ? "kg per m³" : "lb per yd³")
+                case nil: EmptyView()
+                }
+            }
+            HStack {
+                Text("Curbs and edges").font(.subheadline).fontWeight(.semibold)
+                Spacer()
+                Menu("Add") {
+                    ForEach(p.curbSections) { c in Button(c.name) { var copy = c; copy.id = UUID(); edges.append(HardscapeEdge(section: copy)) } }
+                }.fixedSize()
+            }
+            ForEach($edges) { $edge in
+                HStack(spacing: 5) {
+                    Text(edge.section.kind.label).frame(width: 96, alignment: .leading)
+                    Picker("", selection: $edge.line) {
+                        Text("Whole perimeter").tag(SuperlineRef?.none)
+                        ForEach(lines.filter { $0.ref != perimeter }, id: \.ref) { l in Text(l.line.name).tag(SuperlineRef?.some(l.ref)) }
+                    }.labelsHidden().frame(width: 132)
+                    Text("W"); ScaledField(value: $edge.section.width, factor: small, width: 40)
+                    if edge.section.kind != .band, edge.section.kind != .thickenedEdge { Text("H"); ScaledField(value: $edge.section.height, factor: small, width: 40) }
+                    Text("D"); ScaledField(value: $edge.section.depth, factor: small, width: 40)
+                    if edge.section.kind == .curbAndGutter { Text("Pan"); ScaledField(value: $edge.section.gutterWidth, factor: small, width: 40) }
+                    Text(smallLabel).foregroundStyle(.secondary)
+                    if edge.line != nil { Toggle("Left", isOn: $edge.flip).toggleStyle(.checkbox).help("Stand the curb on the left of the superline's direction instead of the right") }
+                    Spacer(minLength: 0)
+                    Button { edges.removeAll { $0.id == edge.id } } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless).help("Remove")
+                }.font(.system(size: 12))
+            }
+            if edges.isEmpty { Text("None. A curb stands outside the edge it follows; a thickened edge hangs under the slab inside it.").font(.caption).foregroundStyle(.secondary) }
+        }
+        .onChange(of: jointsOn) { _, on in
+            if on, joints.spacing <= 0 || !isEditing { joints.spacing = JointSpec.suggested(thickness: max(section.concreteThickness, section.surface?.thickness ?? 0), metric: metric).spacing }
+        }
+    }
+
     /// Superlines that could be grade breaks: those that reach into the perimeter's extents, and any
     /// already chosen.
     private func breakCandidates(_ lines: [(ref: SuperlineRef, line: FeatureLine, site: String)]) -> [(ref: SuperlineRef, line: FeatureLine, site: String)] {
         let box = lines.first { $0.ref == perimeter }?.line.bounds
         return lines.filter { l in
             guard l.ref != perimeter else { return false }
-            if breaks.contains(l.ref) { return true }
+            if breaks.contains(l.ref) || islands.contains(l.ref) { return true }
             guard let box, let b = l.line.bounds else { return perimeter == nil }
             return b.minX <= box.maxX && b.maxX >= box.minX && b.minY <= box.maxY && b.maxY >= box.minY
         }
@@ -232,7 +332,14 @@ struct HardscapeSheet: View {
         if let id = draft.id, let h = p.hardscape(id: id) {
             hardscapeID = h.id; name = h.name; perimeter = h.perimeter; breaks = Set(h.gradeBreaks); section = h.section
             finish = h.finishSurface; subgrade = h.subgradeSurface; notes = h.notes
+            islands = Set(h.islands); edges = h.edges
+            jointsOn = h.joints != nil
+            joints = h.joints ?? JointSpec.suggested(thickness: max(h.section.concreteThickness, h.section.surface?.thickness ?? 0), metric: metric)
+            reinforcementKind = h.reinforcement?.kind
+            reinforcement = h.reinforcement ?? .stock(.mesh, metric: metric)
         } else {
+            joints = JointSpec.suggested(thickness: metric ? 0.1 : 4.0 / 12, metric: metric)
+            reinforcement = .stock(.mesh, metric: metric)
             name = commands.nextHardscapeName()
             perimeter = draft.perimeter
             breaks = Set(draft.gradeBreaks)
@@ -333,6 +440,7 @@ struct FormworkSheet: View {
     @State private var chosen: Set<UUID> = []
     @State private var template = FormworkTemplate.stock(metric: false)[0]
     @State private var loaded = false
+    @State private var showCosts = false
 
     private var p: Project { document.project }
     private var metric: Bool { p.linearUnit.isMetric }
@@ -408,6 +516,17 @@ struct FormworkSheet: View {
                         GridRow { Text("Curved form"); TextField("", text: $template.flexibleForm).textFieldStyle(.roundedBorder).frame(width: 170) }
                         GridRow { Text("Its length (\(u))"); ScaledField(value: $template.flexibleLength, factor: 1) }
                         GridRow { Text("Corner from (degrees)"); ScaledField(value: $template.cornerAngle, factor: 1, places: 1) }
+                        GridRow { Text("Reuse forms pour to pour"); Toggle("", isOn: $template.reuseForms).labelsHidden().toggleStyle(.checkbox).help("Each hardscape is a pour, in the order listed: forms are stripped and set again, so only what an earlier pour cannot supply is bought") }
+                    }.font(.system(size: 12))
+                    DisclosureGroup("Costs", isExpanded: $showCosts) {
+                        Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 4) {
+                            ForEach(template.boards) { b in
+                                GridRow { Text("\(b.name) per \(u)"); ScaledField(value: Binding(get: { template.boardCosts[b.name] ?? 0 }, set: { template.boardCosts[b.name] = $0 }), factor: 1, places: 2) }
+                            }
+                            GridRow { Text("Stake, each"); ScaledField(value: $template.stakeCost, factor: 1, places: 2) }
+                            GridRow { Text("Fastener, each"); ScaledField(value: $template.fastenerCost, factor: 1, places: 3) }
+                            GridRow { Text("Curved form per \(u)"); ScaledField(value: $template.flexibleCost, factor: 1, places: 2) }
+                        }.font(.system(size: 12)).padding(.top, 2)
                     }.font(.system(size: 12))
                     Text("Boards are picked by the concrete thickness (a board may stand up to \(metric ? "19 mm" : "3/4 in") short of the slab, as a 2x4 forms a 4 in walk) and stacked when none is tall enough. Bends gentler than the corner angle in short segments are curves and take the curved form.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -424,7 +543,7 @@ struct FormworkSheet: View {
             }
         }
         .padding(16)
-        .frame(width: 1120, height: 680)
+        .frame(width: 1120, height: 720)
         .onAppear {
             guard !loaded else { return }
             loaded = true

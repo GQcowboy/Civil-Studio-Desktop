@@ -128,7 +128,8 @@ final class DerivedCache {
     func hardscapeModel(for h: Hardscape, project: Project) -> HardscapeBuilder.Model {
         var hasher = Hasher()
         hasher.combine(h)
-        for r in [h.perimeter] + h.gradeBreaks { if let fl = project.site(id: r.site)?.featureLine(id: r.line) { hasher.combine(fl) } else { hasher.combine(r) } }
+        for r in [h.perimeter] + h.gradeBreaks + h.islands + h.edges.compactMap(\.line) { if let fl = project.site(id: r.site)?.featureLine(id: r.line) { hasher.combine(fl) } else { hasher.combine(r) } }
+        hasher.combine(project.linearUnit)
         let fp = hasher.finalize()
         if let (f, m) = hardscapes[h.id], f == fp { return m }
         let m = HardscapeBuilder.build(h, project: project)

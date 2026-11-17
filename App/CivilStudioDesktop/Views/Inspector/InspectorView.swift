@@ -524,6 +524,12 @@ struct HardscapeSummary: View {
                 ForEach(model.layers) { l in
                     GridRow { Text(l.layer.name).foregroundStyle(.secondary); Text(String(format: "%@, %@, %.2f %@", l.layer.label, ReportDocument.thickness(l.layer.thickness, p.linearUnit), q.reported(l.volume), q.reportedLabel)).monospacedDigit() }
                 }
+                if model.rings.count > 1 { GridRow { Text("Islands").foregroundStyle(.secondary); Text("\(model.rings.count - 1), \(String(format: "%.1f %@", model.islandPerimeter, u)) of edge").monospacedDigit() } }
+                ForEach(model.curbs) { c in
+                    GridRow { Text(c.section.kind.label).foregroundStyle(.secondary); Text(String(format: "%.1f %@, %.2f %@", c.length, u, q.reported(c.volume), q.reportedLabel)).monospacedDigit() }
+                }
+                if h.joints != nil { GridRow { Text("Joints").foregroundStyle(.secondary); Text(String(format: "%.1f %@", model.jointLength, u) + (model.isolationLength > 0 ? String(format: ", isolation %.1f %@", model.isolationLength, u) : "")).monospacedDigit() } }
+                if let r = model.reinforcement { GridRow { Text("Reinforcement").foregroundStyle(.secondary); Text(r.summary) } }
             }.font(.system(size: 11))
             ForEach(model.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             HStack {

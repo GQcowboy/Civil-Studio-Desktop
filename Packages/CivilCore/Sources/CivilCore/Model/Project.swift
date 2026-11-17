@@ -67,6 +67,8 @@ public struct Project: Codable, Hashable, Sendable {
     public var pavementSectionLibrary: [PavementSection]?
     /// The drawing's formwork templates; nil until one is saved.
     public var formworkTemplateLibrary: [FormworkTemplate]?
+    /// The drawing's curb sections; nil until one is saved.
+    public var curbSectionLibrary: [CurbSection]?
 
     public init(name: String = "Drawing1", linearUnit: LinearUnit = .meter) {
         self.formatVersion = Project.formatVersion
@@ -105,7 +107,7 @@ public struct Project: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, volumeUnitChoice, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets, pointCloudClasses, sheets, titleBlocks, sheetImages, sheetTemplates, pointDisplay, floorReports, hidden, profileCrossingsOff, hardscapes, pavementSectionLibrary, formworkTemplateLibrary
+        case formatVersion, name, linearUnit, volumeUnitChoice, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets, pointCloudClasses, sheets, titleBlocks, sheetImages, sheetTemplates, pointDisplay, floorReports, hidden, profileCrossingsOff, hardscapes, pavementSectionLibrary, formworkTemplateLibrary, curbSectionLibrary
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -150,6 +152,7 @@ public struct Project: Codable, Hashable, Sendable {
         hardscapes = try c.decodeIfPresent([Hardscape].self, forKey: .hardscapes) ?? []
         pavementSectionLibrary = try c.decodeIfPresent([PavementSection].self, forKey: .pavementSectionLibrary)
         formworkTemplateLibrary = try c.decodeIfPresent([FormworkTemplate].self, forKey: .formworkTemplateLibrary)
+        curbSectionLibrary = try c.decodeIfPresent([CurbSection].self, forKey: .curbSectionLibrary)
         formatVersion = Project.formatVersion
         // Format 3 networks arrive with the pipe types their pipes were drawn with.
         for i in pipeNetworks.indices { absorbPendingTypes(networkIndex: i) }
@@ -302,6 +305,12 @@ public struct Project: Codable, Hashable, Sendable {
     public var pavementSections: [PavementSection] {
         get { pavementSectionLibrary ?? PavementSection.stock(metric: linearUnit.isMetric) }
         set { pavementSectionLibrary = newValue }
+    }
+
+    /// The curb sections to pick from: the drawing's own once any has been saved, else the stock ones.
+    public var curbSections: [CurbSection] {
+        get { curbSectionLibrary ?? CurbSection.stock(metric: linearUnit.isMetric) }
+        set { curbSectionLibrary = newValue }
     }
 
     /// The formwork templates to pick from: the drawing's own once any has been saved, else the stock ones.

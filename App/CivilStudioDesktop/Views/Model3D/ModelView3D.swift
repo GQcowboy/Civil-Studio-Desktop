@@ -1022,6 +1022,9 @@ final class ModelSCNView: SCNView {
             for q in m.layers where q.layer.thickness > 0 {
                 node.addChildNode(solidNode(m.solid(of: q), color: AppCommands.pavingColor(q.layer.material), exaggeration: ex))
             }
+            // Curbs and thickened edges, a shade off the slab so they read against it.
+            let curbColor = AppCommands.pavingColor(.concrete).blended(withFraction: 0.12, of: .black) ?? AppCommands.pavingColor(.concrete)
+            for c in m.curbs { if let mesh = c.mesh { node.addChildNode(solidNode(mesh, color: curbColor, exaggeration: ex)) } }
             register(node, reference ?? .hardscape(h.id), .solid)
             parent.addChildNode(node)
             // The corners under the pavement, for measuring down to subgrade (the top is the superline's).

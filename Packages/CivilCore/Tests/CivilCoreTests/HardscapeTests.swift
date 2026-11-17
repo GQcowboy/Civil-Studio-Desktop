@@ -380,5 +380,221 @@ final class HardscapeTests: XCTestCase {
         XCTAssertEqual(host.project.hardscapes.map(\.name), ["Hardscape"]); XCTAssertEqual(host.project.sites[0].featureLines.count, 3)
         let names = Set((JSONValue(data: server.handle((["jsonrpc": "2.0", "id": 2, "method": "tools/list"] as JSONValue).data)!)?["result"]?["tools"]?.array ?? []).compactMap { $0["name"]?.string })
         XCTAssertTrue(names.isSuperset(of: ["create_hardscape", "get_hardscape", "save_formwork_template", "export_ifc", "render_3d"]))
+
+        // Everything that goes with concrete, in one call: an island, joints, bars and a curb round it.
+        XCTAssertEqual(json(call("list_catalog", [:]))["curb_sections"]?.array?.count, 4)
+        let court = json(call("create_hardscape", ["name": "Court", "vertices": [[0, 40, 100], [40, 40, 100], [40, 60, 100], [0, 60, 100]],
+                                                   "island_vertices": [[[15, 47, 100], [25, 47, 100], [25, 53, 100], [15, 53, 100]]],
+                                                   "material": "concrete", "thickness": 6, "joints": ["spacing": 10, "isolation": true],
+                                                   "reinforcement": ["kind": "rebar", "bar": "4", "spacing": 18], "curbs": [["section": "vertical curb"]]]))
+        XCTAssertEqual(court["plan_area"]?.double, 740); XCTAssertEqual(court["islands_cut_out"]?.double, 1)
+        XCTAssertEqual(court["breaklines_added"]?.array?.compactMap(\.string), ["Court edge", "Court island"])
+        XCTAssertEqual(court["joints"]?["control_joint_length"]?.double, 84); XCTAssertEqual(court["joints"]?["isolation_joint_length"]?.double, 152)
+        XCTAssertEqual(court["reinforcement"]?["what"]?.string, "#4 at 18 in each way"); XCTAssertGreaterThan(court["reinforcement"]?["stock_bars"]?.double ?? 0, 20)
+        XCTAssertEqual(court["curbs"]?.array?.first?["length"]?.double, 120); XCTAssertEqual(court["curbs"]?.array?.first?["kind"]?.string, "vertical")
+        let report = call("create_report", ["report": "hardscape", "hardscape": "Court"]).text
+        for heading in ["Curbs and edges", "Joints", "Reinforcement", "Concrete in curbs and edges", "Court (1 island)"] { XCTAssertTrue(report.contains(heading), heading) }
+        // An update that says nothing about them keeps them; false takes one away.
+        let kept = json(call("create_hardscape", ["name": "Court", "perimeter": "Court edge", "material": "concrete", "thickness": 8, "replace": true, "reinforcement": false]))
+        XCTAssertEqual(kept["islands_cut_out"]?.double, 1); XCTAssertNotNil(kept["joints"]); XCTAssertNil(kept["reinforcement"]); XCTAssertEqual(kept["curbs"]?.array?.count, 1)
+        // Forms: reused between pours and priced.
+        _ = json(call("save_formwork_template", ["name": "Reused", "reuse_forms": true, "board_costs": ["2x8": 1.5], "stake_cost": 0.6]))
+        let reused = call("create_report", ["report": "formwork", "template": "Reused"]).text
+        XCTAssertTrue(reused.contains("island 1")); XCTAssertTrue(reused.contains("Cost:")); XCTAssertTrue(reused.contains("curb"))
+        XCTAssertTrue(call("create_hardscape", ["perimeter": "Court edge", "material": "concrete", "thickness": 6, "curbs": [["section": "granite"]]]).text.contains("There are: Vertical curb"))
+        XCTAssertTrue(call("create_hardscape", ["perimeter": "Court edge", "material": "concrete", "thickness": 6, "island_vertices": [[[35, 47, 100], [55, 47, 100], [55, 53, 100]]]]).text.contains("island"))
+        // A curb of the agent's own size, kept in the drawing's list; joint depth and bar details as given.
+        let custom = json(call("create_hardscape", ["name": "Court", "perimeter": "Court edge", "material": "concrete", "thickness": 8, "replace": true,
+                                                    "curbs": [["kind": "curb and gutter", "width": 8, "height": 7, "depth": 8, "gutter_width": 16, "save_as": "City C&G"], ["section": "thickened", "depth": 16]],
+                                                    "joints": ["spacing": 12, "depth": 2, "kind": "tooled"],
+                                                    "reinforcement": ["kind": "rebar", "bar": "#5", "spacing": 12, "stock_length": 40, "cover": 2, "layers": 2]]))
+        XCTAssertEqual(custom["curbs"]?.array?.map { $0["section"]?.string ?? "" }, ["City C&G", "Thickened edge 12 x 12 (resized)"])
+        XCTAssertEqual(custom["curbs"]?.array?[0]["width"]?.double, 8); XCTAssertEqual(custom["curbs"]?.array?[1]["depth"]?.double, 16)
+        XCTAssertEqual(custom["joints"]?["depth"]?.double, 2); XCTAssertEqual(custom["joints"]?["kind"]?.string, "Tooled"); XCTAssertEqual(custom["joints"]?["spacing"]?.double, 12)
+        XCTAssertEqual(custom["reinforcement"]?["what"]?.string, "#5 at 12 in each way, 2 mats"); XCTAssertEqual(custom["reinforcement"]?["stock_length"]?.double, 40)
+        XCTAssertTrue(host.project.curbSections.contains { $0.name == "City C&G" && abs($0.gutterWidth - 16.0 / 12) < 1e-9 })
+        XCTAssertEqual(json(call("list_catalog", [:]))["curb_sections"]?.array?.count, 5)
+        XCTAssertTrue(call("create_hardscape", ["perimeter": "Court edge", "material": "concrete", "thickness": 6, "curbs": [["kind": "vertical", "width": 600]]]).text.contains("Curb sizes are in inches"))
+        XCTAssertTrue(call("create_hardscape", ["perimeter": "Court edge", "material": "concrete", "thickness": 6, "joints": ["depth": 9]]).text.contains("less than the concrete thickness"))
+        let slabs = try String(contentsOf: { _ = call("export_ifc", ["path": "court", "hardscapes": ["Court"]]); return folder.appendingPathComponent("court.ifc") }(), encoding: .utf8)
+        XCTAssertTrue(slabs.contains("IFCBUILDINGELEMENTPROXY")); XCTAssertTrue(slabs.contains("'KERB'"))
+    }
+    // MARK: Islands, joints, reinforcement, curbs
+
+    func testAnIslandIsCutOut() {
+        let island = rect(10, 6, z: { _, _ in 100.2 }, x0: 15, y0: 7)
+        let m = HardscapeBuilder.build(hardscape(), perimeter: rect(40, 20), gradeBreaks: [], islands: [island])
+        XCTAssertTrue(m.warnings.isEmpty, "\(m.warnings)")
+        XCTAssertEqual(m.rings.count, 2); XCTAssertEqual(m.planArea, 800 - 60, accuracy: 1e-9)
+        XCTAssertLessThan(PolygonGeometry.signedArea(m.rings[1].map(\.plan)), 0)       // the island runs clockwise
+        XCTAssertEqual(m.perimeter, 120, accuracy: 1e-9); XCTAssertEqual(m.islandPerimeter, 32, accuracy: 1e-9)
+        XCTAssertEqual(m.layers[0].volume, 370, accuracy: 1e-9)
+        // The solid has a wall round the hole and is still closed.
+        let mesh = m.solid(of: m.layers[0])
+        XCTAssertEqual(mesh.volume, 370, accuracy: 1e-9)
+        var edges: [String: Int] = [:]
+        for t in mesh.triangles { for (a, b) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] { edges["\(a)>\(b)", default: 0] += 1 } }
+        XCTAssertTrue(edges.allSatisfy { key, n in let p = key.split(separator: ">"); return n == 1 && edges["\(p[1])>\(p[0])"] == 1 }, "the solid is not closed")
+        // The island's elevations are the finish grade at its edge; nothing is paved inside it.
+        let q = SurfaceQuery(surface: m.finishSurface(unit: .foot))
+        XCTAssertNil(q.elevation(at: Point2D(x: 20, y: 10)))
+        XCTAssertEqual(q.elevation(at: Point2D(x: 15, y: 10))!, 100.2, accuracy: 1e-9)
+        XCTAssertEqual(q.elevation(at: Point2D(x: 7.5, y: 10))!, 100.1, accuracy: 1e-9)
+        // A grade break stops at the island; an island across the edge is refused.
+        let ridge = [Point3D(x: 0, y: 10, z: 100), Point3D(x: 40, y: 10, z: 100)]
+        let cut = HardscapeBuilder.build(hardscape(), perimeter: rect(40, 20), gradeBreaks: [ridge], islands: [island])
+        XCTAssertEqual(cut.breakSegments, 2); XCTAssertEqual(cut.enforcedSegments, 2); XCTAssertEqual(cut.planArea, 740, accuracy: 1e-9)
+        let outside = HardscapeBuilder.build(hardscape(), perimeter: rect(40, 20), gradeBreaks: [], islands: [rect(10, 6, x0: 35, y0: 7)])
+        XCTAssertEqual(outside.rings.count, 1); XCTAssertEqual(outside.planArea, 800, accuracy: 1e-9)
+        XCTAssertTrue(outside.warnings.contains { $0.contains("island") })
+    }
+
+    func testJointsKeepPanelsWithinTheSpacing() {
+        var h = hardscape()
+        h.joints = JointSpec(spacing: 10, isolation: true, isolationMaterial: "1/2 in fibre")
+        let m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [])
+        // 40 ft is four panels (three joints of 20 ft), 20 ft is two (one joint of 40 ft).
+        XCTAssertEqual(m.jointLines.count, 4); XCTAssertEqual(m.jointLength, 100, accuracy: 1e-9)
+        XCTAssertEqual(m.isolationLength, 120, accuracy: 1e-9)
+        h.joints = JointSpec(spacing: 12)
+        let wider = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [])
+        XCTAssertEqual(wider.jointLength, 3 * 20 + 40, accuracy: 1e-9)          // 40 / 12 still needs four panels; 20 / 12 two
+        XCTAssertEqual(wider.isolationLength, 0)
+        // Joints stop at an island, and the isolation joint goes round it too.
+        h.joints = JointSpec(spacing: 10, isolation: true)
+        let holed = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [], islands: [rect(10, 6, x0: 15, y0: 7)])
+        XCTAssertEqual(holed.jointLength, 100 - 6 - 10, accuracy: 1e-9)           // the joint at x 20 loses 6, the one at y 10 loses 10
+        XCTAssertEqual(holed.isolationLength, 152, accuracy: 1e-9)
+        let s = JointSpec.suggested(thickness: 0.5, metric: false)
+        XCTAssertEqual(s.spacing, 15, accuracy: 1e-9); XCTAssertEqual(JointSpec.suggested(thickness: 4.0 / 12, metric: false).spacing, 10, accuracy: 1e-9)
+        XCTAssertEqual(JointSpec.suggested(thickness: 0.1, metric: true).spacing, 3, accuracy: 1e-9)
+    }
+
+    func testReinforcementTakeoff() {
+        var h = hardscape()
+        // Mesh: 800 ft² in 8 x 20 sheets lapped 6 in (7.5 x 19.5 net) is six sheets.
+        h.reinforcement = .stock(.mesh, metric: false)
+        var m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [])
+        XCTAssertEqual(m.reinforcement!.meshArea, 800, accuracy: 1e-9); XCTAssertEqual(m.reinforcement!.sheets, 6)
+        // Bars at 18 in with 3 in clear: 27 bars the short way (19.5 ft each) and 14 the long way (39.5 ft, lapped).
+        h.reinforcement = .stock(.rebar, metric: false)
+        m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [])
+        let r = m.reinforcement!
+        XCTAssertEqual(r.bars, 27 + 14); XCTAssertEqual(r.summary, "#4 at 18 in each way")
+        let lap = 40 * 0.5 / 12
+        XCTAssertEqual(r.barLength, 27 * 19.5 + 14 * (39.5 + 2 * lap), accuracy: 1e-6)      // a 39.5 ft bar is three pieces with two laps
+        XCTAssertEqual(r.weight, r.barLength * 0.668, accuracy: 1e-6)
+        XCTAssertEqual(r.lines.count, 41)
+        XCTAssertGreaterThanOrEqual(Double(r.stockBars) * 20, r.barLength - 1e-6); XCTAssertLessThanOrEqual(r.stockBars, 27 + 14 * 3)
+        XCTAssertEqual(r.lines[0].0.z, 100 - 0.25, accuracy: 1e-9)                          // at mid-depth of the concrete
+        // Fibre by the concrete's volume only.
+        h.reinforcement = .stock(.fibre, metric: false)
+        m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [])
+        XCTAssertEqual(m.reinforcement!.weight, 400.0 / 27 * 1.5, accuracy: 1e-9)
+        XCTAssertTrue(m.warnings.isEmpty)
+        var asphalt = hardscape(PavementSection.single(.asphalt, thickness: 0.25, metric: false))
+        asphalt.reinforcement = .stock(.mesh, metric: false)
+        XCTAssertTrue(HardscapeBuilder.build(asphalt, perimeter: rect(40, 20), gradeBreaks: []).warnings.contains { $0.contains("not concrete") })
+    }
+
+    func testCurbsAndThickenedEdges() {
+        let stock = CurbSection.stock(metric: false)
+        let vertical = stock[0], gutter = stock[1], thick = stock[3]
+        XCTAssertEqual(vertical.area(), 0.5 * 1.5, accuracy: 1e-12)
+        // Curb and gutter: 24 in by 6 in under the pan and curb, the curb 6 x 6 above, less the 1 in fall of the pan.
+        XCTAssertEqual(gutter.area(), 2 * 0.5 + 0.5 * 0.5 - 1.5 * (1.0 / 12) / 2, accuracy: 1e-9)
+        XCTAssertEqual(gutter.outsideWidth, 2, accuracy: 1e-12)
+        // A thickened edge 12 in deep under a 6 in slab: 6 in more for 12 in, tapering back at one to one.
+        XCTAssertEqual(thick.area(slab: 0.5), 0.5 * 1 + 0.5 * 0.5 / 2, accuracy: 1e-12); XCTAssertEqual(thick.area(slab: 1), 0)
+        // Round the whole perimeter.
+        var h = hardscape()
+        h.edges = [HardscapeEdge(section: vertical)]
+        var m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [])
+        XCTAssertEqual(m.curbs.count, 1)
+        let c = m.curbs[0]
+        XCTAssertTrue(c.closed && c.onPerimeter); XCTAssertEqual(c.length, 120, accuracy: 1e-9); XCTAssertEqual(c.volume, 90, accuracy: 1e-9)
+        // The solid stands outside the slab, mitred at the corners: 6 in out all round.
+        let mesh = c.mesh!
+        XCTAssertEqual(mesh.vertices.map(\.x).min()!, -0.5, accuracy: 1e-9); XCTAssertEqual(mesh.vertices.map(\.y).max()!, 20.5, accuracy: 1e-9)
+        XCTAssertEqual(mesh.vertices.map(\.z).max()!, 100.5, accuracy: 1e-9); XCTAssertEqual(mesh.vertices.map(\.z).min()!, 99, accuracy: 1e-9)
+        XCTAssertEqual(mesh.volume, 0.75 * (120 + 4 * 0.5), accuracy: 1e-9)          // the mitred corners add half the width each
+        XCTAssertEqual(c.offsetPath(0.5).map(\.x).max()!, 40.5, accuracy: 1e-9)
+        // Along another line, to its right, or flipped to its left; an open one has ends.
+        let line = [Point3D(x: 0, y: 30, z: 100), Point3D(x: 40, y: 30, z: 101)]
+        let edge = HardscapeEdge(line: SuperlineRef(site: UUID(), line: UUID()), section: gutter)
+        h.edges = [edge]
+        m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [], edgePaths: [edge.id: (line, false)])
+        let run = m.curbs[0]
+        XCTAssertFalse(run.closed); XCTAssertEqual(run.length, (1600.0 + 1).squareRoot(), accuracy: 1e-9)
+        XCTAssertEqual(run.mesh!.volume, gutter.area() * 40, accuracy: 1e-9)
+        XCTAssertEqual(run.mesh!.vertices.map(\.y).min()!, 28, accuracy: 1e-9)       // to the right of a line running east
+        var flipped = edge; flipped.flip = true
+        h.edges = [flipped]
+        m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [], edgePaths: [edge.id: (line, false)])
+        XCTAssertEqual(m.curbs[0].mesh!.vertices.map(\.y).max()!, 32, accuracy: 1e-9)
+        // A thickened edge hangs inside, under the slab, and deepens the edge form.
+        h.edges = [HardscapeEdge(section: thick)]
+        m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [])
+        XCTAssertEqual(m.curbs[0].volume, 0.625 * 120, accuracy: 1e-9)
+        XCTAssertEqual(m.curbs[0].mesh!.vertices.map(\.x).min()!, 0, accuracy: 1e-9); XCTAssertEqual(m.curbs[0].mesh!.vertices.map(\.z).min()!, 99, accuracy: 1e-9)
+        let forms = FormworkBuilder.edges(for: [m])
+        XCTAssertEqual(forms.count, 1); XCTAssertEqual(forms[0].thickness, 1, accuracy: 1e-12)
+        XCTAssertEqual(FormworkBuilder.takeoff(edges: forms, template: FormworkTemplate.stock(metric: false)[0], metric: false).runs.first!.boards, ["2x12"])
+    }
+
+    func testFormsForCurbsIslandsAndEdgesThatOnlyPartlyMeet() {
+        let t = FormworkTemplate.stock(metric: false)[0]
+        // A walk against the middle of a slab's side: only the 10 ft they share goes unformed.
+        let slab = FormworkBuilder.Edge(owner: "Slab", ring: rect(40, 20), thickness: 0.5)
+        let walk = FormworkBuilder.Edge(owner: "Walk", ring: rect(10, 30, x0: 15, y0: 20), thickness: 4.0 / 12)
+        let f = FormworkBuilder.takeoff(edges: [slab, walk], template: t, metric: false)
+        XCTAssertEqual(f.sharedLength, 10, accuracy: 1e-9); XCTAssertEqual(f.formLength, 120 + 80 - 10, accuracy: 1e-9)
+        XCTAssertEqual(f.runs.filter { $0.owner == "Walk" }.map(\.length).sorted(), [10, 30, 30])
+        // The other way round, the slab is second: its top side is formed either side of the walk.
+        let g = FormworkBuilder.takeoff(edges: [walk, slab], template: t, metric: false)
+        XCTAssertEqual(g.sharedLength, 10, accuracy: 1e-9)
+        XCTAssertEqual(g.runs.filter { $0.owner == "Slab" }.map(\.length).sorted(), [15, 15, 20, 20, 40])
+        // The shared stretch is formed at the taller of the two.
+        let thin = FormworkBuilder.Edge(owner: "Thin", ring: rect(40, 20), thickness: 4.0 / 12)
+        let deep = FormworkBuilder.Edge(owner: "Deep", ring: rect(40, 20, x0: 40), thickness: 0.75)
+        let u = FormworkBuilder.takeoff(edges: [thin, deep], template: t, metric: false)
+        XCTAssertEqual(u.runs.filter { $0.owner == "Thin" && $0.boards == ["2x10"] }.map(\.length), [20])        // 9 in: a 2x10
+        // A slab with an island and a curb round it: the island is formed, the slab's rim is the curb's face.
+        var h = hardscape()
+        h.edges = [HardscapeEdge(section: CurbSection.stock(metric: false)[0])]
+        let m = HardscapeBuilder.build(h, perimeter: rect(40, 20), gradeBreaks: [], islands: [rect(10, 6, x0: 15, y0: 7)])
+        let edges = FormworkBuilder.edges(for: [m])
+        XCTAssertEqual(edges.map(\.owner), ["Slab, Vertical curb 6 x 18 face", "Slab, Vertical curb 6 x 18 back", "Slab", "Slab, island 1"])
+        let k = FormworkBuilder.takeoff(edges: edges, template: t, metric: false)
+        XCTAssertEqual(k.sharedLength, 120, accuracy: 1e-9)
+        XCTAssertEqual(k.formLength, 120 + 124 + 32, accuracy: 1e-9)                 // face, back (6 in out all round), island
+        XCTAssertTrue(k.runs.filter { $0.owner == "Slab" }.isEmpty)
+        XCTAssertTrue(k.runs.filter { $0.owner.hasSuffix("face") }.allSatisfy { $0.boards.count == 2 })       // an 18 in curb: two boards stacked
+        XCTAssertEqual(k.runs.filter { $0.owner == "Slab, island 1" }.map(\.length).sorted(), [6, 6, 10, 10])
+    }
+
+    func testFormsReusedFromPourToPourAndPriced() {
+        var t = FormworkTemplate.stock(metric: false)[0]
+        let a = FormworkBuilder.Edge(owner: "A", ring: rect(40, 20), thickness: 0.5, pour: 0)
+        let b = FormworkBuilder.Edge(owner: "B", ring: rect(40, 20, x0: 100), thickness: 0.5, pour: 1)
+        let c = FormworkBuilder.Edge(owner: "C", ring: rect(48, 20, x0: 200), thickness: 0.5, pour: 2)
+        let once = FormworkBuilder.takeoff(edges: [a, b, c], template: t, metric: false)
+        XCTAssertEqual(once.pours, 3); XCTAssertEqual(once.lumberPurchased, 120 + 120 + 136, accuracy: 1e-9); XCTAssertEqual(once.lumberReused, 0)
+        // Reused: the second pour is all from the first; the third's longer sides need two more 16 ft boards.
+        t.reuseForms = true
+        let again = FormworkBuilder.takeoff(edges: [a, b, c], template: t, metric: false)
+        XCTAssertEqual(again.lumberSet, 376, accuracy: 1e-9)
+        XCTAssertEqual(again.lumberPurchased, 120 + 32, accuracy: 1e-9); XCTAssertEqual(again.lumberReused, 376 - 152, accuracy: 1e-9)
+        XCTAssertEqual(again.stakesSet, once.stakeCount); XCTAssertLessThan(again.stakeCount, once.stakeCount)
+        XCTAssertEqual(again.stakeCount, FormworkBuilder.takeoff(edges: [c], template: t, metric: false).stakeCount)
+        XCTAssertEqual(again.fasteners, once.fasteners)
+        // Priced: boards by the foot, stakes and fasteners each.
+        XCTAssertNil(again.cost)
+        t.boardCosts = ["2x6": 1.25]; t.stakeCost = 0.5; t.fastenerCost = 0.02
+        let priced = FormworkBuilder.takeoff(edges: [a, b, c], template: t, metric: false)
+        XCTAssertEqual(priced.cost!, 152 * 1.25 + Double(priced.stakeCount) * 0.5 + Double(priced.fasteners) * 0.02, accuracy: 1e-9)
+        XCTAssertEqual(priced.lumber[0].cost!, 190, accuracy: 1e-9)
+        let back = try! JSONDecoder().decode(FormworkTemplate.self, from: try! JSONEncoder().encode(t))
+        XCTAssertEqual(back, t)
     }
 }

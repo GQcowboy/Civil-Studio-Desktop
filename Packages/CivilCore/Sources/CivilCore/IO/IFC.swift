@@ -314,6 +314,23 @@ public enum IFCWriter {
                 let qto = add("IFCELEMENTQUANTITY('\(IFC.guid())',$,'Qto_SlabBaseQuantities',$,$,(\(quantities.map { "#\($0)" }.joined(separator: ","))))")
                 add("IFCRELDEFINESBYPROPERTIES('\(IFC.guid())',$,$,$,(#\(e)),#\(qto))")
             }
+            // Curbs and thickened edges: each a solid swept along its line.
+            for c in m.curbs {
+                guard let mesh = c.mesh, !mesh.triangles.isEmpty else { continue }
+                let coords = add("IFCCARTESIANPOINTLIST3D((" + mesh.vertices.map { "(\(f(($0.x - origin.x) * k)),\(f(($0.y - origin.y) * k)),\(f($0.z * k)))" }.joined(separator: ",") + "))")
+                let faces = add("IFCTRIANGULATEDFACESET(#\(coords),$,.T.,(" + mesh.triangles.map { "(\($0.a + 1),\($0.b + 1),\($0.c + 1))" }.joined(separator: ",") + "),$)")
+                let rep = add("IFCSHAPEREPRESENTATION(#\(body),'Body','Tessellation',(#\(faces)))")
+                let shape = add("IFCPRODUCTDEFINITIONSHAPE($,$,(#\(rep)))")
+                let local = add("IFCLOCALPLACEMENT(#\(sitePlacement),#\(add("IFCAXIS2PLACEMENT3D(#\(pt(0, 0, 0)),$,$)")))")
+                let e = add("IFCBUILDINGELEMENTPROXY('\(IFC.guid())',$,\(str("\(h.name) - \(c.section.name)")),\(str(c.section.kind.label)),\(str(c.section.kind == .thickenedEdge ? "THICKENEDEDGE" : "KERB")),#\(local),#\(shape),$,.USERDEFINED.)")
+                elements.append(e)
+                byMaterial["Concrete", default: []].append(e)
+                pset("Pset_CivilStudioCurb", e, [
+                    ("Hardscape", label(h.name)), ("Section", label(c.section.name)), ("Kind", label(c.section.kind.label)),
+                    ("Length", length(c.length * k)), ("SectionArea", "IFCAREAMEASURE(\(f(c.area * k * k)))"), ("Volume", "IFCVOLUMEMEASURE(\(f(c.volume * k * k * k)))"),
+                    ("Width", length(c.section.width * k)), ("HeightAboveFinish", length(c.section.height * k)), ("DepthBelowFinish", length(c.section.depth * k)),
+                ])
+            }
         }
         if !elements.isEmpty {
             add("IFCRELCONTAINEDINSPATIALSTRUCTURE('\(IFC.guid())',$,$,$,(\(elements.map { "#\($0)" }.joined(separator: ","))),#\(site))")

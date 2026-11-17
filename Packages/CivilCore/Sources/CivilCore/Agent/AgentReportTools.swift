@@ -108,7 +108,7 @@ extension AgentToolbox {
                             guard let t = p.formworkTemplates.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { throw AgentToolError("There is no formwork template called \"\(name)\". There are: " + p.formworkTemplates.map(\.name).joined(separator: ", ") + ".") }
                             template = t
                         }
-                        let takeoff = FormworkBuilder.takeoff(edges: concrete.map { FormworkBuilder.Edge(owner: $0.hardscape.name, ring: $0.ring, thickness: $0.hardscape.section.concreteThickness) }, template: template, metric: p.linearUnit.isMetric)
+                        let takeoff = FormworkBuilder.takeoff(edges: FormworkBuilder.edges(for: concrete), template: template, metric: p.linearUnit.isMetric)
                         report = .formwork(takeoff, subtitle: concrete.count <= 3 ? concrete.map(\.hardscape.name).joined(separator: ", ") : "\(concrete.count) hardscapes", project: p)
                     } else {
                         report = .hardscapes(models, project: p)

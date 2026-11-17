@@ -71,7 +71,17 @@ extension AgentToolbox {
                 "stake_lengths": .array(t.stake.lengths.map { .rounded($0, 3) }), "stake_spacing": .rounded(t.stakeSpacing, 3), "curve_stake_spacing": .rounded(t.curveStakeSpacing, 3),
                 "stake_embedment": .rounded(t.stakeEmbedment * small.perDrawingUnit, 2), "stake_at_joints": .bool(t.stakeAtJoints), "fasteners_per_stake": .number(Double(t.fastenersPerStake)),
                 "saw_cut": .rounded(t.kerf * small.perDrawingUnit, 3), "shortest_piece": .rounded(t.minimumPiece, 3),
-                "curved_form": .string(t.flexibleForm), "curved_form_length": .rounded(t.flexibleLength, 3), "corner_angle": .rounded(t.cornerAngle, 1)]
+                "curved_form": .string(t.flexibleForm), "curved_form_length": .rounded(t.flexibleLength, 3), "corner_angle": .rounded(t.cornerAngle, 1),
+                "reuse_forms": .bool(t.reuseForms), "board_costs": .object(t.boardCosts.mapValues { .rounded($0, 3) }),
+                "stake_cost": .rounded(t.stakeCost, 3), "fastener_cost": .rounded(t.fastenerCost, 3), "curved_form_cost": .rounded(t.flexibleCost, 3)]
+    }
+
+    static func curbSummary(_ c: CurbSection, _ p: Project) -> JSONValue {
+        let small = smallUnit(p)
+        var o: [String: JSONValue] = ["name": .string(c.name), "kind": .string(c.kind.rawValue), "width": .rounded(c.width * small.perDrawingUnit, 2),
+                                      "height_above_finish": .rounded(c.height * small.perDrawingUnit, 2), "depth_below_finish": .rounded(c.depth * small.perDrawingUnit, 2)]
+        if c.kind == .curbAndGutter { o["gutter_width"] = .rounded(c.gutterWidth * small.perDrawingUnit, 2); o["gutter_drop"] = .rounded(c.gutterDrop * small.perDrawingUnit, 2) }
+        return .object(o)
     }
 
     static func hardscapeSummary(_ m: HardscapeBuilder.Model, _ p: Project) -> JSONValue {
@@ -92,6 +102,34 @@ extension AgentToolbox {
             }),
             "surfaces": .array((h.finishSurface ? [JSONValue.string("\(h.name) Finish")] : []) + (h.subgradeSurface ? [JSONValue.string("\(h.name) Subgrade")] : [])),
         ]
+        if !h.islands.isEmpty { o["islands"] = .array(h.islands.map { .string(lineName($0)) }); o["islands_cut_out"] = .number(Double(m.rings.count - 1)); o["island_edge_length"] = .rounded(m.islandPerimeter, 3) }
+        if let j = h.joints {
+            var jo: [String: JSONValue] = ["kind": .string(j.kind), "spacing": .rounded(j.spacing, 3), "control_joint_length": .rounded(m.jointLength, 2),
+                                           "depth": .rounded(h.section.concreteThickness * j.depthRatio * small.perDrawingUnit, 2)]
+            if j.isolation { jo["isolation_joint_length"] = .rounded(m.isolationLength, 2); jo["isolation_material"] = .string(j.isolationMaterial) }
+            o["joints"] = .object(jo)
+        }
+        if let r = m.reinforcement {
+            var ro: [String: JSONValue] = ["kind": .string(r.kind.rawValue), "what": .string(r.summary)]
+            switch r.kind {
+            case .mesh: ro["area"] = .rounded(r.meshArea, 1); ro["sheets"] = .number(Double(r.sheets))
+            case .rebar:
+                ro["bars_placed"] = .number(Double(r.bars)); ro["length_with_laps"] = .rounded(r.barLength, 1); ro["stock_bars"] = .number(Double(r.stockBars))
+                ro["stock_length"] = .rounded(r.stockLength, 2); ro[p.linearUnit.isMetric ? "weight_kg" : "weight_lb"] = .rounded(r.weight, 0)
+            case .fibre: ro[p.linearUnit.isMetric ? "weight_kg" : "weight_lb"] = .rounded(r.weight, 1)
+            }
+            o["reinforcement"] = .object(ro)
+        }
+        if !m.curbs.isEmpty {
+            o["curbs"] = .array(m.curbs.map { c in
+                var co: [String: JSONValue] = ["section": .string(c.section.name), "kind": .string(c.section.kind.rawValue), "along": .string(c.onPerimeter ? "perimeter" : "breakline"),
+                                               "width": .rounded(c.section.width * small.perDrawingUnit, 2), "height": .rounded(c.section.height * small.perDrawingUnit, 2),
+                                               "depth": .rounded(c.section.depth * small.perDrawingUnit, 2),
+                                               "length": .rounded(c.length, 2), "volume": .rounded(q.reported(c.volume), 3)]
+                if let t = c.tons(q) { co["weight_\(q.weightLabel)"] = .rounded(t, 2) }
+                return .object(co)
+            })
+        }
         if let z = m.elevationRange { o["finish_elevations"] = [.rounded(z.lowerBound), .rounded(z.upperBound)] }
         if let s = m.slopeRange { o["slope_percent"] = [.rounded(s.lowerBound, 2), .rounded(s.upperBound, 2)] }
         if m.breakSegments > 0 { o["grade_break_segments_held"] = .string("\(m.enforcedSegments) of \(m.breakSegments)") }
@@ -108,7 +146,7 @@ extension AgentToolbox {
                                           "unit_cost": Schema.number("Cost per cubic yard or cubic metre.")], required: ["material", "thickness"])
         return [
             AgentTool(name: "create_hardscape", title: "Build a hardscape",
-                      description: "Builds a paved area (a walk, slab, drive, pad or patio) from breaklines: a closed breakline is its perimeter at finish grade, more breaklines inside it are grade breaks (a ridge, valley or crown) the finish surface folds along. The pavement goes straight down from there by its pavement section. Name breaklines already in the drawing (perimeter, grade_breaks), or give their [x, y, z] vertices here (vertices, grade_break_vertices) and they are added as breaklines. Say what it is made of one of three ways: section (a pavement section by name; list_catalog lists them), courses (top first), or just material and thickness. Thicknesses are in inches in foot drawings and millimetres in metric ones. finish_surface and subgrade_surface list those surfaces with the drawing's, where get_surface, sample_surface and the volumes report can use them (\"<name> Finish\", \"<name> Subgrade\"). The hardscape follows its breaklines if they are changed later. With replace, the hardscape of the same name is updated. Returns its areas, slope and each course's volume.",
+                      description: "Builds a paved area (a walk, slab, drive, pad or patio) from breaklines: a closed breakline is its perimeter at finish grade, more breaklines inside it are grade breaks (a ridge, valley or crown) the finish surface folds along, and closed ones can be islands left out of it. Concrete can have control joints, reinforcement (mesh, a rebar grid or fibre), and curbs or thickened edges round it or along other breaklines; get_hardscape reports what they come to. The pavement goes straight down from there by its pavement section. Name breaklines already in the drawing (perimeter, grade_breaks), or give their [x, y, z] vertices here (vertices, grade_break_vertices) and they are added as breaklines. Say what it is made of one of three ways: section (a pavement section by name; list_catalog lists them), courses (top first), or just material and thickness. Thicknesses are in inches in foot drawings and millimetres in metric ones. finish_surface and subgrade_surface list those surfaces with the drawing's, where get_surface, sample_surface and the volumes report can use them (\"<name> Finish\", \"<name> Subgrade\"). The hardscape follows its breaklines if they are changed later. With replace, the hardscape of the same name is updated. Returns its areas, slope and each course's volume.",
                       inputSchema: Schema.object(["name": Schema.string("The hardscape's name (one is made up if left out)."),
                                                   "perimeter": Schema.string("The closed breakline that is its edge at finish grade."),
                                                   "vertices": Schema.points("Instead of perimeter: the edge's [[x, y, z], …] in order (it is closed for you)."),
@@ -121,6 +159,12 @@ extension AgentToolbox {
                                                   "thickness": Schema.number("For one course: its thickness in inches or millimetres."),
                                                   "finish_surface": Schema.bool("List the top of the pavement as a surface (default true)."),
                                                   "subgrade_surface": Schema.bool("List the bottom of the lowest course as a surface (default false)."),
+                                                  "islands": Schema.strings("Closed breaklines inside the perimeter to leave out of the pavement (a planter, a tree well, a column pad)."),
+                                                  "island_vertices": Schema.array(["type": "array", "items": ["type": "array", "items": ["type": "number"]]], "Instead of islands: each island's [[x, y, z], …] (closed for you)."),
+                                                  "joints": Schema.loose("Control joints for concrete: {spacing (drawing units; left out, 30 times the thickness up to 15 ft or 4.5 m), depth (inches or millimetres; left out, a quarter of the concrete), kind (Sawcut or Tooled), isolation (true for an isolation joint round the edge, islands included), isolation_material}. false for none."),
+                                                  "reinforcement": Schema.loose("Reinforcement for concrete: {kind: mesh | rebar | fibre}. mesh: mesh (designation), sheet_length and sheet_width (drawing units), lap (inches or millimetres), layers. rebar: bar (\"#4\", \"10M\"; list_catalog lists the sizes), spacing (inches or millimetres each way), layers (mats), stock_length (the length bars are bought in, drawing units), cover (clear distance to the edge, inches or millimetres). fibre: dosage (lb per cubic yard or kg per cubic metre). false for none."),
+                                                  "curbs": Schema.array(Schema.loose("One curb or thickened edge: {section, kind, width, height, depth, gutter_width, gutter_drop, line, flip, save_as}"),
+                                                                        "Curbs and thickened edges, each {section: a curb section's name (list_catalog lists them), or kind: vertical | curbAndGutter | band | thickenedEdge to make one; sizes in inches or millimetres override the section's: width (the curb's top, or a thickened edge's width at full depth), height (above finish grade), depth (below finish grade; for a thickened edge its full depth), gutter_width and gutter_drop for curb and gutter; line: a breakline to follow (left out: the whole perimeter); flip: true to stand on the left of the line instead of the right; save_as: a name to keep the section under in the drawing's list}. A curb stands outside the line it follows; a thickened edge hangs under the slab inside it."),
                                                   "save_section": Schema.bool("Keep the courses given as a pavement section in the drawing's list, under section_name."),
                                                   "section_name": Schema.string("A name for the section made from courses or material."),
                                                   "replace": Schema.bool("Update the hardscape of this name if there is one.")]),
@@ -174,16 +218,115 @@ extension AgentToolbox {
                 }
                 var breaks: [SuperlineRef] = []
                 for name in names(a["grade_breaks"]) { breaks.append(try breakline(named: name, in: p).ref) }
+                var curbsToSave: [CurbSection] = []
+                var islandRefs: [SuperlineRef] = []
+                for name in names(a["islands"]) {
+                    let found = try breakline(named: name, in: p)
+                    guard found.line.closed else { throw AgentToolError("\(found.line.name) is not closed, so it cannot be an island.") }
+                    islandRefs.append(found.ref)
+                }
+                var islandPoints: [[Point3D]] = []
+                for (i, ring) in (a["island_vertices"]?.array ?? []).enumerated() {
+                    let pts = (ring.array ?? []).compactMap { point3($0) }
+                    guard pts.count >= 3 else { throw AgentToolError("Island \(i + 1) needs at least three [x, y, z] vertices.") }
+                    islandPoints.append(pts)
+                }
 
                 let existing = a["replace"]?.bool == true ? p.hardscapes.first { $0.name.caseInsensitiveCompare(a["name"]?.string ?? "") == .orderedSame } : nil
                 var hardscape = Hardscape(id: existing?.id ?? UUID(), name: existing?.name ?? p.uniqueName(a["name"]?.string ?? "Hardscape", existing: p.hardscapes.map(\.name)),
                                           perimeter: perimeter ?? SuperlineRef(site: UUID(), line: UUID()), gradeBreaks: breaks, section: section,
                                           finishSurface: a["finish_surface"]?.bool ?? existing?.finishSurface ?? true, subgradeSurface: a["subgrade_surface"]?.bool ?? existing?.subgradeSurface ?? false)
+                hardscape.islands = (a["islands"] != nil || a["island_vertices"] != nil) ? islandRefs : (existing?.islands ?? [])
+                // Joints: given, switched off, or as they were.
+                if let j = a["joints"] {
+                    if j.bool == false { hardscape.joints = nil } else {
+                        var spec = JointSpec.suggested(thickness: section.concreteThickness > 0 ? section.concreteThickness : section.totalThickness, metric: metric)
+                        if let v = j["spacing"]?.double { guard v > 0 else { throw AgentToolError("The joint spacing must be more than zero.") }; spec.spacing = v }
+                        if let k = j["kind"]?.string, !k.isEmpty { spec.kind = k.lowercased().hasPrefix("t") ? "Tooled" : "Sawcut" }
+                        if let v = j["depth"]?.double {
+                            let slab = section.concreteThickness > 0 ? section.concreteThickness : section.totalThickness
+                            guard v > 0, v / small.perDrawingUnit < slab else { throw AgentToolError("The joint depth is in \(small.name) and must be less than the concrete thickness.") }
+                            spec.depthRatio = v / small.perDrawingUnit / slab
+                        }
+                        if let iso = j["isolation"]?.bool { spec.isolation = iso }
+                        if let mat = j["isolation_material"]?.string, !mat.isEmpty { spec.isolationMaterial = mat; spec.isolation = true }
+                        hardscape.joints = spec
+                    }
+                } else { hardscape.joints = existing?.joints }
+                if let r = a["reinforcement"] {
+                    if r.bool == false { hardscape.reinforcement = nil } else {
+                        let kindText = r["kind"]?.string?.lowercased() ?? ""
+                        let kind: Reinforcement.Kind = kindText.contains("bar") ? .rebar : (kindText.contains("fib") ? .fibre : (kindText.contains("mesh") || kindText.contains("wire") || kindText.isEmpty ? .mesh : .mesh))
+                        guard kindText.isEmpty || kindText.contains("bar") || kindText.contains("fib") || kindText.contains("mesh") || kindText.contains("wire") else { throw AgentToolError("Reinforcement is mesh, rebar or fibre.") }
+                        var spec = Reinforcement.stock(kind, metric: metric)
+                        if let mesh = r["mesh"]?.string, !mesh.isEmpty { spec.mesh = mesh }
+                        if let bar = r["bar"]?.string, !bar.isEmpty {
+                            let table = RebarSize.table(metric: metric)
+                            let tidy = bar.replacingOccurrences(of: " ", with: "").lowercased()
+                            guard let size = table.first(where: { $0.name.lowercased() == tidy || $0.name.lowercased() == "#" + tidy }) else { throw AgentToolError("There is no bar \"\(bar)\". The bars are: " + table.map(\.name).joined(separator: ", ") + ".") }
+                            spec.bar = size.name
+                        }
+                        if let v = r["spacing"]?.double { guard v > 0 else { throw AgentToolError("The bar spacing must be more than zero.") }; spec.barSpacing = v / small.perDrawingUnit }
+                        if let v = r["layers"]?.int { spec.layers = max(1, v) }
+                        if let v = r["sheet_length"]?.double, v > 0 { spec.sheetLength = v }
+                        if let v = r["sheet_width"]?.double, v > 0 { spec.sheetWidth = v }
+                        if let v = r["lap"]?.double, v >= 0 { spec.meshLap = v / small.perDrawingUnit }
+                        if let v = r["stock_length"]?.double, v > 0 { spec.barStock = v }
+                        if let v = r["cover"]?.double, v >= 0 { spec.cover = v / small.perDrawingUnit }
+                        if let v = r["dosage"]?.double, v > 0 { spec.fibreDosage = v }
+                        hardscape.reinforcement = spec
+                    }
+                } else { hardscape.reinforcement = existing?.reinforcement }
+                if let list = a["curbs"]?.array {
+                    var edges: [HardscapeEdge] = []
+                    let sections = p.curbSections
+                    for (i, c) in list.enumerated() {
+                        var found: CurbSection
+                        if let wanted = c["section"]?.string ?? c.string, !wanted.isEmpty {
+                            guard let match = sections.first(where: { $0.name.caseInsensitiveCompare(wanted) == .orderedSame }) ?? sections.first(where: { $0.name.lowercased().contains(wanted.lowercased()) }) else {
+                                throw AgentToolError("There is no curb section called \"\(wanted)\". There are: " + sections.map(\.name).joined(separator: "; ") + ". Or give kind and sizes to make one.")
+                            }
+                            found = match
+                        } else if let kindText = c["kind"]?.string?.lowercased().replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "_", with: "") {
+                            let kind: CurbSection.Kind
+                            if kindText.contains("gutter") { kind = .curbAndGutter } else if kindText.contains("thick") || kindText.contains("turndown") || kindText.contains("haunch") { kind = .thickenedEdge }
+                            else if kindText.contains("band") || kindText.contains("flush") { kind = .band } else if kindText.contains("vertical") || kindText.contains("curb") || kindText.contains("kerb") { kind = .vertical }
+                            else { throw AgentToolError("A curb's kind is vertical, curbAndGutter, band or thickenedEdge.") }
+                            // The stock section of that kind, to be resized.
+                            found = CurbSection.stock(metric: metric).first { $0.kind == kind }!
+                            found.name = kind.label
+                        } else {
+                            throw AgentToolError("Curb \(i + 1) needs a section (" + sections.map(\.name).joined(separator: "; ") + ") or a kind with sizes.")
+                        }
+                        found.id = UUID()
+                        func size(_ key: String) throws -> Double? {
+                            guard let v = c[key]?.double else { return nil }
+                            guard v >= 0, v <= (metric ? 3000 : 120) else { throw AgentToolError("Curb sizes are in \(small.name); \(key) of \(v) is not a curb.") }
+                            return v / small.perDrawingUnit
+                        }
+                        var resized = false
+                        if let v = try size("width") { found.width = v; resized = true }
+                        if let v = try size("height") { found.height = v; resized = true }
+                        if let v = try size("depth") { found.depth = v; resized = true }
+                        if let v = try size("gutter_width") { found.gutterWidth = v; resized = true }
+                        if let v = try size("gutter_drop") { found.gutterDrop = v; resized = true }
+                        if found.kind == .band || found.kind == .thickenedEdge { found.height = 0 }
+                        guard found.width > 0, found.depth > 0 else { throw AgentToolError("Curb \(i + 1) needs a width and a depth of more than zero.") }
+                        if let name = c["save_as"]?.string, !name.isEmpty { found.name = name; curbsToSave.append(found) }
+                        else if resized, c["section"] != nil { found.name += " (resized)" }
+                        var edge = HardscapeEdge(section: found, flip: c["flip"]?.bool ?? false)
+                        if let line = c["line"]?.string, !line.isEmpty { edge.line = try breakline(named: line, in: p).ref }
+                        edges.append(edge)
+                    }
+                    hardscape.edges = edges
+                } else { hardscape.edges = existing?.edges ?? [] }
                 // Checked before anything is changed.
                 let trialRing = edgePoints.isEmpty ? (p.site(id: hardscape.perimeter.site)?.featureLine(id: hardscape.perimeter.line)?.points ?? []) : edgePoints
                 let trialBreaks = breaks.compactMap { p.site(id: $0.site)?.featureLine(id: $0.line)?.points } + breakPoints
-                let trial = HardscapeBuilder.build(hardscape, perimeter: trialRing, gradeBreaks: trialBreaks)
+                let trialIslands = hardscape.islands.compactMap { p.site(id: $0.site)?.featureLine(id: $0.line)?.points } + islandPoints
+                let trial = HardscapeBuilder.build(hardscape, perimeter: trialRing, gradeBreaks: trialBreaks, islands: trialIslands, metric: metric)
                 guard trial.isValid else { throw AgentToolError("The hardscape could not be built: " + (trial.warnings.first ?? "the perimeter encloses no area.")) }
+                if let refused = trial.warnings.first(where: { $0.contains("island(s) are not") }) { throw AgentToolError(refused) }
 
                 var made: [String] = []
                 host.mutate(existing == nil ? "Agent: Create Hardscape" : "Agent: Update Hardscape") { q in
@@ -200,7 +343,18 @@ extension AgentToolbox {
                         hardscape.perimeter = add(ring, closed: true, base: "\(hardscape.name) edge")
                     }
                     for pts in breakPoints { hardscape.gradeBreaks.append(add(pts, closed: false, base: "\(hardscape.name) break")) }
+                    for var pts in islandPoints {
+                        if pts.count > 1, pts.first!.plan.distance(to: pts.last!.plan) < 1e-9 { pts.removeLast() }
+                        hardscape.islands.append(add(pts, closed: true, base: "\(hardscape.name) island"))
+                    }
                     if let i = q.hardscapes.firstIndex(where: { $0.id == hardscape.id }) { q.hardscapes[i] = hardscape } else { q.hardscapes.append(hardscape) }
+                    if !curbsToSave.isEmpty {
+                        var list = q.curbSections
+                        for var c in curbsToSave {
+                            if let i = list.firstIndex(where: { $0.name.caseInsensitiveCompare(c.name) == .orderedSame }) { c.id = list[i].id; list[i] = c } else { c.id = UUID(); list.append(c) }
+                        }
+                        q.curbSections = list
+                    }
                     if a["save_section"]?.bool == true {
                         var list = q.pavementSections
                         var kept = section; kept.id = UUID()
@@ -244,7 +398,11 @@ extension AgentToolbox {
                                                   "shortest_piece": Schema.number("The shortest piece worth setting as a form."),
                                                   "curved_form": Schema.string("What curved edges are formed with."),
                                                   "curved_form_length": Schema.number("The length the curved form comes in."),
-                                                  "corner_angle": Schema.number("A bend sharper than this, in degrees, is a corner where boards are cut.")], required: ["name"]),
+                                                  "corner_angle": Schema.number("A bend sharper than this, in degrees, is a corner where boards are cut."),
+                                                  "reuse_forms": Schema.bool("Forms are stripped and set again on the next hardscape, in order, so only what an earlier pour cannot supply is bought."),
+                                                  "board_costs": Schema.loose("Cost per foot or metre of board, by board name: {\"2x6\": 1.25}."),
+                                                  "stake_cost": Schema.number("Cost of one stake."), "fastener_cost": Schema.number("Cost of one fastener."),
+                                                  "curved_form_cost": Schema.number("Cost per foot or metre of the curved form.")], required: ["name"]),
                       readOnly: false) { a in
                 let p = host.project
                 let small = smallUnit(p), metric = p.linearUnit.isMetric
@@ -290,6 +448,17 @@ extension AgentToolbox {
                 if let v = a["stake_at_joints"]?.bool { t.stakeAtJoints = v }
                 if let v = a["fasteners_per_stake"]?.int { t.fastenersPerStake = max(0, v) }
                 if let v = a["curved_form"]?.string, !v.isEmpty { t.flexibleForm = v }
+                if let v = a["reuse_forms"]?.bool { t.reuseForms = v }
+                if let costs = a["board_costs"]?.object {
+                    for (board, cost) in costs {
+                        let tidy = board.lowercased().replacingOccurrences(of: " ", with: "")
+                        guard let b = t.boards.first(where: { $0.name.lowercased().replacingOccurrences(of: " ", with: "") == tidy }) else { throw AgentToolError("There is no board \"\(board)\" to price. The boards are: " + t.boards.map(\.name).joined(separator: ", ") + ".") }
+                        t.boardCosts[b.name] = max(0, cost.double ?? 0)
+                    }
+                }
+                if let v = a["stake_cost"]?.double { t.stakeCost = max(0, v) }
+                if let v = a["fastener_cost"]?.double { t.fastenerCost = max(0, v) }
+                if let v = a["curved_form_cost"]?.double { t.flexibleCost = max(0, v) }
                 let template = t
                 host.mutate("Agent: Save Formwork Template") { q in
                     var all = q.formworkTemplates
@@ -347,8 +516,9 @@ extension AgentToolbox {
                 let text = IFCWriter.write(project: p, networkIDs: networks, hardscapeIDs: paved, options: options)
                 do { try text.write(to: url, atomically: true, encoding: .utf8) } catch { throw AgentToolError("The IFC file could not be saved at \(url.path): \(error.localizedDescription)") }
                 let courses = slabs.reduce(0) { $0 + $1.section.layers.filter { $0.thickness > 0 }.count }
+                let curbs = slabs.reduce(0) { $0 + $1.edges.count }
                 let unit = options.fileUnit(for: p.linearUnit)
-                return AgentToolResult("Saved IFC4 at \(url.path): \(nets.reduce(0) { $0 + $1.runs.count }) pipe runs, \(nets.reduce(0) { $0 + $1.structures.count }) structures, \(slabs.count) hardscape\(slabs.count == 1 ? "" : "s") (\(courses) course\(courses == 1 ? "" : "s") as IfcSlab solids), \(options.position.rawValue.lowercased()), in \(unitName(unit)).")
+                return AgentToolResult("Saved IFC4 at \(url.path): \(nets.reduce(0) { $0 + $1.runs.count }) pipe runs, \(nets.reduce(0) { $0 + $1.structures.count }) structures, \(slabs.count) hardscape\(slabs.count == 1 ? "" : "s") (\(courses) course\(courses == 1 ? "" : "s") as IfcSlab solids\(curbs > 0 ? ", \(curbs) curb\(curbs == 1 ? "" : "s") or edge\(curbs == 1 ? "" : "s")" : "")), \(options.position.rawValue.lowercased()), in \(unitName(unit)).")
             },
         ]
     }

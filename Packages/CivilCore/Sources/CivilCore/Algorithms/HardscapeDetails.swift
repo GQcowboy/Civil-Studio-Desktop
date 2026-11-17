@@ -1,0 +1,277 @@
+import Foundation
+
+// What goes with the pavement itself: control joints, reinforcement, and curbs and thickened edges.
+
+/// What the reinforcement of a hardscape comes to.
+public struct ReinforcementTakeoff: Sendable {
+    public var kind: Reinforcement.Kind
+    /// "#4 at 18 in each way", "6x6 W1.4xW1.4", "Fibre at 1.5 lb/yd³".
+    public var summary: String
+    /// Mesh: the area to cover (every mat), and the sheets that takes with their laps.
+    public var meshArea = 0.0
+    public var sheets = 0
+    /// Rebar: bars placed, their length with laps, the stock bars to buy, and the weight placed.
+    public var bars = 0
+    public var barLength = 0.0
+    public var stockBars = 0
+    public var stockLength = 0.0
+    /// Pounds or kilograms: bars placed, or fibre.
+    public var weight = 0.0
+    /// The bars, as lines at mid-depth of the concrete, for drawing.
+    public var lines: [(Point3D, Point3D)] = []
+}
+
+/// A curb or thickened edge worked out along its line.
+public struct CurbRun: Identifiable, Sendable {
+    public var id: UUID
+    public var section: CurbSection
+    /// The line it follows, at finish grade, and whether that closes.
+    public var path: [Point3D]
+    public var closed: Bool
+    /// +1 when the section stands to the right of the path's direction, -1 to the left.
+    public var side: Double
+    /// Length along the slope.
+    public var length: Double
+    /// Section area (for a thickened edge, what hangs below the slab).
+    public var area: Double
+    public var volume: Double { area * length }
+    /// The solid, swept along the path with mitred corners.
+    public var mesh: HardscapeBuilder.Mesh?
+    public var onPerimeter: Bool
+
+    public func tons(_ u: QuantityUnits) -> Double? { u.tons(volume, unitWeight: section.unitWeight) }
+    public func cost(_ u: QuantityUnits) -> Double? { section.unitCost.map { $0 * u.volume(volume) } }
+
+    /// The path moved sideways by `offset` (positive away from the pavement), with mitred corners.
+    public func offsetPath(_ offset: Double) -> [Point3D] {
+        let normals = HardscapeBuilder.mitres(path.map(\.plan), closed: closed)
+        return zip(path, normals).map { p, n in Point3D(x: p.x + n.dx * side * offset, y: p.y + n.dy * side * offset, z: p.z) }
+    }
+}
+
+extension HardscapeBuilder {
+    /// The right-hand normal at each vertex of a path, lengthened at corners so that offset edges stay
+    /// parallel to the path (a mitre), up to three times.
+    static func mitres(_ pts: [Point2D], closed: Bool) -> [Vector2D] {
+        let n = pts.count
+        guard n >= 2 else { return pts.map { _ in Vector2D(dx: 0, dy: 0) } }
+        func right(_ a: Point2D, _ b: Point2D) -> Vector2D? {
+            let v = b - a
+            guard v.length > 1e-12 else { return nil }
+            return Vector2D(dx: v.dy / v.length, dy: -v.dx / v.length)
+        }
+        var out: [Vector2D] = []
+        for i in 0..<n {
+            let before: Vector2D? = (i > 0 || closed) ? right(pts[(i - 1 + n) % n], pts[i]) : nil
+            let after: Vector2D? = (i < n - 1 || closed) ? right(pts[i], pts[(i + 1) % n]) : nil
+            switch (before, after) {
+            case (let a?, let b?):
+                let sum = Vector2D(dx: a.dx + b.dx, dy: a.dy + b.dy)
+                guard sum.length > 1e-9 else { out.append(a); continue }
+                let unit = sum.normalized
+                let scale = min(3, 1 / max(unit.dot(a), 1e-6))
+                out.append(Vector2D(dx: unit.dx * scale, dy: unit.dy * scale))
+            case (let a?, nil): out.append(a)
+            case (nil, let b?): out.append(b)
+            default: out.append(Vector2D(dx: 0, dy: 0))
+            }
+        }
+        return out
+    }
+
+    /// Lines across a polygon with holes, in two directions at right angles: `positions` says where they
+    /// sit across the polygon's extent in each direction. Each line is cut to what lies inside.
+    static func gridLines(_ rings: [[Point2D]], angle: Double, positions: (_ low: Double, _ high: Double) -> [Double]) -> [[(Point2D, Point2D)]] {
+        let c = cos(angle), s = sin(angle)
+        func local(_ p: Point2D) -> (u: Double, v: Double) { (p.x * c + p.y * s, -p.x * s + p.y * c) }
+        func world(_ u: Double, _ v: Double) -> Point2D { Point2D(x: u * c - v * s, y: u * s + v * c) }
+        let locals = rings.map { $0.map(local) }
+        var out: [[(Point2D, Point2D)]] = []
+        for along in [true, false] {
+            // `along`: lines of constant u, running in v.
+            func fixed(_ p: (u: Double, v: Double)) -> Double { along ? p.u : p.v }
+            func free(_ p: (u: Double, v: Double)) -> Double { along ? p.v : p.u }
+            let all = locals.flatMap { $0 }.map(fixed)
+            guard let low = all.min(), let high = all.max(), high - low > 1e-9 else { out.append([]); continue }
+            var segments: [(Point2D, Point2D)] = []
+            for at in positions(low, high) {
+                var cuts: [Double] = []
+                for ring in locals {
+                    for i in ring.indices {
+                        let a = ring[i], b = ring[(i + 1) % ring.count]
+                        let fa = fixed(a), fb = fixed(b)
+                        // Half-open, so a line through a vertex counts it once.
+                        guard (fa <= at && fb > at) || (fb <= at && fa > at) else { continue }
+                        cuts.append(free(a) + (free(b) - free(a)) * (at - fa) / (fb - fa))
+                    }
+                }
+                cuts.sort()
+                var k = 0
+                while k + 1 < cuts.count {
+                    if cuts[k + 1] - cuts[k] > 1e-9 {
+                        segments.append(along ? (world(at, cuts[k]), world(at, cuts[k + 1])) : (world(cuts[k], at), world(cuts[k + 1], at)))
+                    }
+                    k += 2
+                }
+            }
+            out.append(segments)
+        }
+        return out
+    }
+
+    /// The direction of the longest edge of a ring: joints and bars run with it and square to it.
+    static func mainDirection(_ ring: [Point2D]) -> Double {
+        var best = 0.0, angle = 0.0
+        for i in ring.indices {
+            let v = ring[(i + 1) % ring.count] - ring[i]
+            if v.length > best { best = v.length; angle = atan2(v.dy, v.dx) }
+        }
+        return angle
+    }
+
+    /// A section swept along a path: a closed solid with mitred corners.
+    static func sweep(_ profile: [(offset: Double, z: Double)], along path: [Point3D], closed: Bool, side: Double) -> Mesh? {
+        let m = profile.count, n = path.count
+        guard m >= 3, n >= 2 else { return nil }
+        let normals = mitres(path.map(\.plan), closed: closed)
+        var vertices: [Point3D] = []
+        vertices.reserveCapacity(n * m)
+        for i in 0..<n {
+            for q in profile {
+                vertices.append(Point3D(x: path[i].x + normals[i].dx * side * q.offset, y: path[i].y + normals[i].dy * side * q.offset, z: path[i].z + q.z))
+            }
+        }
+        var triangles: [TinTriangle] = []
+        for i in 0..<(closed ? n : n - 1) {
+            let next = (i + 1) % n
+            for j in 0..<m {
+                let k = (j + 1) % m
+                let a = i * m + j, b = next * m + j, c = next * m + k, d = i * m + k
+                triangles.append(TinTriangle(a, b, c)); triangles.append(TinTriangle(a, c, d))
+            }
+        }
+        if !closed {
+            // End caps from the section's own triangles.
+            // The section as drawn (counter-clockwise, offset to the right, height up) faces back along the path.
+            let flat = profile.map { Point2D(x: $0.offset, y: $0.z) }
+            for (a, b, c) in PolygonGeometry.triangulate(flat) {
+                let turn = (flat[b].x - flat[a].x) * (flat[c].y - flat[a].y) - (flat[b].y - flat[a].y) * (flat[c].x - flat[a].x)
+                let (u, w) = turn >= 0 ? (b, c) : (c, b)
+                triangles.append(TinTriangle(a, u, w))
+                let base = (n - 1) * m
+                triangles.append(TinTriangle(base + a, base + w, base + u))
+            }
+        }
+        var mesh = Mesh(vertices: vertices, triangles: triangles)
+        // Whichever way the section and the side run, the faces end up pointing outward.
+        if mesh.volume < 0 { mesh.triangles = mesh.triangles.map { TinTriangle($0.a, $0.c, $0.b) } }
+        return mesh
+    }
+
+    /// Joints, reinforcement and curbs of a hardscape whose surface is already built.
+    static func details(_ m: inout Model, edgePaths: [UUID: (points: [Point3D], closed: Bool)], metric: Bool) {
+        let h = m.hardscape
+        let plans = m.rings.map { $0.map(\.plan) }
+        guard let outer = plans.first, outer.count >= 3 else { return }
+        let angle = mainDirection(outer)
+        let concrete = h.section.concreteThickness
+        let finish = SurfaceQuery(surface: m.finishSurface(unit: metric ? .meter : .foot))
+        func lifted(_ p: Point2D, down: Double = 0) -> Point3D { Point3D(x: p.x, y: p.y, z: (finish.elevation(at: p) ?? m.ring.first?.z ?? 0) - down) }
+
+        // Control joints: the fewest evenly spaced lines each way that keep panels within the spacing.
+        if let j = h.joints {
+            if j.spacing > 1e-6 {
+                let grid = gridLines(plans, angle: angle) { low, high in
+                    let panels = max(1, Int(((high - low) / j.spacing - 1e-9).rounded(.up)))
+                    return panels > 1 ? (1..<panels).map { low + (high - low) * Double($0) / Double(panels) } : []
+                }
+                for (a, b) in grid.flatMap({ $0 }) {
+                    m.jointLines.append((lifted(a), lifted(b)))
+                    m.jointLength += a.distance(to: b)
+                }
+            }
+            if j.isolation { m.isolationLength = m.perimeter + m.islandPerimeter }
+            if !h.section.isConcrete { m.warnings.append("Joints are set, but the surface course is not concrete.") }
+        }
+
+        // Reinforcement of the concrete.
+        if let r = h.reinforcement {
+            let small = metric ? 1000.0 : 12.0, smallUnit = metric ? "mm" : "in"
+            switch r.kind {
+            case .mesh:
+                var t = ReinforcementTakeoff(kind: .mesh, summary: r.mesh + (r.layers > 1 ? ", \(r.layers) mats" : ""))
+                t.meshArea = m.planArea * Double(max(r.layers, 1))
+                let net = max(r.sheetLength - r.meshLap, 1e-6) * max(r.sheetWidth - r.meshLap, 1e-6)
+                t.sheets = Int((t.meshArea / net - 1e-9).rounded(.up))
+                m.reinforcement = t
+            case .rebar:
+                let size = RebarSize.table(metric: metric).first { $0.name == r.bar } ?? RebarSize.table(metric: metric)[0]
+                var t = ReinforcementTakeoff(kind: .rebar, summary: String(format: "%@ at %g %@ each way", size.name, (r.barSpacing * small * 100).rounded() / 100, smallUnit) + (r.layers > 1 ? ", \(r.layers) mats" : ""))
+                let lap = 40 * size.diameter
+                var pieces: [Double] = []
+                if r.barSpacing > 1e-6 {
+                    let grid = gridLines(plans, angle: angle) { low, high in
+                        var at: [Double] = [], x = low + r.cover
+                        while x <= high - r.cover + 1e-9 { at.append(x); x += r.barSpacing }
+                        return at
+                    }
+                    for (a, b) in grid.flatMap({ $0 }) {
+                        // Held back from the edge at both ends.
+                        let whole = a.distance(to: b), bar = whole - 2 * r.cover
+                        guard bar > 1e-6 else { continue }
+                        let u = (b - a).normalized
+                        let s = Point2D(x: a.x + u.dx * r.cover, y: a.y + u.dy * r.cover), e = Point2D(x: b.x - u.dx * r.cover, y: b.y - u.dy * r.cover)
+                        for _ in 0..<max(r.layers, 1) {
+                            t.bars += 1
+                            // A bar longer than stock is lapped: whole stock bars and a last piece.
+                            if bar <= r.barStock + 1e-9 || r.barStock <= lap { pieces.append(bar); t.barLength += bar } else {
+                                let count = Int(((bar - lap) / (r.barStock - lap) - 1e-9).rounded(.up))
+                                let total = bar + Double(count - 1) * lap
+                                t.barLength += total
+                                for _ in 0..<(count - 1) { pieces.append(r.barStock) }
+                                pieces.append(total - Double(count - 1) * r.barStock)
+                            }
+                        }
+                        t.lines.append((lifted(s, down: concrete / 2), lifted(e, down: concrete / 2)))
+                    }
+                }
+                let plan = CutOptimizer.plan(pieces: pieces.filter { $0 <= r.barStock + 1e-9 }, stock: [r.barStock], kerf: 0)
+                t.stockBars = plan.boards.count + pieces.filter { $0 > r.barStock + 1e-9 }.count
+                t.stockLength = r.barStock
+                t.weight = t.barLength * size.weight
+                m.reinforcement = t
+            case .fibre:
+                let q = QuantityUnits(metric ? .meter : .foot)
+                let volume = m.layers.filter { $0.layer.material == .concrete }.reduce(0) { $0 + q.volume($1.volume) }
+                var t = ReinforcementTakeoff(kind: .fibre, summary: String(format: "Fibre at %g %@ per %@", r.fibreDosage, metric ? "kg" : "lb", q.volumeLabel))
+                t.weight = volume * r.fibreDosage
+                m.reinforcement = t
+            }
+            if !h.section.isConcrete { m.warnings.append("Reinforcement is set, but the surface course is not concrete.") }
+        }
+
+        // Curbs and thickened edges.
+        for e in h.edges {
+            var path: [Point3D], closed: Bool, side = 1.0
+            if e.line == nil { path = m.ring; closed = true } else if let p = edgePaths[e.id] {
+                path = p.points; closed = p.closed
+                if closed, path.count > 1, path.first!.plan.distance(to: path.last!.plan) <= 1e-9 { path.removeLast() }
+                side = e.flip ? -1 : 1
+            } else { continue }
+            guard path.count >= 2 else { continue }
+            // A thickened edge hangs below the concrete (below the whole section when there is no concrete).
+            let slab = concrete > 0 ? concrete : h.section.totalThickness
+            let profile = e.section.profile(slab: slab)
+            var length = 0.0
+            for i in 0..<(closed ? path.count : path.count - 1) {
+                let a = path[i], b = path[(i + 1) % path.count], d = a.plan.distance(to: b.plan)
+                length += (d * d + (b.z - a.z) * (b.z - a.z)).squareRoot()
+            }
+            if e.section.kind == .thickenedEdge, profile.isEmpty {
+                m.warnings.append("\(e.section.name) is no deeper than the pavement, so it adds nothing.")
+            }
+            m.curbs.append(CurbRun(id: e.id, section: e.section, path: path, closed: closed, side: side, length: length, area: e.section.area(slab: slab),
+                                   mesh: sweep(profile, along: path, closed: closed, side: side), onPerimeter: e.line == nil))
+        }
+    }
+}

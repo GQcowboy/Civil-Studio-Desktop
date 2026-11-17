@@ -128,13 +128,24 @@ public struct Hardscape: Identifiable, Hashable, Codable, Sendable {
     /// Lists the subgrade surface (the bottom of the lowest course) with the drawing's surfaces.
     public var subgradeSurface: Bool
     public var notes: String
+    /// Closed superlines inside the perimeter that are left out of the pavement: a planter, a tree well, a
+    /// column pad. Their elevations are the finish grade along the cut-out.
+    public var islands: [SuperlineRef] = []
+    /// Control joints across the slab and an isolation joint round it; nil for none.
+    public var joints: JointSpec?
+    /// What reinforces the concrete; nil for none.
+    public var reinforcement: Reinforcement?
+    /// Curbs and thickened edges along the perimeter or along other superlines.
+    public var edges: [HardscapeEdge] = []
 
-    public init(id: UUID = UUID(), name: String, perimeter: SuperlineRef, gradeBreaks: [SuperlineRef] = [], section: PavementSection, finishSurface: Bool = true, subgradeSurface: Bool = false, notes: String = "") {
+    public init(id: UUID = UUID(), name: String, perimeter: SuperlineRef, gradeBreaks: [SuperlineRef] = [], section: PavementSection, finishSurface: Bool = true, subgradeSurface: Bool = false, notes: String = "",
+                islands: [SuperlineRef] = [], joints: JointSpec? = nil, reinforcement: Reinforcement? = nil, edges: [HardscapeEdge] = []) {
         self.id = id; self.name = name; self.perimeter = perimeter; self.gradeBreaks = gradeBreaks; self.section = section
         self.finishSurface = finishSurface; self.subgradeSurface = subgradeSurface; self.notes = notes
+        self.islands = islands; self.joints = joints; self.reinforcement = reinforcement; self.edges = edges
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, perimeter, gradeBreaks, section, finishSurface, subgradeSurface, notes }
+    private enum CodingKeys: String, CodingKey { case id, name, perimeter, gradeBreaks, section, finishSurface, subgradeSurface, notes, islands, joints, reinforcement, edges }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -146,11 +157,192 @@ public struct Hardscape: Identifiable, Hashable, Codable, Sendable {
         finishSurface = try c.decodeIfPresent(Bool.self, forKey: .finishSurface) ?? true
         subgradeSurface = try c.decodeIfPresent(Bool.self, forKey: .subgradeSurface) ?? false
         notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        islands = try c.decodeIfPresent([SuperlineRef].self, forKey: .islands) ?? []
+        joints = try c.decodeIfPresent(JointSpec.self, forKey: .joints)
+        reinforcement = try c.decodeIfPresent(Reinforcement.self, forKey: .reinforcement)
+        edges = try c.decodeIfPresent([HardscapeEdge].self, forKey: .edges) ?? []
     }
 
     /// Ids of the surfaces a hardscape lists, the same from one launch to the next.
     public var finishSurfaceID: UUID { PipeNetwork.stableID("hardscape-finish|\(id.uuidString)") }
     public var subgradeSurfaceID: UUID { PipeNetwork.stableID("hardscape-subgrade|\(id.uuidString)") }
+}
+
+// MARK: - Joints, reinforcement, curbs
+
+/// Joints in a concrete hardscape: control joints in a grid across it, and an isolation joint round it.
+public struct JointSpec: Hashable, Codable, Sendable {
+    /// The most between control joints, in drawing units.
+    public var spacing: Double
+    /// How deep a control joint is cut, as a share of the concrete thickness (a quarter is usual).
+    public var depthRatio: Double
+    /// "Sawcut" or "Tooled".
+    public var kind: String
+    /// An isolation (expansion) joint along the whole edge, islands included.
+    public var isolation: Bool
+    public var isolationMaterial: String
+
+    public init(spacing: Double, depthRatio: Double = 0.25, kind: String = "Sawcut", isolation: Bool = false, isolationMaterial: String = "") {
+        self.spacing = spacing; self.depthRatio = depthRatio; self.kind = kind; self.isolation = isolation; self.isolationMaterial = isolationMaterial
+    }
+
+    /// The usual spacing for a slab: 30 times its thickness (2.5 ft for each inch), no more than 15 ft (4.5 m).
+    public static func suggested(thickness: Double, metric: Bool) -> JointSpec {
+        let most = metric ? 4.5 : 15.0, least = metric ? 1.2 : 4.0
+        return JointSpec(spacing: max(least, min(most, thickness * 30)), isolationMaterial: metric ? "12 mm fibre expansion joint" : "1/2 in fibre expansion joint")
+    }
+}
+
+/// A reinforcing bar size: its diameter in drawing units and its weight per drawing unit of length
+/// (pounds per foot, or kilograms per metre).
+public struct RebarSize: Hashable, Sendable {
+    public var name: String
+    public var diameter: Double
+    public var weight: Double
+
+    public static func table(metric: Bool) -> [RebarSize] {
+        metric
+            ? [RebarSize(name: "10M", diameter: 0.0113, weight: 0.785), RebarSize(name: "15M", diameter: 0.0160, weight: 1.570), RebarSize(name: "20M", diameter: 0.0195, weight: 2.355), RebarSize(name: "25M", diameter: 0.0252, weight: 3.925)]
+            : [RebarSize(name: "#3", diameter: 0.375 / 12, weight: 0.376), RebarSize(name: "#4", diameter: 0.5 / 12, weight: 0.668), RebarSize(name: "#5", diameter: 0.625 / 12, weight: 1.043), RebarSize(name: "#6", diameter: 0.75 / 12, weight: 1.502)]
+    }
+}
+
+/// What reinforces the concrete of a hardscape.
+public struct Reinforcement: Hashable, Codable, Sendable {
+    public enum Kind: String, Codable, CaseIterable, Identifiable, Sendable {
+        case mesh, rebar, fibre
+        public var id: String { rawValue }
+        public var label: String {
+            switch self {
+            case .mesh: return "Welded wire mesh"
+            case .rebar: return "Rebar grid"
+            case .fibre: return "Fibre"
+            }
+        }
+    }
+    public var kind: Kind
+    /// Mesh: its designation ("6x6 W1.4xW1.4"), the sheet it comes in and how far sheets overlap.
+    public var mesh: String
+    public var sheetLength: Double
+    public var sheetWidth: Double
+    public var meshLap: Double
+    /// Rebar: the bar ("#4"), the spacing each way, the length bars are bought in, the clear distance to
+    /// the edge, and how many mats.
+    public var bar: String
+    public var barSpacing: Double
+    public var barStock: Double
+    public var cover: Double
+    public var layers: Int
+    /// Fibre: pounds per cubic yard, or kilograms per cubic metre.
+    public var fibreDosage: Double
+
+    public init(kind: Kind, mesh: String, sheetLength: Double, sheetWidth: Double, meshLap: Double, bar: String, barSpacing: Double, barStock: Double, cover: Double, layers: Int = 1, fibreDosage: Double) {
+        self.kind = kind; self.mesh = mesh; self.sheetLength = sheetLength; self.sheetWidth = sheetWidth; self.meshLap = meshLap
+        self.bar = bar; self.barSpacing = barSpacing; self.barStock = barStock; self.cover = cover; self.layers = layers; self.fibreDosage = fibreDosage
+    }
+
+    /// The usual values for a kind, in the drawing's units.
+    public static func stock(_ kind: Kind, metric: Bool) -> Reinforcement {
+        metric
+            ? Reinforcement(kind: kind, mesh: "152x152 MW9.1xMW9.1", sheetLength: 6.0, sheetWidth: 2.4, meshLap: 0.15, bar: "10M", barSpacing: 0.45, barStock: 6.0, cover: 0.075, fibreDosage: 0.9)
+            : Reinforcement(kind: kind, mesh: "6x6 W1.4xW1.4", sheetLength: 20, sheetWidth: 8, meshLap: 0.5, bar: "#4", barSpacing: 1.5, barStock: 20, cover: 0.25, fibreDosage: 1.5)
+    }
+}
+
+/// The cross-section of a curb, as seen looking along it with the pavement on the left: where it meets
+/// the pavement is the origin, `width` runs away from the pavement, `height` stands above finish grade and
+/// `depth` goes below it. A thickened edge is the other way round: it hangs under the slab, inside the edge.
+public struct CurbSection: Identifiable, Hashable, Codable, Sendable {
+    public enum Kind: String, Codable, CaseIterable, Identifiable, Sendable {
+        case vertical, curbAndGutter, band, thickenedEdge
+        public var id: String { rawValue }
+        public var label: String {
+            switch self {
+            case .vertical: return "Vertical curb"
+            case .curbAndGutter: return "Curb and gutter"
+            case .band: return "Flush band"
+            case .thickenedEdge: return "Thickened edge"
+            }
+        }
+    }
+    public var id: UUID
+    public var name: String
+    public var kind: Kind
+    /// Vertical curb and band: the width. Curb and gutter: the top of the curb. Thickened edge: the width at
+    /// full depth.
+    public var width: Double
+    /// How far the top stands above finish grade (zero for a band or a thickened edge).
+    public var height: Double
+    /// How far the bottom is below finish grade. For a thickened edge, the full depth of the edge.
+    public var depth: Double
+    /// Curb and gutter: the width of the gutter pan from its lip to the face of the curb, and how far the
+    /// flow line drops below the lip.
+    public var gutterWidth: Double
+    public var gutterDrop: Double
+    public var unitWeight: Double?
+    public var unitCost: Double?
+
+    public init(id: UUID = UUID(), name: String, kind: Kind, width: Double, height: Double, depth: Double, gutterWidth: Double = 0, gutterDrop: Double = 0, unitWeight: Double? = nil, unitCost: Double? = nil) {
+        self.id = id; self.name = name; self.kind = kind; self.width = width; self.height = height; self.depth = depth
+        self.gutterWidth = gutterWidth; self.gutterDrop = gutterDrop; self.unitWeight = unitWeight; self.unitCost = unitCost
+    }
+
+    /// The outline of the section, counter-clockwise: offset away from the pavement, and height above finish
+    /// grade. A thickened edge needs the slab's thickness (it is what hangs below the slab, tapering back
+    /// to it at one to one), and runs to negative offsets, under the slab.
+    public func profile(slab: Double = 0) -> [(offset: Double, z: Double)] {
+        switch kind {
+        case .vertical, .band:
+            return [(0, -depth), (width, -depth), (width, height), (0, height)]
+        case .curbAndGutter:
+            let face = gutterWidth
+            return [(0, -depth), (face + width, -depth), (face + width, height), (face, height), (face, -gutterDrop), (0, 0)]
+        case .thickenedEdge:
+            let extra = max(depth - slab, 0)
+            guard extra > 0 else { return [] }
+            return [(0, -depth), (0, -slab), (-(width + extra), -slab), (-width, -depth)]
+        }
+    }
+
+    /// The area of the section (for a thickened edge, of what hangs below the slab).
+    public func area(slab: Double = 0) -> Double {
+        let pts = profile(slab: slab)
+        guard pts.count >= 3 else { return 0 }
+        var a = 0.0
+        for i in pts.indices { let p = pts[i], q = pts[(i + 1) % pts.count]; a += p.offset * q.z - q.offset * p.z }
+        return abs(a) / 2
+    }
+
+    /// The whole width the section takes beside the pavement (nothing for a thickened edge, which is under it).
+    public var outsideWidth: Double { kind == .thickenedEdge ? 0 : width + (kind == .curbAndGutter ? gutterWidth : 0) }
+
+    public static func stock(metric: Bool) -> [CurbSection] {
+        func d(_ inches: Double, _ mm: Double) -> Double { metric ? mm / 1000 : inches / 12 }
+        let w = PavingMaterial.concrete.stockUnitWeight(metric: metric)
+        func make(_ name: String, _ kind: Kind, width: Double, height: Double, depth: Double, gutter: Double = 0, drop: Double = 0) -> CurbSection {
+            CurbSection(id: PipeNetwork.stableID("curb-section|\(name)"), name: name, kind: kind, width: width, height: height, depth: depth, gutterWidth: gutter, gutterDrop: drop, unitWeight: w)
+        }
+        return [
+            make(metric ? "Vertical curb 150 x 450" : "Vertical curb 6 x 18", .vertical, width: d(6, 150), height: d(6, 150), depth: d(12, 300)),
+            make(metric ? "Curb and gutter 600" : "Curb and gutter 24 in", .curbAndGutter, width: d(6, 150), height: d(6, 150), depth: d(6, 150), gutter: d(18, 450), drop: d(1, 25)),
+            make(metric ? "Flush band 300 x 300" : "Flush band 12 x 12", .band, width: d(12, 300), height: 0, depth: d(12, 300)),
+            make(metric ? "Thickened edge 300 x 300" : "Thickened edge 12 x 12", .thickenedEdge, width: d(12, 300), height: 0, depth: d(12, 300)),
+        ]
+    }
+}
+
+/// A curb or thickened edge of a hardscape: along the whole perimeter, or along another superline.
+public struct HardscapeEdge: Identifiable, Hashable, Codable, Sendable {
+    public var id: UUID
+    /// The superline it follows; nil for the whole perimeter.
+    public var line: SuperlineRef?
+    public var section: CurbSection
+    /// Along a superline, the curb stands to the right of the line's direction; flipped, to the left.
+    public var flip: Bool
+
+    public init(id: UUID = UUID(), line: SuperlineRef? = nil, section: CurbSection, flip: Bool = false) {
+        self.id = id; self.line = line; self.section = section; self.flip = flip
+    }
 }
 
 // MARK: - Formwork template
@@ -208,11 +400,51 @@ public struct FormworkTemplate: Identifiable, Hashable, Codable, Sendable {
     public var cornerAngle: Double
     /// Segments longer than this are straight forms even between gentle bends.
     public var curveChord: Double
+    /// Forms are stripped and set again on the next hardscape, in the order chosen, so only what an
+    /// earlier pour cannot supply is bought.
+    public var reuseForms = false
+    /// Cost per drawing unit of length, by board name; the curved form's cost per unit of length; the
+    /// cost of a stake and of a fastener. Zero or missing = not priced.
+    public var boardCosts: [String: Double] = [:]
+    public var flexibleCost = 0.0
+    public var stakeCost = 0.0
+    public var fastenerCost = 0.0
 
     public init(id: UUID = UUID(), name: String, boards: [FormBoard], fixedBoard: String? = nil, stockLengths: [Double], kerf: Double, minimumPiece: Double, stake: FormStake, stakeSpacing: Double, curveStakeSpacing: Double, stakeEmbedment: Double, stakeAtJoints: Bool = true, fastenersPerStake: Int = 2, flexibleForm: String, flexibleLength: Double, cornerAngle: Double = 15, curveChord: Double) {
         self.id = id; self.name = name; self.boards = boards; self.fixedBoard = fixedBoard; self.stockLengths = stockLengths; self.kerf = kerf; self.minimumPiece = minimumPiece
         self.stake = stake; self.stakeSpacing = stakeSpacing; self.curveStakeSpacing = curveStakeSpacing; self.stakeEmbedment = stakeEmbedment; self.stakeAtJoints = stakeAtJoints
         self.fastenersPerStake = fastenersPerStake; self.flexibleForm = flexibleForm; self.flexibleLength = flexibleLength; self.cornerAngle = cornerAngle; self.curveChord = curveChord
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, boards, fixedBoard, stockLengths, kerf, minimumPiece, stake, stakeSpacing, curveStakeSpacing, stakeEmbedment, stakeAtJoints, fastenersPerStake, flexibleForm, flexibleLength, cornerAngle, curveChord
+        case reuseForms, boardCosts, flexibleCost, stakeCost, fastenerCost
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        boards = try c.decode([FormBoard].self, forKey: .boards)
+        fixedBoard = try c.decodeIfPresent(String.self, forKey: .fixedBoard)
+        stockLengths = try c.decode([Double].self, forKey: .stockLengths)
+        kerf = try c.decode(Double.self, forKey: .kerf)
+        minimumPiece = try c.decode(Double.self, forKey: .minimumPiece)
+        stake = try c.decode(FormStake.self, forKey: .stake)
+        stakeSpacing = try c.decode(Double.self, forKey: .stakeSpacing)
+        curveStakeSpacing = try c.decode(Double.self, forKey: .curveStakeSpacing)
+        stakeEmbedment = try c.decode(Double.self, forKey: .stakeEmbedment)
+        stakeAtJoints = try c.decodeIfPresent(Bool.self, forKey: .stakeAtJoints) ?? true
+        fastenersPerStake = try c.decodeIfPresent(Int.self, forKey: .fastenersPerStake) ?? 2
+        flexibleForm = try c.decode(String.self, forKey: .flexibleForm)
+        flexibleLength = try c.decode(Double.self, forKey: .flexibleLength)
+        cornerAngle = try c.decodeIfPresent(Double.self, forKey: .cornerAngle) ?? 15
+        curveChord = try c.decode(Double.self, forKey: .curveChord)
+        reuseForms = try c.decodeIfPresent(Bool.self, forKey: .reuseForms) ?? false
+        boardCosts = try c.decodeIfPresent([String: Double].self, forKey: .boardCosts) ?? [:]
+        flexibleCost = try c.decodeIfPresent(Double.self, forKey: .flexibleCost) ?? 0
+        stakeCost = try c.decodeIfPresent(Double.self, forKey: .stakeCost) ?? 0
+        fastenerCost = try c.decodeIfPresent(Double.self, forKey: .fastenerCost) ?? 0
     }
 
     /// Dimension lumber on edge, by its actual height.

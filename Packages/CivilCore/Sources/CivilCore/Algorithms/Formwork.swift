@@ -181,14 +181,17 @@ public enum CutOptimizer {
 
 /// The formwork a set of concrete edges takes: boards, stakes and fasteners, with a cut list.
 public enum FormworkBuilder {
-    /// The edge of one hardscape to form.
+    /// An edge to form: the rim of a hardscape or of an island in it, or one face of a curb.
     public struct Edge: Sendable {
         public var owner: String
-        /// The perimeter ring (open: the last point joins the first).
+        /// The edge's points in order; `closed` joins the last to the first.
         public var ring: [Point3D]
+        public var closed: Bool
         /// How thick the concrete is at the edge: the height the form holds.
         public var thickness: Double
-        public init(owner: String, ring: [Point3D], thickness: Double) { self.owner = owner; self.ring = ring; self.thickness = thickness }
+        /// Which pour it belongs to (hardscapes in the order chosen), for reusing forms from one pour on the next.
+        public var pour: Int
+        public init(owner: String, ring: [Point3D], thickness: Double, closed: Bool = true, pour: Int = 0) { self.owner = owner; self.ring = ring; self.thickness = thickness; self.closed = closed; self.pour = pour }
     }
 
     public enum RunKind: String, Sendable { case straight = "Straight", curved = "Curved" }
@@ -197,6 +200,7 @@ public enum FormworkBuilder {
     public struct Run: Identifiable, Sendable {
         public var id: Int
         public var owner: String
+        public var pour: Int
         public var kind: RunKind
         /// Length along the slope.
         public var length: Double
@@ -219,6 +223,10 @@ public enum FormworkBuilder {
         public var plan: CutOptimizer.Plan
         /// What buying each piece on its own would take, for comparison.
         public var naivePurchase: Double
+        /// Form length set in all, and how much of it earlier pours' boards supply.
+        public var set: Double
+        public var reused: Double
+        public var cost: Double?
     }
 
     public struct Takeoff: Sendable {
@@ -227,24 +235,41 @@ public enum FormworkBuilder {
         public var lumber: [Lumber] = []
         /// Stakes by length, longest first.
         public var stakes: [(length: Double, count: Int)] = []
+        /// Stakes driven in all (more than are bought when forms are reused).
+        public var stakesSet = 0
         public var fasteners = 0
-        /// Curved form: total length, and pieces of the flexible form's stock length.
+        /// Curved form: total length set, the length to buy, and pieces of the flexible form's stock length.
         public var flexibleLength = 0.0
         public var flexiblePieces = 0
         /// Form length in all, along the slope.
         public var formLength = 0.0
         /// Form contact area: length times the concrete thickness.
         public var contactArea = 0.0
-        /// Edge length shared by two of the hardscapes, formed once.
+        /// Edge length where two of the edges run together, formed once.
         public var sharedLength = 0.0
+        public var pours = 1
         public var warnings: [String] = []
 
         public var stakeCount: Int { stakes.reduce(0) { $0 + $1.count } }
         public var lumberPurchased: Double { lumber.reduce(0) { $0 + $1.plan.purchased } }
+        /// Board length the purchase is cut into.
         public var lumberNeeded: Double { lumber.reduce(0) { $0 + $1.plan.needed } }
+        /// Board length set over every pour.
+        public var lumberSet: Double { lumber.reduce(0) { $0 + $1.set } }
+        public var lumberReused: Double { lumber.reduce(0) { $0 + $1.reused } }
         public var lumberWaste: Double { lumberPurchased - lumberNeeded }
         public var wastePercent: Double { lumberPurchased > 0 ? lumberWaste / lumberPurchased * 100 : 0 }
         public var naivePurchase: Double { lumber.reduce(0) { $0 + $1.naivePurchase } }
+        /// What it all costs, when the template prices any of it.
+        public var cost: Double? {
+            let t = template
+            var total = 0.0, priced = false
+            for l in lumber { if let c = l.cost { total += c; priced = true } }
+            if t.stakeCost > 0 { total += Double(stakeCount) * t.stakeCost; priced = true }
+            if t.fastenerCost > 0 { total += Double(fasteners) * t.fastenerCost; priced = true }
+            if t.flexibleCost > 0, flexiblePieces > 0 { total += Double(flexiblePieces) * t.flexibleLength * t.flexibleCost; priced = true }
+            return priced ? total : nil
+        }
     }
 
     /// The boards a form of a given height is made of: the shortest board that is tall enough (a board may
@@ -270,36 +295,78 @@ public enum FormworkBuilder {
         return Array(repeating: tallest, count: max(1, Int((h / tallest.height).rounded(.up))))
     }
 
+    /// One piece of an edge, formed or not.
+    struct Piece { var a: Point3D; var b: Point3D; var formed: Bool; var height: Double }
+
+    /// The edges as pieces, with whatever runs along an earlier edge marked as not formed: where two
+    /// edges lie on the same line, the stretch they share is formed once, on the first, at the taller of
+    /// the two heights. They need not share their ends.
+    static func pieces(of edges: [Edge], shared: inout Double) -> [[Piece]] {
+        var all: [[Piece]] = []
+        for e in edges {
+            var list: [Piece] = []
+            let n = e.ring.count
+            for i in 0..<(e.closed ? n : max(n - 1, 0)) where e.ring[i].plan.distance(to: e.ring[(i + 1) % n].plan) > 1e-9 {
+                list.append(Piece(a: e.ring[i], b: e.ring[(i + 1) % n], formed: true, height: e.thickness))
+            }
+            all.append(list)
+        }
+        let tol = 0.01
+        for ei in all.indices where ei > 0 {
+            var refined: [Piece] = []
+            for piece in all[ei] {
+                let a = piece.a.plan, b = piece.b.plan
+                let d = b - a, len = d.length
+                let u = d.normalized
+                // The stretches of this piece that lie along a piece of an earlier edge.
+                var covered: [(Double, Double)] = []
+                for ej in 0..<ei {
+                    for (k, other) in all[ej].enumerated() where other.formed {
+                        let c = other.a.plan, e2 = other.b.plan
+                        let offC = abs((c.x - a.x) * u.dy - (c.y - a.y) * u.dx), offE = abs((e2.x - a.x) * u.dy - (e2.y - a.y) * u.dx)
+                        guard offC <= tol, offE <= tol else { continue }
+                        let tc = ((c.x - a.x) * u.dx + (c.y - a.y) * u.dy), te = ((e2.x - a.x) * u.dx + (e2.y - a.y) * u.dy)
+                        let lo = max(0, min(tc, te)), hi = min(len, max(tc, te))
+                        guard hi - lo > tol else { continue }
+                        covered.append((lo, hi))
+                        if piece.height > other.height { all[ej][k].height = piece.height }
+                    }
+                }
+                guard !covered.isEmpty else { refined.append(piece); continue }
+                covered.sort { $0.0 < $1.0 }
+                var merged: [(Double, Double)] = []
+                for c in covered { if let last = merged.last, c.0 <= last.1 + tol { merged[merged.count - 1].1 = max(last.1, c.1) } else { merged.append(c) } }
+                func at(_ t: Double) -> Point3D {
+                    let f = len > 0 ? t / len : 0
+                    return Point3D(x: piece.a.x + (piece.b.x - piece.a.x) * f, y: piece.a.y + (piece.b.y - piece.a.y) * f, z: piece.a.z + (piece.b.z - piece.a.z) * f)
+                }
+                var from = 0.0
+                for (lo, hi) in merged {
+                    if lo - from > tol { refined.append(Piece(a: at(from), b: at(lo), formed: true, height: piece.height)) }
+                    refined.append(Piece(a: at(lo), b: at(hi), formed: false, height: piece.height))
+                    shared += hi - lo
+                    from = hi
+                }
+                if len - from > tol { refined.append(Piece(a: at(from), b: at(len), formed: true, height: piece.height)) }
+            }
+            all[ei] = refined
+        }
+        return all
+    }
+
     public static func takeoff(edges: [Edge], template t: FormworkTemplate, metric: Bool) -> Takeoff {
         var out = Takeoff(template: t)
         let allowance = metric ? 0.019 : 0.75 / 12
         let straight = 1.0   // degrees: less of a bend than this is no bend
+        let pieceLists = pieces(of: edges, shared: &out.sharedLength)
+        let pours = Array(Set(edges.map(\.pour))).sorted()
+        out.pours = max(pours.count, 1)
 
-        // Edges shared by two hardscapes are formed once, on the first (the thicker of the two heights).
-        struct Key: Hashable { var a: [Int]; var b: [Int] }
-        func q(_ p: Point3D) -> [Int] { [Int((p.x * 1000).rounded()), Int((p.y * 1000).rounded())] }
-        func key(_ a: Point3D, _ b: Point3D) -> Key { let x = q(a), y = q(b); return x.lexicographicallyPrecedes(y) ? Key(a: x, b: y) : Key(a: y, b: x) }
-        var seen: [Key: (edge: Int, thickness: Double)] = [:]
-        var formed: [[Bool]] = []
-        var heights: [[Double]] = []
-        for (ei, e) in edges.enumerated() {
-            var f = [Bool](repeating: true, count: e.ring.count), h = [Double](repeating: e.thickness, count: e.ring.count)
-            for i in e.ring.indices {
-                let a = e.ring[i], b = e.ring[(i + 1) % e.ring.count]
-                let k = key(a, b)
-                if let first = seen[k], first.edge != ei {
-                    f[i] = false
-                    out.sharedLength += a.plan.distance(to: b.plan)
-                    if e.thickness > first.thickness, let j = edges[first.edge].ring.indices.first(where: { key(edges[first.edge].ring[$0], edges[first.edge].ring[($0 + 1) % edges[first.edge].ring.count]) == k }) { heights[first.edge][j] = e.thickness }
-                } else { seen[k] = (ei, e.thickness) }
-                h[i] = e.thickness
-            }
-            formed.append(f); heights.append(h)
-        }
-
-        var piecesByBoard: [String: [Double]] = [:]
+        // Board pieces, stakes and curved form, pour by pour.
+        var piecesByBoard: [String: [Int: [Double]]] = [:]
         var boardByName: [String: FormBoard] = [:]
-        var stakeCounts: [Double: Int] = [:]
+        var stakesByPour: [Int: [Double: Int]] = [:]
+        var flexibleByPour: [Int: Double] = [:]
         let stakeLengths = t.stake.lengths.sorted()
 
         func length3D(_ a: Point3D, _ b: Point3D) -> Double { let d = a.plan.distance(to: b.plan); return (d * d + (b.z - a.z) * (b.z - a.z)).squareRoot() }
@@ -310,19 +377,25 @@ public enum FormworkBuilder {
             return acos(cosine) * 180 / .pi
         }
 
-        for (ei, e) in edges.enumerated() where e.ring.count >= 2 {
-            let n = e.ring.count
-            // Chains of formed segments: the whole ring, or what is left between shared edges.
+        for (ei, e) in edges.enumerated() {
+            let list = pieceLists[ei]
+            guard !list.isEmpty else { continue }
+            // Chains of formed pieces: the whole edge, or what is left between shared stretches.
             var chains: [(points: [Point3D], heights: [Double], closed: Bool)] = []
-            if formed[ei].allSatisfy({ $0 }) {
-                chains.append((e.ring, heights[ei], true))
-            } else if let gap = formed[ei].firstIndex(of: false) {
+            if e.closed, list.allSatisfy(\.formed) {
+                chains.append((list.map(\.a), list.map(\.height), true))
+            } else {
+                // A closed edge is walked from just after a gap, so no chain is split across its start.
+                var order = Array(list.indices)
+                if e.closed, let gap = list.firstIndex(where: { !$0.formed }) { order = Array(order[(gap + 1)...] + order[...gap]) }
                 var pts: [Point3D] = [], hs: [Double] = []
-                for step in 1...n {
-                    let i = (gap + step) % n
-                    if formed[ei][i] {
-                        if pts.isEmpty { pts.append(e.ring[i]) }
-                        pts.append(e.ring[(i + 1) % n]); hs.append(heights[ei][i])
+                for i in order {
+                    let piece = list[i]
+                    // A gap between pieces (an open edge's pieces always join) also ends a chain.
+                    if piece.formed, let last = pts.last, last.plan.distance(to: piece.a.plan) > 1e-6 { chains.append((pts, hs, false)); pts = []; hs = [] }
+                    if piece.formed {
+                        if pts.isEmpty { pts.append(piece.a) }
+                        pts.append(piece.b); hs.append(piece.height)
                     } else if !pts.isEmpty { chains.append((pts, hs, false)); pts = []; hs = [] }
                 }
                 if !pts.isEmpty { chains.append((pts, hs, false)) }
@@ -341,7 +414,7 @@ public enum FormworkBuilder {
                 func curved(_ i: Int) -> Bool {
                     let len = point(i).plan.distance(to: point(i + 1).plan)
                     guard len <= t.curveChord else { return false }
-                    let a = bend[i], b = bend[(i + 1) > count ? count : i + 1]
+                    let a = bend[i], b = bend[min(i + 1, count)]
                     return (a > straight && a <= t.cornerAngle) || (b > straight && b <= t.cornerAngle)
                 }
                 let isCurved = (0..<count).map(curved)
@@ -369,11 +442,12 @@ public enum FormworkBuilder {
                         names = stack.map(\.name)
                         formHeight = max(height, stack.reduce(0) { $0 + $1.height })
                         pieces = CutOptimizer.pieces(forRun: length, stock: t.stockLengths, minimumPiece: t.minimumPiece, slack: metric ? 0.012 : 0.04)
-                        for b in stack { piecesByBoard[b.name, default: []] += pieces; boardByName[b.name] = b }
+                        for b in stack { piecesByBoard[b.name, default: [:]][e.pour, default: []] += pieces; boardByName[b.name] = b }
                         stakes = max(2, Int((length / max(t.stakeSpacing, 1e-6) - 1e-9).rounded(.up)) + 1)
                         if t.stakeAtJoints { stakes += max(pieces.count - 1, 0) }
                     } else {
                         names = [t.flexibleForm]
+                        flexibleByPour[e.pour, default: 0] += length
                         out.flexibleLength += length
                         stakes = max(2, Int((length / max(t.curveStakeSpacing, 1e-6) - 1e-9).rounded(.up)) + 1)
                     }
@@ -382,21 +456,81 @@ public enum FormworkBuilder {
                     if let longestStake = stakeLengths.last, want > longestStake + 1e-9, !out.warnings.contains(where: { $0.hasPrefix("The longest stake") }) {
                         out.warnings.append("The longest stake is shorter than the form height plus the embedment for some forms.")
                     }
-                    stakeCounts[stakeLength, default: 0] += stakes
+                    stakesByPour[e.pour, default: [:]][stakeLength, default: 0] += stakes
+                    out.stakesSet += stakes
                     out.formLength += length
                     out.contactArea += length * height
-                    out.runs.append(Run(id: out.runs.count + 1, owner: e.owner, kind: kind, length: length, thickness: height, boards: names, pieces: pieces, stakes: stakes, stakeLength: stakeLength, start: point(s), end: point(endIndex)))
+                    out.runs.append(Run(id: out.runs.count + 1, owner: e.owner, pour: e.pour, kind: kind, length: length, thickness: height, boards: names, pieces: pieces, stakes: stakes, stakeLength: stakeLength, start: point(s), end: point(endIndex)))
                 }
             }
         }
-        for (name, pieces) in piecesByBoard.sorted(by: { (boardByName[$0.key]?.height ?? 0) < (boardByName[$1.key]?.height ?? 0) }) {
+
+        let reuse = t.reuseForms && pours.count > 1
+        for (name, byPour) in piecesByBoard.sorted(by: { (boardByName[$0.key]?.height ?? 0) < (boardByName[$1.key]?.height ?? 0) }) {
             guard let b = boardByName[name] else { continue }
-            let plan = CutOptimizer.plan(pieces: pieces, stock: t.stockLengths, kerf: t.kerf)
-            out.lumber.append(Lumber(board: b, plan: plan, naivePurchase: CutOptimizer.naivePurchase(pieces: pieces, stock: t.stockLengths)))
+            let everything = pours.flatMap { byPour[$0] ?? [] }
+            var buy = everything, reused = 0.0
+            if reuse {
+                // Pour by pour: a piece comes from a board an earlier pour left when one is long enough
+                // (the shortest that is), and only what is left over is bought. After the pour everything
+                // set in it is stripped and on hand again.
+                buy = []
+                var onHand: [Double] = []
+                for pour in pours {
+                    let wanted = (byPour[pour] ?? []).sorted(by: >)
+                    var next: [Double] = []
+                    for piece in wanted {
+                        if let i = onHand.indices.filter({ onHand[$0] >= piece - 1e-9 }).min(by: { onHand[$0] < onHand[$1] }) {
+                            let left = onHand[i] - piece - t.kerf
+                            onHand.remove(at: i)
+                            if left >= t.minimumPiece { onHand.append(left) }
+                            reused += piece
+                        } else { buy.append(piece) }
+                        next.append(piece)
+                    }
+                    onHand += next
+                }
+            }
+            let plan = CutOptimizer.plan(pieces: buy, stock: t.stockLengths, kerf: t.kerf)
+            let price = t.boardCosts[name].flatMap { $0 > 0 ? $0 * plan.purchased : nil }
+            out.lumber.append(Lumber(board: b, plan: plan, naivePurchase: CutOptimizer.naivePurchase(pieces: everything, stock: t.stockLengths), set: everything.reduce(0, +), reused: reused, cost: price))
         }
+        // Stakes and curved form: with reuse, the most any one pour needs; fasteners are used up every time.
+        var stakeCounts: [Double: Int] = [:]
+        for (_, counts) in stakesByPour { for (length, n) in counts { stakeCounts[length] = reuse ? max(stakeCounts[length] ?? 0, n) : (stakeCounts[length] ?? 0) + n } }
         out.stakes = stakeCounts.sorted { $0.key > $1.key }.map { ($0.key, $0.value) }
-        out.fasteners = out.stakeCount * max(t.fastenersPerStake, 0)
-        if out.flexibleLength > 0, t.flexibleLength > 0 { out.flexiblePieces = Int((out.flexibleLength / t.flexibleLength - 1e-9).rounded(.up)) }
+        out.fasteners = out.stakesSet * max(t.fastenersPerStake, 0)
+        let flexible = reuse ? (flexibleByPour.values.max() ?? 0) : out.flexibleLength
+        if flexible > 0, t.flexibleLength > 0 { out.flexiblePieces = Int((flexible / t.flexibleLength - 1e-9).rounded(.up)) }
+        return out
+    }
+}
+
+public extension FormworkBuilder {
+    /// The edges to form for a set of hardscapes, each one a pour in the order given: the rim of the concrete
+    /// (as deep as a thickened edge round it, when there is one), the rims of its islands, and both faces of
+    /// its curbs. Curbs come first, so that where a curb stands against the slab the one form between them
+    /// is the curb's.
+    static func edges(for models: [HardscapeBuilder.Model]) -> [Edge] {
+        var out: [Edge] = []
+        for (pour, m) in models.enumerated() where m.isValid && m.hardscape.section.isConcrete {
+            let h = m.hardscape
+            var rim = h.section.concreteThickness
+            for c in m.curbs {
+                let s = c.section
+                if s.kind == .thickenedEdge {
+                    if c.onPerimeter { rim = max(rim, s.depth) }
+                    continue
+                }
+                let whole = s.height + s.depth
+                out.append(Edge(owner: "\(h.name), \(s.name) face", ring: c.path, thickness: s.kind == .curbAndGutter ? s.depth : whole, closed: c.closed, pour: pour))
+                out.append(Edge(owner: "\(h.name), \(s.name) back", ring: c.offsetPath(s.outsideWidth), thickness: whole, closed: c.closed, pour: pour))
+            }
+            out.append(Edge(owner: h.name, ring: m.ring, thickness: rim, closed: true, pour: pour))
+            for (i, island) in m.rings.dropFirst().enumerated() {
+                out.append(Edge(owner: "\(h.name), island \(i + 1)", ring: island, thickness: h.section.concreteThickness, closed: true, pour: pour))
+            }
+        }
         return out
     }
 }

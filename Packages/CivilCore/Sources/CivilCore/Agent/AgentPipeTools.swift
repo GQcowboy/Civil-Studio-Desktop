@@ -55,7 +55,7 @@ extension AgentToolbox {
     static func pipeTools(host: AgentHost) -> [AgentTool] {
         [
             AgentTool(name: "list_catalog", title: "List the drawing's catalogs",
-                      description: "What the drawing's catalogs hold: the pipe sizes and structure types by the names add_pipes and add_structures take (a pipe type also matches loosely, \"18 RCP\", \"8 in PVC sanitary\"; a structure type by kind, \"manhole\", \"catch basin\", \"MH\", \"CB\"), the pavement sections create_hardscape takes with their courses (thicknesses in inches or millimetres), and the formwork templates the formwork report takes.",
+                      description: "What the drawing's catalogs hold: the pipe sizes and structure types by the names add_pipes and add_structures take (a pipe type also matches loosely, \"18 RCP\", \"8 in PVC sanitary\"; a structure type by kind, \"manhole\", \"catch basin\", \"MH\", \"CB\"), the pavement sections, curb sections and bar sizes create_hardscape takes (thicknesses and curb sizes in inches or millimetres), and the formwork templates the formwork report takes.",
                       inputSchema: Schema.object(["service": Schema.string("Only pipes of one service: Storm, Sanitary, Water, Fire, Gas…")]), readOnly: true) { a in
                 let p = host.project
                 let service = a["service"]?.string?.lowercased()
@@ -67,6 +67,8 @@ extension AgentToolbox {
                     "paving_materials": .array(PavingMaterial.allCases.map { .string($0.rawValue) }),
                     "thickness_unit": .string(smallUnit(p).name),
                     "formwork_templates": .array(p.formworkTemplates.map { templateSummary($0, p) }),
+                    "curb_sections": .array(p.curbSections.map { curbSummary($0, p) }),
+                    "rebar_sizes": .array(RebarSize.table(metric: p.linearUnit.isMetric).map { .string($0.name) }),
                     "unit": .string(unitName(p.linearUnit)),
                 ])
             },

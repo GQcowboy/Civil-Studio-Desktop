@@ -445,7 +445,10 @@ enum SnapshotSupport {
                         let parts = line.dropFirst("@hardscape".count).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
                         let lines = document.commands.superlines()
                         let used = Set(document.project.hardscapes.map(\.perimeter))
-                        if let edge = lines.first(where: { $0.line.closed && !used.contains($0.ref) }), let box = edge.line.bounds {
+                        // The largest closed superline without a hardscape (a smaller one inside it may be its island).
+                        let taken = Set(document.project.hardscapes.flatMap(\.islands))
+                        let free = lines.filter { $0.line.closed && !used.contains($0.ref) && !taken.contains($0.ref) }
+                        if let edge = (parts.contains("islands") ? free.max(by: { PolygonGeometry.area($0.line.points.map(\.plan)) < PolygonGeometry.area($1.line.points.map(\.plan)) }) : free.first), let box = edge.line.bounds {
                             let breaks = lines.filter { l in
                                 guard !l.line.closed, let b = l.line.bounds else { return false }
                                 return b.minX <= box.maxX && b.maxX >= box.minX && b.minY <= box.maxY && b.maxY >= box.minY
@@ -453,8 +456,22 @@ enum SnapshotSupport {
                             let sections = document.project.pavementSections
                             let n = parts.compactMap { Int($0) }.first ?? 1
                             let section = sections[max(0, min(sections.count - 1, n - 1))]
-                            document.commands.saveHardscape(Hardscape(name: document.commands.nextHardscapeName(), perimeter: edge.ref, gradeBreaks: breaks, section: section,
-                                                                    finishSurface: parts.contains("finish"), subgradeSurface: parts.contains("subgrade")))
+                            var h = Hardscape(name: document.commands.nextHardscapeName(), perimeter: edge.ref, gradeBreaks: breaks, section: section,
+                                              finishSurface: parts.contains("finish"), subgradeSurface: parts.contains("subgrade"))
+                            // More words add what goes with concrete: "islands" (closed superlines inside the edge), "joints",
+                            // "mesh" | "rebar" | "fibre", "curb" | "gutter" | "thick" (round the perimeter).
+                            let metric = document.project.linearUnit.isMetric
+                            if parts.contains("islands") {
+                                let ring = edge.line.points.map(\.plan)
+                                h.islands = lines.filter { l in l.line.closed && l.ref != edge.ref && !used.contains(l.ref) && l.line.points.allSatisfy { PolygonGeometry.contains(ring, $0.plan) } }.map(\.ref)
+                            }
+                            if parts.contains("joints") { h.joints = JointSpec.suggested(thickness: section.concreteThickness, metric: metric); h.joints?.isolation = true }
+                            if let kind = Reinforcement.Kind.allCases.first(where: { parts.contains($0.rawValue) }) { h.reinforcement = .stock(kind, metric: metric) }
+                            let curbs = document.project.curbSections
+                            if parts.contains("curb") { h.edges.append(HardscapeEdge(section: curbs[0])) }
+                            if parts.contains("gutter") { h.edges.append(HardscapeEdge(section: curbs[1])) }
+                            if parts.contains("thick") { h.edges.append(HardscapeEdge(section: curbs[3])) }
+                            document.commands.saveHardscape(h)
                         } else { document.engine.log("script: @hardscape needs a closed superline without a hardscape") }
                         continue
                     }
