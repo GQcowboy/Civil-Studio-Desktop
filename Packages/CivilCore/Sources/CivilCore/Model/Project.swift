@@ -61,6 +61,12 @@ public struct Project: Codable, Hashable, Sendable {
     public var hidden: HiddenObjects
     /// Kinds of crossing the profile views leave out; nil when every kind shows.
     public var profileCrossingsOff: [ProfileCrossing.Kind]?
+    /// Paved areas built from superlines (Sitework ▸ Hardscape).
+    public var hardscapes: [Hardscape] = []
+    /// The drawing's pavement sections to pick from; nil until one is saved (the stock ones show meanwhile).
+    public var pavementSectionLibrary: [PavementSection]?
+    /// The drawing's formwork templates; nil until one is saved.
+    public var formworkTemplateLibrary: [FormworkTemplate]?
 
     public init(name: String = "Drawing1", linearUnit: LinearUnit = .meter) {
         self.formatVersion = Project.formatVersion
@@ -99,7 +105,7 @@ public struct Project: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, volumeUnitChoice, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets, pointCloudClasses, sheets, titleBlocks, sheetImages, sheetTemplates, pointDisplay, floorReports, hidden, profileCrossingsOff
+        case formatVersion, name, linearUnit, volumeUnitChoice, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets, pointCloudClasses, sheets, titleBlocks, sheetImages, sheetTemplates, pointDisplay, floorReports, hidden, profileCrossingsOff, hardscapes, pavementSectionLibrary, formworkTemplateLibrary
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -141,6 +147,9 @@ public struct Project: Codable, Hashable, Sendable {
         floorReports = try c.decodeIfPresent([FloorFlatnessReport].self, forKey: .floorReports) ?? []
         hidden = try c.decodeIfPresent(HiddenObjects.self, forKey: .hidden) ?? HiddenObjects()
         profileCrossingsOff = try c.decodeIfPresent([ProfileCrossing.Kind].self, forKey: .profileCrossingsOff)
+        hardscapes = try c.decodeIfPresent([Hardscape].self, forKey: .hardscapes) ?? []
+        pavementSectionLibrary = try c.decodeIfPresent([PavementSection].self, forKey: .pavementSectionLibrary)
+        formworkTemplateLibrary = try c.decodeIfPresent([FormworkTemplate].self, forKey: .formworkTemplateLibrary)
         formatVersion = Project.formatVersion
         // Format 3 networks arrive with the pipe types their pipes were drawn with.
         for i in pipeNetworks.indices { absorbPendingTypes(networkIndex: i) }
@@ -242,6 +251,7 @@ public struct Project: Codable, Hashable, Sendable {
             + alignments.map { Switchable(kind: "alignment", name: $0.name, id: $0.id) }
             + corridors.map { Switchable(kind: "corridor", name: $0.name, id: $0.id) }
             + pipeNetworks.map { Switchable(kind: "pipe network", name: $0.name, id: $0.id) }
+            + hardscapes.map { Switchable(kind: "hardscape", name: $0.name, id: $0.id) }
             + namedBlocks.map { Switchable(kind: "block", name: $0.name, id: $0.id) }
             + xrefs.map { Switchable(kind: "reference", name: $0.name, id: $0.id) }
             + pdfUnderlays.map { Switchable(kind: "PDF", name: $0.name, id: $0.id) }
@@ -257,7 +267,7 @@ public struct Project: Codable, Hashable, Sendable {
         if t == "*" || t == "all" { return all }
         let named = all.filter { $0.name.lowercased() == t }
         if !named.isEmpty { return named }
-        let kinds: [String: String] = ["point groups": "point group", "groups": "point group", "surfaces": "surface", "alignments": "alignment", "corridors": "corridor", "pipe networks": "pipe network", "networks": "pipe network",
+        let kinds: [String: String] = ["point groups": "point group", "groups": "point group", "surfaces": "surface", "alignments": "alignment", "corridors": "corridor", "pipe networks": "pipe network", "networks": "pipe network", "hardscapes": "hardscape", "hardscape": "hardscape",
                                        "blocks": "block", "references": "reference", "xrefs": "reference", "pdfs": "PDF", "point clouds": "point cloud", "clouds": "point cloud"]
         guard let kind = kinds[t] else { return [] }
         return all.filter { $0.kind == kind }
@@ -283,9 +293,21 @@ public struct Project: Codable, Hashable, Sendable {
     /// The ids still worth keeping: what is hidden and still in the drawing (a deleted object's id is dropped on the next change).
     mutating func forgetHiddenObjectsThatAreGone() {
         guard !hidden.ids.isEmpty else { return }
-        var live = Set(pointGroups.map(\.id) + surfaces.map(\.id) + alignments.map(\.id) + corridors.map(\.id) + pipeNetworks.map(\.id) + blocks.map(\.id) + xrefs.map(\.id) + pointClouds.map(\.id))
+        var live = Set(pointGroups.map(\.id) + surfaces.map(\.id) + alignments.map(\.id) + corridors.map(\.id) + pipeNetworks.map(\.id) + hardscapes.map(\.id) + blocks.map(\.id) + xrefs.map(\.id) + pointClouds.map(\.id))
         for site in sites { live.insert(site.id); for g in site.gradingGroups { live.insert(g.id) } }
         hidden.ids.formIntersection(live)
+    }
+
+    /// The pavement sections to pick from: the drawing's own once any has been saved, else the stock ones.
+    public var pavementSections: [PavementSection] {
+        get { pavementSectionLibrary ?? PavementSection.stock(metric: linearUnit.isMetric) }
+        set { pavementSectionLibrary = newValue }
+    }
+
+    /// The formwork templates to pick from: the drawing's own once any has been saved, else the stock ones.
+    public var formworkTemplates: [FormworkTemplate] {
+        get { formworkTemplateLibrary ?? FormworkTemplate.stock(metric: linearUnit.isMetric) }
+        set { formworkTemplateLibrary = newValue }
     }
 
     /// The unit every volume in the drawing is reported in: cubic yards in foot drawings and cubic metres in

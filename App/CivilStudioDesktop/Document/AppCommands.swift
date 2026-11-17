@@ -24,6 +24,7 @@ enum SheetKind: Identifiable {
     case trenchTemplate(UUID?), trenchMaterials(UUID?)
     case exportIFC, exportPoints, pointDisplay, floorFlatness
     case agentConnector
+    case hardscape(HardscapeDraft), hardscapeReport(UUID?), formwork(UUID?)
 
     var id: String {
         switch self {
@@ -81,6 +82,9 @@ enum SheetKind: Identifiable {
         case .pointDisplay: return "pointDisplay"
         case .floorFlatness: return "floorFlatness"
         case .agentConnector: return "agentConnector"
+        case .hardscape(let d): return "hardscape:\(d.id?.uuidString ?? d.perimeter?.line.uuidString ?? "")"
+        case .hardscapeReport(let id): return "hardscapeReport:\(id?.uuidString ?? "")"
+        case .formwork(let id): return "formwork:\(id?.uuidString ?? "")"
         }
     }
 }
@@ -283,12 +287,13 @@ final class AppCommands: ObservableObject {
     /// Export to IFC: the dialog that asks where the model sits and in what unit.
     func exportIFC() { sheet = .exportIFC }
 
-    /// Writes the pipe networks (all, or those named) to an IFC file; asks where when no file is given.
-    func exportIFC(options: IFCExportOptions, networkIDs: Set<UUID>?, to file: URL? = nil) {
+    /// Writes the pipe networks (all, or those named) and the hardscapes (all, those named, or none for an
+    /// empty set) to an IFC file; asks where when no file is given.
+    func exportIFC(options: IFCExportOptions, networkIDs: Set<UUID>?, hardscapeIDs: Set<UUID>? = nil, to file: URL? = nil) {
         var url = file
         if url == nil {
             let panel = NSSavePanel()
-            panel.title = "Export Pipe Networks to IFC"
+            panel.title = "Export to IFC"
             panel.allowedContentTypes = [UTType(filenameExtension: "ifc") ?? .data]
             panel.nameFieldStringValue = "\(project.name).ifc"
             guard panel.runModal() == .OK else { return }
@@ -297,9 +302,11 @@ final class AppCommands: ObservableObject {
         guard let url else { return }
         let nets = project.pipeNetworks.filter { networkIDs == nil || networkIDs!.contains($0.id) }
         do {
-            try IFCWriter.write(project: project, networkIDs: networkIDs, options: options).write(to: url, atomically: true, encoding: .utf8)
+            try IFCWriter.write(project: project, networkIDs: networkIDs, hardscapeIDs: hardscapeIDs, options: options).write(to: url, atomically: true, encoding: .utf8)
             let unit = options.fileUnit(for: project.linearUnit)
-            let msg = "Exported IFC4 to \(url.lastPathComponent): \(nets.reduce(0) { $0 + $1.runs.count }) pipe runs and \(nets.reduce(0) { $0 + $1.structures.count }) structures, \(options.position.rawValue.lowercased()), in \(unit == .meter ? "metres" : unit.abbreviation)."
+            let paved = hardscapeModels(hardscapeIDs).filter(\.isValid)
+            let courses = paved.reduce(0) { $0 + $1.layers.filter { $0.layer.thickness > 0 }.count }
+            let msg = "Exported IFC4 to \(url.lastPathComponent): \(nets.reduce(0) { $0 + $1.runs.count }) pipe runs and \(nets.reduce(0) { $0 + $1.structures.count }) structures" + (paved.isEmpty ? "" : ", \(paved.count) hardscape\(paved.count == 1 ? "" : "s") (\(courses) course\(courses == 1 ? "" : "s"))") + ", \(options.position.rawValue.lowercased()), in \(unit == .meter ? "metres" : unit.abbreviation)."
             vs.log(msg); document.engine.log(msg)
         } catch {
             vs.log("Export failed: \(error.localizedDescription)"); document.engine.log("Export failed: \(error.localizedDescription)")
@@ -1465,6 +1472,7 @@ final class AppCommands: ObservableObject {
                 p.assemblies.removeAll { $0.id == id }
                 for ci in p.corridors.indices { for bi in p.corridors[ci].baselines.indices { p.corridors[ci].baselines[bi].regions.removeAll { $0.assemblyID == id } } }
             case .corridor(let id): p.corridors.removeAll { $0.id == id }
+            case .hardscape(let id): p.hardscapes.removeAll { $0.id == id }
             case .pipeNetwork(let id): p.pipeNetworks.removeAll { $0.id == id }
             case .structure(let nid, let sid):
                 if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeStructure(sid) }

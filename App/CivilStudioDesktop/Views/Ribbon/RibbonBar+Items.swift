@@ -102,6 +102,9 @@ extension RibbonBar {
         case "sheet.createSampleLines": return !(!hasAlignment)
         case "design.sites.elevation-editor": return !({ if case .featureLine = viewState.selection { return false } else { return true } }())
         case "cmd.TRENCHTEMPLATE": return !(!hasNetwork)
+        case "cmd.HARDSCAPE": return hasFeatureLine || !document.project.hardscapes.isEmpty
+        case "cmd.HARDSCAPEREPORT": return !document.project.hardscapes.isEmpty
+        case "cmd.FORMWORK": return document.project.hardscapes.contains { $0.section.isConcrete }
         case "app.exportPoints": return !(!hasPoints)
         case "cmd.APPLYDESCKEYS": return !(!hasPoints)
         case "app.replaceSelectedPdf": return !(document.project.pdfUnderlays.isEmpty)
@@ -145,7 +148,7 @@ extension RibbonBar {
         case "reports.design.alignment-report": return !(!hasAlignment)
         case "reports.design.parcel-report": return !(!document.project.sites.contains { !$0.parcels.isEmpty })
         case "cmd.UNISOLATEOBJECTS": return !(viewState.hiddenRefs.isEmpty)
-        case "app.exportIFC": return !(document.project.pipeNetworks.isEmpty)
+        case "app.exportIFC": return !(document.project.pipeNetworks.isEmpty && document.project.hardscapes.isEmpty)
         default: return true
         }
     }

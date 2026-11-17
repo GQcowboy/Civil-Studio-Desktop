@@ -19,6 +19,8 @@ enum Selection: Hashable {
     case pipeNetwork(UUID)
     case structure(network: UUID, structure: UUID)
     case pipe(network: UUID, pipe: UUID)
+    /// A hardscape (a paved area built from superlines).
+    case hardscape(UUID)
     /// A plain AutoCAD entity (line, polyline, circle, arc, point, text, block reference).
     case entity(UUID)
     /// A block definition picked in the Toolspace.

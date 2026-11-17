@@ -39,7 +39,7 @@ final class ExportIFCCLICommand: CadCommand {
         return .prompt(Prompt(message: "Enter the IFC file path (\(options.position.rawValue.lowercased()), \(options.units.rawValue.lowercased()))", kind: .text, options: [PromptOption("P", "Position"), PromptOption("U", "Units")]))
     }
     func begin(_ ctx: CommandContext) -> CommandStep {
-        guard !ctx.project.pipeNetworks.isEmpty else { ctx.error("No pipe networks to export."); return .done }
+        guard !ctx.project.pipeNetworks.isEmpty || !ctx.project.hardscapes.isEmpty else { ctx.error("No pipe networks or hardscapes to export."); return .done }
         return pathPrompt()
     }
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {

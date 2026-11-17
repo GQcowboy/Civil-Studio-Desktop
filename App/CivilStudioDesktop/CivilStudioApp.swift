@@ -64,7 +64,7 @@ struct ImportExportMenu: View {
             .disabled(document == nil)
         Button("Export to DXF…") { document?.commands.exportDXF() }
             .disabled(document == nil)
-        Button("Export Pipe Networks to IFC…") { document?.commands.exportIFC() }
+        Button("Export to IFC…") { document?.commands.exportIFC() }
             .disabled(document == nil || (document?.project.pipeNetworks.isEmpty ?? true))
         Button("Export Points…") { document?.commands.exportPoints() }
             .disabled(document == nil || (document?.project.points.isEmpty ?? true))
@@ -105,6 +105,7 @@ struct CivilMenu: View {
         Button("Pipe Catalog…") { document?.commands.present(.pipeCatalog) }.disabled(document == nil)
         Button("Structure Catalog…") { document?.commands.present(.structureCatalog) }.disabled(document == nil)
         Button("Trench Template…") { document?.commands.run("TRENCHTEMPLATE") }.disabled(document == nil || (document?.project.pipeNetworks.isEmpty ?? true))
+        Button("Hardscape…") { document?.commands.run("HARDSCAPE") }.disabled(document == nil)
         Divider()
         Button("Zoom Extents") { document?.viewState.zoomExtentsRequested += 1 }.keyboardShortcut("e", modifiers: [.command, .shift]).disabled(document == nil)
         Picker("Model Viewports", selection: Binding(get: { document?.viewState.modelLayout ?? .plan }, set: { document?.viewState.modelLayout = $0 })) {
@@ -120,6 +121,8 @@ struct ReportsMenu: View {
     var body: some View {
         Button("Pipe Network Takeoff…") { document?.commands.present(.takeoff) }.disabled(document == nil || (document?.project.pipeNetworks.isEmpty ?? true))
         Button("Trench Materials…") { document?.commands.run("TRENCHMATERIALS") }.disabled(document == nil || (document?.project.pipeNetworks.isEmpty ?? true))
+        Button("Hardscape Quantities…") { document?.commands.run("HARDSCAPEREPORT") }.disabled(document == nil || (document?.project.hardscapes.isEmpty ?? true))
+        Button("Formwork…") { document?.commands.run("FORMWORK") }.disabled(document == nil || !(document?.project.hardscapes.contains { $0.section.isConcrete } ?? false))
         Divider()
         Button("Volumes Dashboard…") { document?.commands.present(.volumes) }.disabled(document == nil)
         Button("Compute Materials…") {

@@ -19,13 +19,15 @@ extension AgentToolbox {
     static func reportTools(host: AgentHost) -> [AgentTool] {
         [
             AgentTool(name: "create_report", title: "Make a report",
-                      description: "Makes one of the drawing's reports and returns it as text. \"volumes\": cut, fill and net between a base surface and a comparison surface. \"takeoff\": a pipe network's pipes and structures by type. \"trench\": trench excavation, bedding and backfill for a network. \"corridor\": a corridor's earthwork by station. \"parcel\": a parcel's area and courses. \"alignment\": an alignment's lines and curves with their stations. Volumes are in the drawing's volume unit (get_drawing says which; set_unit changes it). When the user wants a file, give pdf (or csv) a path, or \"auto\" to save it beside the drawing; the result says where it was saved.",
-                      inputSchema: Schema.object(["report": ["type": "string", "enum": ["volumes", "takeoff", "trench", "corridor", "parcel", "alignment"], "description": "Which report."],
+                      description: "Makes one of the drawing's reports and returns it as text. \"volumes\": cut, fill and net between a base surface and a comparison surface. \"takeoff\": a pipe network's pipes and structures by type. \"trench\": trench excavation, bedding and backfill for a network. \"corridor\": a corridor's earthwork by station. \"parcel\": a parcel's area and courses. \"alignment\": an alignment's lines and curves with their stations. Volumes are in the drawing's volume unit (get_drawing says which; set_unit changes it). When the user wants a file, give pdf (or csv) a path, or \"auto\" to save it beside the drawing; the result says where it was saved. \"hardscape\": areas and the volume, weight and cost of every course of the hardscapes (paved areas built from superlines). \"formwork\": form boards, stakes and a cut list for the concrete hardscapes, from a formwork template.",
+                      inputSchema: Schema.object(["report": ["type": "string", "enum": ["volumes", "takeoff", "trench", "corridor", "parcel", "alignment", "hardscape", "formwork"], "description": "Which report."],
                                                   "base": Schema.string("volumes: the base (existing) surface."), "comparison": Schema.string("volumes: the comparison (proposed) surface."),
                                                   "network": Schema.string("takeoff, trench: the pipe network (may be left out when there is only one; takeoff then covers every network)."),
                                                   "corridor": Schema.string("corridor: the corridor's name (may be left out when there is only one)."),
                                                   "parcel": Schema.string("parcel: the parcel's name (may be left out when there is only one)."),
                                                   "alignment": Schema.string("alignment: the alignment's name (may be left out when there is only one)."),
+                                                  "hardscape": Schema.string("hardscape, formwork: one hardscape's name (left out: all of them)."),
+                                                  "template": Schema.string("formwork: the formwork template's name (left out: the first one)."),
                                                   "pdf": Schema.string("Save the report as a PDF: a file path, or \"auto\" for beside the drawing."),
                                                   "csv": Schema.string("Save the report as CSV: a file path, or \"auto\".")], required: ["report"]),
                       readOnly: true) { a in
@@ -90,8 +92,29 @@ extension AgentToolbox {
                         one = p.alignments[0]
                     }
                     report = .alignment(name: one.name, geometry: AlignmentGeometry(alignment: one), project: p)
+                case "hardscape", "hardscapes", "hardscape quantities", "formwork":
+                    guard !p.hardscapes.isEmpty else { throw AgentToolError("The drawing has no hardscapes.") }
+                    var chosen = p.hardscapes
+                    if let name = a["hardscape"]?.string, !name.isEmpty {
+                        chosen = p.hardscapes.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+                        guard !chosen.isEmpty else { throw AgentToolError("There is no hardscape called \"\(name)\". There are: " + p.hardscapes.map(\.name).joined(separator: ", ") + ".") }
+                    }
+                    let models = chosen.map { HardscapeBuilder.build($0, project: p) }
+                    if a["report"]?.string?.lowercased() == "formwork" {
+                        let concrete = models.filter { $0.isValid && $0.hardscape.section.isConcrete }
+                        guard !concrete.isEmpty else { throw AgentToolError("None of those hardscapes is concrete, so there is nothing to form.") }
+                        var template = p.formworkTemplates[0]
+                        if let name = a["template"]?.string, !name.isEmpty {
+                            guard let t = p.formworkTemplates.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { throw AgentToolError("There is no formwork template called \"\(name)\". There are: " + p.formworkTemplates.map(\.name).joined(separator: ", ") + ".") }
+                            template = t
+                        }
+                        let takeoff = FormworkBuilder.takeoff(edges: concrete.map { FormworkBuilder.Edge(owner: $0.hardscape.name, ring: $0.ring, thickness: $0.hardscape.section.concreteThickness) }, template: template, metric: p.linearUnit.isMetric)
+                        report = .formwork(takeoff, subtitle: concrete.count <= 3 ? concrete.map(\.hardscape.name).joined(separator: ", ") : "\(concrete.count) hardscapes", project: p)
+                    } else {
+                        report = .hardscapes(models, project: p)
+                    }
                 default:
-                    throw AgentToolError("The reports are volumes, takeoff, trench, corridor, parcel and alignment.")
+                    throw AgentToolError("The reports are volumes, takeoff, trench, corridor, parcel, alignment, hardscape and formwork.")
                 }
 
                 var saved: [String] = []

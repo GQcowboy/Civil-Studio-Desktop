@@ -821,13 +821,15 @@ final class ModelSCNView: SCNView {
         case .corridor(let id): return "Corridor \(doc.corridor(id)?.name ?? "")"
         case .gradingGroup(let sid, let gid): return "Grading group \(doc.site(sid)?.gradingGroups.first { $0.id == gid }?.name ?? "")"
         case .pipeNetwork(let id): return "Pipe network \(doc.pipeNetwork(id)?.name ?? "")"
+        case .hardscape(let id): return "Hardscape \(doc.project.hardscape(id: id)?.name ?? "")"
         default: return ""
         }
     }
 
     /// Colours the selected objects blue (and restores the rest) in place.
     private func applyHighlights() {
-        guard let vs = document?.viewState else { return }
+        // A view drawn for a sheet or for an agent's picture shows objects in their own colours, not the selection's.
+        guard !isPlotting, let vs = document?.viewState else { return }
         var targets = Set(vs.selectedRefs.map(\.selection))
         if let s = vs.selection { targets.insert(s) }
         pointHighlight?.removeFromParentNode(); pointHighlight = nil
@@ -1012,6 +1014,20 @@ final class ModelSCNView: SCNView {
                 }
             }
         }
+        // Hardscapes: each course of the pavement a solid in its material's colour, as it goes to IFC.
+        for h in project.hardscapes where !project.isHidden(h.id) {
+            let m = isReference ? HardscapeBuilder.build(h, project: project) : doc.cache.hardscapeModel(for: h, project: project)
+            guard m.isValid else { continue }
+            let node = SCNNode()
+            for q in m.layers where q.layer.thickness > 0 {
+                node.addChildNode(solidNode(m.solid(of: q), color: AppCommands.pavingColor(q.layer.material), exaggeration: ex))
+            }
+            register(node, reference ?? .hardscape(h.id), .solid)
+            parent.addChildNode(node)
+            // The corners under the pavement, for measuring down to subgrade (the top is the superline's).
+            let depth = h.section.totalThickness
+            for v in m.ring { snap(Point3D(x: v.x, y: v.y, z: v.z - depth), .endpoint, "Hardscape subgrade", weight: 0.1) }
+        }
         if vs.showPipeNetworks {
             for n in project.pipeNetworks where !project.isHidden(n.id) {
                 parent.addChildNode(networkNode(n, exaggeration: ex, project: project, reference: reference, hidden: hidden))
@@ -1131,6 +1147,32 @@ final class ModelSCNView: SCNView {
             return (c0.0 + (c1.0 - c0.0) * f, c0.1 + (c1.1 - c0.1) * f, c0.2 + (c1.2 - c0.2) * f)
         }
         return stops.last!.1
+    }
+
+    /// A closed triangle mesh as a flat-shaded solid: every face has its own corners and its own normal,
+    /// so the edges between top, sides and bottom stay crisp.
+    private func solidNode(_ mesh: HardscapeBuilder.Mesh, color: NSColor, exaggeration: Double) -> SCNNode {
+        var verts: [SCNVector3] = [], normals: [SCNVector3] = [], indices: [Int32] = []
+        verts.reserveCapacity(mesh.triangles.count * 3)
+        for t in mesh.triangles {
+            let a = map(mesh.vertices[t.a], exaggeration: exaggeration), b = map(mesh.vertices[t.b], exaggeration: exaggeration), c = map(mesh.vertices[t.c], exaggeration: exaggeration)
+            let u = SIMD3<Double>(Double(b.x - a.x), Double(b.y - a.y), Double(b.z - a.z)), w = SIMD3<Double>(Double(c.x - a.x), Double(c.y - a.y), Double(c.z - a.z))
+            var n = simd_cross(u, w)
+            let len = simd_length(n)
+            guard len > 1e-12 else { continue }
+            n /= len
+            let base = Int32(verts.count)
+            verts += [a, b, c]
+            normals += [SCNVector3(n.x, n.y, n.z), SCNVector3(n.x, n.y, n.z), SCNVector3(n.x, n.y, n.z)]
+            indices += [base, base + 1, base + 2]
+        }
+        let geo = SCNGeometry(sources: [SCNGeometrySource(vertices: verts), SCNGeometrySource(normals: normals)], elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
+        let mat = SCNMaterial()
+        mat.lightingModel = .lambert
+        mat.diffuse.contents = color
+        mat.isDoubleSided = true
+        geo.materials = [mat]
+        return SCNNode(geometry: geo)
     }
 
     private func lineNode(_ pts: [Point3D], color: NSColor, exaggeration: Double, closed: Bool) -> SCNNode {

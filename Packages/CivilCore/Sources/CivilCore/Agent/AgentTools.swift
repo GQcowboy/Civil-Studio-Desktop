@@ -10,14 +10,19 @@ public protocol AgentHost: AnyObject {
     func mutate(_ action: String, _ change: (inout Project) -> Void)
     func runCommands(_ lines: [String], keepOpen: Bool) throws -> String
     func renderPlan(bounds: Bounds2D?, pixelWidth: Int) throws -> Data
+    /// A picture of the 3D model from `azimuth` (the compass direction the eye stands in, degrees clockwise
+    /// from north) and `tilt` degrees above the horizon, of everything or of a box of the drawing.
+    func renderModel(azimuth: Double, tilt: Double, bounds: Bounds2D?, elevations: ClosedRange<Double>?, pixelWidth: Int) throws -> Data
     func undo() throws -> String
-    /// The surfaces a volume report can compare: the drawing's, and in the app the ones corridors and gradings make.
+    /// The surfaces a tool can read or compare: the drawing's, the ones hardscapes list, and in the app the
+    /// ones corridors and gradings make.
     var reportSurfaces: [TinSurface] { get }
 }
 
 public extension AgentHost {
     var isAvailable: Bool { true }
-    var reportSurfaces: [TinSurface] { project.surfaces }
+    var reportSurfaces: [TinSurface] { project.surfaces + project.hardscapeSurfaces }
+    func renderModel(azimuth: Double, tilt: Double, bounds: Bounds2D?, elevations: ClosedRange<Double>?, pixelWidth: Int) throws -> Data { throw AgentToolError("A picture of the 3D model needs the drawing open in Civil Studio Desktop; this connector is working on a file.") }
     func runCommands(_ lines: [String], keepOpen: Bool) throws -> String { throw AgentToolError("The command line needs the drawing open in Civil Studio Desktop; this connector is working on a file.") }
     func renderPlan(bounds: Bounds2D?, pixelWidth: Int) throws -> Data { throw AgentToolError("A picture of the plan needs the drawing open in Civil Studio Desktop; this connector is working on a file.") }
     func undo() throws -> String { throw AgentToolError("Undo needs the drawing open in Civil Studio Desktop; this connector is working on a file.") }
@@ -44,7 +49,7 @@ public enum AgentToolbox {
     public static let version = "0.1.0"
 
     public static let instructions = """
-    Civil Studio Desktop is a civil design program (surfaces, pipe networks, alignments, plain CAD). These tools work on the drawing that is open in it; every change is one undo step the user can see.
+    Civil Studio Desktop is a civil design program (surfaces, pipe networks, hardscapes, alignments, plain CAD). These tools work on the drawing that is open in it; every change is one undo step the user can see.
 
     Coordinates: x is the easting and y the northing, in the drawing's unit (get_drawing says which); z is the elevation. Angles are degrees counter-clockwise from east.
 
@@ -55,12 +60,18 @@ public enum AgentToolbox {
     4. Build from what the sheet says, not from what it looks like: add_points for spot elevations; for contours, pdf_crossings along a cut from one labelled contour to the next gives the unlabelled ones between them their elevations, and import_pdf_linework brings the lines in at their elevations; then create_surface. create_pipe_network, add_structures and add_pipes follow the structure table and pipe labels.
     5. Check your work: get_surface and sample_surface against spot elevations, get_pipe_network (it lists pipes that run uphill or sit too shallow), and render_plan to look at the result over the sheet.
 
+    Pavement (walks, slabs, drives, pads, patios) is a hardscape:
+    1. Its edge is a closed breakline at finish grade, and any ridge, valley or crown inside it is another breakline (a grade break). Take the elevations from the plan's spot grades; where there are none, sample_surface gives the ground. create_hardscape takes the vertices directly, or the names of breaklines made with add_breaklines.
+    2. Say what it is made of: a pavement section by name (list_catalog lists them), courses from the top down, or one material and a thickness. Thicknesses are in inches in foot drawings and millimetres in metric ones.
+    3. Check it with get_hardscape (areas, slope range, each course's volume, warnings) and look at it with render_plan or render_3d. With finish_surface or subgrade_surface it is also a surface: create_report "volumes" compares it with the ground.
+    4. create_report "hardscape" gives quantities; "formwork" gives the form boards, stakes and a cut list for the concrete ones, from a formwork template (save_formwork_template makes or changes one). export_ifc writes pipes and hardscapes to an IFC file.
+
     Say plainly what you could not read or had to assume. The result is a draft for an engineer to check.
     """
 
     /// Every tool, working on `host`.
     public static func tools(host: AgentHost) -> [AgentTool] {
-        var list = drawingTools(host: host) + pipeTools(host: host) + reportTools(host: host)
+        var list = drawingTools(host: host) + pipeTools(host: host) + siteworkTools(host: host) + reportTools(host: host)
         #if canImport(PDFKit)
         list += pdfTools(host: host)
         #endif
@@ -118,13 +129,16 @@ public enum AgentToolbox {
         return v?.array?.compactMap(\.string) ?? []
     }
 
-    static func surface(named name: String?, in p: Project) throws -> TinSurface {
+    /// A surface by name: one of the drawing's, or one a hardscape (in the app also a corridor or a grading) makes.
+    static func surface(named name: String?, in p: Project, among all: [TinSurface]? = nil) throws -> TinSurface {
+        let surfaces = all ?? p.surfaces
         guard let name, !name.isEmpty else {
             if p.surfaces.count == 1 { return p.surfaces[0] }
-            throw AgentToolError(p.surfaces.isEmpty ? "The drawing has no surface." : "Say which surface: " + p.surfaces.map(\.name).joined(separator: ", ") + ".")
+            if surfaces.count == 1 { return surfaces[0] }
+            throw AgentToolError(surfaces.isEmpty ? "The drawing has no surface." : "Say which surface: " + surfaces.map(\.name).joined(separator: ", ") + ".")
         }
-        guard let s = p.surfaces.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
-            throw AgentToolError("There is no surface called \"\(name)\". " + (p.surfaces.isEmpty ? "The drawing has none." : "There are: " + p.surfaces.map(\.name).joined(separator: ", ") + "."))
+        guard let s = surfaces.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+            throw AgentToolError("There is no surface called \"\(name)\". " + (surfaces.isEmpty ? "The drawing has none." : "There are: " + surfaces.map(\.name).joined(separator: ", ") + "."))
         }
         return s
     }
@@ -140,7 +154,7 @@ public enum AgentToolbox {
     static func drawingTools(host: AgentHost) -> [AgentTool] {
         [
             AgentTool(name: "get_drawing", title: "Describe the drawing",
-                      description: "What the open drawing holds: its unit, extents, points and point groups, surfaces, pipe networks, alignments, layers with objects on them, placed PDF sheets, and anything hidden (hidden objects stay in the drawing but are not drawn; run_command with OBJECTOFF or OBJECTON and a name hides or shows one). Start here.",
+                      description: "What the open drawing holds: its unit, extents, points and point groups, surfaces (and the ones hardscapes, corridors and gradings make), pipe networks, hardscapes, breaklines, alignments, layers with objects on them, placed PDF sheets, and anything hidden (hidden objects stay in the drawing but are not drawn; run_command with OBJECTOFF or OBJECTON and a name hides or shows one). Start here.",
                       inputSchema: Schema.object([:]), readOnly: true) { _ in
                 let p = host.project
                 var layerCounts: [String: Int] = [:]
@@ -155,8 +169,10 @@ public enum AgentToolbox {
                     "point_groups": .array(p.pointGroups.map { ["name": .string($0.name), "points": .number(Double($0.members(in: p.points).count))] }),
                     "surfaces": .array(p.surfaces.map(surfaceSummary)),
                     "pipe_networks": .array(p.pipeNetworks.map { ["name": .string($0.name), "pipes": .number(Double($0.runs.count)), "structures": .number(Double($0.structures.count))] }),
+                    "hardscapes": .array(p.hardscapes.map { ["name": .string($0.name), "section": .string($0.section.name), "material": .string($0.section.surface?.material.label ?? "")] }),
+                    "derived_surfaces": .array(host.reportSurfaces.filter { s in !p.surfaces.contains { $0.id == s.id } }.map(surfaceSummary)),
                     "alignments": .array(p.alignments.map { .string($0.name) }),
-                    "breaklines": .array(p.sites.flatMap(\.featureLines).map { .string($0.name) }),
+                    "breaklines": .array(p.sites.flatMap(\.featureLines).map { ["name": .string($0.name), "closed": .bool($0.closed), "vertices": .number(Double($0.points.count))] }),
                     "layers": .array(layerCounts.sorted { $0.key < $1.key }.map { ["name": .string($0.key), "objects": .number(Double($0.value))] }),
                     "pdf_sheets": .array(p.pdfUnderlays.map { u in
                         ["name": .string(u.name), "path": .string(u.fileURL(hostURL: host.drawingURL)?.path ?? u.path), "page": .number(Double(u.pageIndex + 1)),
@@ -265,7 +281,7 @@ public enum AgentToolbox {
             },
 
             AgentTool(name: "add_breaklines", title: "Add breaklines",
-                      description: "Adds 3D lines whose elevation changes along them (a curb, a swale flow line, a pad edge, a wall top). create_surface can force triangle edges along them.",
+                      description: "Adds 3D lines whose elevation changes along them (a curb, a swale flow line, a pad edge, a wall top); the app calls them superlines. create_surface can force triangle edges along them, and create_hardscape builds pavement from them: a closed one as the edge at finish grade, others as grade breaks.",
                       inputSchema: Schema.object(["lines": Schema.array(Schema.object(["name": Schema.string("A name (one is made up if left out)."), "vertices": Schema.points("[[x, y, z], …] in order."),
                                                                                        "closed": Schema.bool("Join the last vertex to the first.")], required: ["vertices"]), "The breaklines.")], required: ["lines"]),
                       readOnly: false) { a in
@@ -343,7 +359,7 @@ public enum AgentToolbox {
             AgentTool(name: "get_surface", title: "Describe a surface",
                       description: "A surface's size, extents, lowest and highest elevation, and what it was built from.",
                       inputSchema: Schema.object(["surface": Schema.string("The surface's name (may be left out when there is only one).")]), readOnly: true) { a in
-                let s = try surface(named: a["surface"]?.string, in: host.project)
+                let s = try surface(named: a["surface"]?.string, in: host.project, among: host.reportSurfaces)
                 var o = surfaceSummary(s).object ?? [:]
                 o["description"] = .string(s.description)
                 o["contour_interval"] = [.number(s.minorContourInterval), .number(s.majorContourInterval)]
@@ -354,7 +370,7 @@ public enum AgentToolbox {
                       description: "The surface's elevation at each [x, y] (null where the point is off the surface). Use it to check a surface against spot elevations, or to find the ground at a structure.",
                       inputSchema: Schema.object(["surface": Schema.string("The surface's name (may be left out when there is only one)."), "points": Schema.points("[[x, y], …]")], required: ["points"]),
                       readOnly: true) { a in
-                let s = try surface(named: a["surface"]?.string, in: host.project)
+                let s = try surface(named: a["surface"]?.string, in: host.project, among: host.reportSurfaces)
                 let query = SurfaceQuery(surface: s)
                 let places = (a["points"]?.array ?? []).compactMap { point2($0) }
                 guard !places.isEmpty else { throw AgentToolError("Give the [x, y] places to read.") }
@@ -362,15 +378,16 @@ public enum AgentToolbox {
             },
 
             AgentTool(name: "delete_objects", title: "Delete objects",
-                      description: "Removes things by name to correct a mistake: points by number, point groups, surfaces, pipe networks, breaklines, or every object on a layer. Prefer undo for the last step.",
+                      description: "Removes things by name to correct a mistake: points by number, point groups, surfaces, pipe networks, hardscapes (their breaklines stay), breaklines, or every object on a layer. Prefer undo for the last step.",
                       inputSchema: Schema.object(["points": Schema.array(["type": "integer"], "Point numbers."), "point_groups": Schema.strings("Point group names (their points stay)."),
                                                   "surfaces": Schema.strings("Surface names."), "pipe_networks": Schema.strings("Pipe network names."),
+                                                  "hardscapes": Schema.strings("Hardscape names."),
                                                   "breaklines": Schema.strings("Breakline names."), "layers": Schema.strings("Layers to empty (the layer stays).")]),
                       readOnly: false) { a in
                 func lower(_ key: String) -> Set<String> { Set(names(a[key]).map { $0.lowercased() }) }
                 let numbers = Set((a["points"]?.array ?? []).compactMap(\.int))
-                let groups = lower("point_groups"), surfaces = lower("surfaces"), networks = lower("pipe_networks"), lines = lower("breaklines"), layers = lower("layers")
-                guard !numbers.isEmpty || !groups.isEmpty || !surfaces.isEmpty || !networks.isEmpty || !lines.isEmpty || !layers.isEmpty else { throw AgentToolError("Say what to delete.") }
+                let groups = lower("point_groups"), surfaces = lower("surfaces"), networks = lower("pipe_networks"), lines = lower("breaklines"), layers = lower("layers"), paved = lower("hardscapes")
+                guard !numbers.isEmpty || !groups.isEmpty || !surfaces.isEmpty || !networks.isEmpty || !lines.isEmpty || !layers.isEmpty || !paved.isEmpty else { throw AgentToolError("Say what to delete.") }
                 var removed: [String] = []
                 host.mutate("Agent: Delete") { p in
                     func drop<T>(_ list: inout [T], _ what: String, _ matches: (T) -> Bool) {
@@ -382,6 +399,7 @@ public enum AgentToolbox {
                     drop(&p.pointGroups, "point groups") { groups.contains($0.name.lowercased()) }
                     drop(&p.surfaces, "surfaces") { surfaces.contains($0.name.lowercased()) }
                     drop(&p.pipeNetworks, "pipe networks") { networks.contains($0.name.lowercased()) }
+                    drop(&p.hardscapes, "hardscapes") { paved.contains($0.name.lowercased()) }
                     drop(&p.entities, "objects on layers") { layers.contains($0.layer.lowercased()) }
                     for i in p.sites.indices { drop(&p.sites[i].featureLines, "breaklines") { lines.contains($0.name.lowercased()) } }
                 }
@@ -412,6 +430,23 @@ public enum AgentToolbox {
                 let png = try host.renderPlan(bounds: area, pixelWidth: width)
                 let shown = area ?? host.project.bounds
                 return AgentToolResult("Plan view" + (shown.map { String(format: " of x %.2f to %.2f, y %.2f to %.2f", $0.minX, $0.maxX, $0.minY, $0.maxY) } ?? "") + ", north up.", images: [(png, "image/png")])
+            },
+
+            AgentTool(name: "render_3d", title: "Look at the 3D model",
+                      description: "A picture of the 3D model as the app's 3D view draws it: surfaces, pipes and structures as solids, hardscapes course by course in their materials' colours, linework and points. from is the compass direction the eye stands in, degrees clockwise from north (135 looks from the south-east toward the north-west); tilt is how far above the horizon it is, in degrees (90 looks straight down). Give extents to look at part of the drawing (with elevations when what matters sits high or low, such as pipes under the ground); the whole model otherwise.",
+                      inputSchema: Schema.object(["from": Schema.number("Where the eye stands, degrees clockwise from north (default 135, the south-east)."),
+                                                  "tilt": Schema.number("Degrees above the horizon, 5 to 89 (default 30)."),
+                                                  "extents": Schema.numbers("[min x, min y, max x, max y] to frame."),
+                                                  "elevations": Schema.numbers("[lowest, highest] elevation of what to frame within extents."),
+                                                  "width": Schema.integer("Picture width in pixels (default 1400, at most 2000).")]),
+                      readOnly: true) { a in
+                var area: Bounds2D?
+                if let e = a["extents"]?.numbers, e.count >= 4 { area = Bounds2D(minX: min(e[0], e[2]), minY: min(e[1], e[3]), maxX: max(e[0], e[2]), maxY: max(e[1], e[3])) }
+                var heights: ClosedRange<Double>?
+                if let z = a["elevations"]?.numbers, z.count >= 2 { heights = min(z[0], z[1])...max(z[0], z[1]) }
+                let azimuth = a["from"]?.double ?? 135, tilt = max(5, min(89, a["tilt"]?.double ?? 30))
+                let png = try host.renderModel(azimuth: azimuth, tilt: tilt, bounds: area, elevations: heights, pixelWidth: max(400, min(2000, a["width"]?.int ?? 1400)))
+                return AgentToolResult(String(format: "3D model seen from azimuth %.0f°, %.0f° above the horizon", azimuth, tilt) + (area.map { String(format: ", framing x %.2f to %.2f, y %.2f to %.2f", $0.minX, $0.maxX, $0.minY, $0.maxY) } ?? "") + ".", images: [(png, "image/png")])
             },
 
             AgentTool(name: "undo", title: "Undo",

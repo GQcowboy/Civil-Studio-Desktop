@@ -25,6 +25,7 @@ struct ToolspaceView: View {
     @State private var surfacesOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"] != nil
     @State private var networksOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"] != nil
     @State private var pointGroupsOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"] != nil
+    @State private var hardscapesOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"] != nil
 
     /// A row with the eye that switches its object off and on (kept in the drawing, not drawn or picked).
     private func eyeRow<L: View>(_ id: UUID, _ what: String, @ViewBuilder label: () -> L) -> some View {
@@ -152,6 +153,23 @@ struct ToolspaceView: View {
                     if p.pipeNetworks.isEmpty { Text("No pipe networks").foregroundStyle(.secondary).font(.caption) }
                     ForEach(p.pipeNetworks) { n in networkNode(n) }
                 } label: { eyeHeading("Pipe Networks", systemImage: "pipe.and.drop", ids: p.pipeNetworks.map(\.id), what: "pipe network") }
+
+                DisclosureGroup(isExpanded: $hardscapesOpen) {
+                    if p.hardscapes.isEmpty { Text("No hardscapes").foregroundStyle(.secondary).font(.caption) }
+                    ForEach(p.hardscapes) { h in
+                        eyeRow(h.id, "Hardscape \(h.name)") {
+                            Label { Text(h.name) + Text("  \(h.section.surface?.material.label ?? "")").foregroundColor(.secondary).font(.caption) } icon: { Image(systemName: "square.stack.3d.up") }
+                        }
+                        .tag(Selection.hardscape(h.id))
+                        .contextMenu {
+                            Button("Edit…") { commands.present(.hardscape(HardscapeDraft(id: h.id))) }
+                            Button(p.isOff(h.id) ? "Show" : "Hide") { commands.setHidden([h.id], !p.isOff(h.id), what: "Hardscape \(h.name)") }
+                            Button("Quantities…") { commands.present(.hardscapeReport(h.id)) }
+                            if h.section.isConcrete { Button("Formwork…") { commands.present(.formwork(h.id)) } }
+                            Button("Delete", role: .destructive) { commands.deleteHardscape(h.id) }
+                        }
+                    }
+                } label: { eyeHeading("Hardscapes", systemImage: "square.stack.3d.up", ids: p.hardscapes.map(\.id), what: "hardscape") }
 
                 placeholder("Pressure Networks", "Pressure networks")
 

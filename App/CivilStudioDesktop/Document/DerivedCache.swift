@@ -18,6 +18,7 @@ final class DerivedCache {
     private var alignments: [UUID: (Int, AlignmentGeometry)] = [:]
     private var corridors: [UUID: (Int, CorridorModel)] = [:]
     private var gradings: [UUID: (Int, GradingGroupModel)] = [:]
+    private var hardscapes: [UUID: (Int, HardscapeBuilder.Model)] = [:]
     private var inserts: [UUID: (Int, [DrawingEntity], Bounds2D?)] = [:]
 
     private func fingerprint(_ s: TinSurface) -> Int {
@@ -121,7 +122,21 @@ final class DerivedCache {
         return m
     }
 
-    /// Corridor and grading surfaces, which Civil 3D lists under Surfaces.
+    // MARK: Hardscapes
+
+    /// A hardscape worked out from its superlines as they are now.
+    func hardscapeModel(for h: Hardscape, project: Project) -> HardscapeBuilder.Model {
+        var hasher = Hasher()
+        hasher.combine(h)
+        for r in [h.perimeter] + h.gradeBreaks { if let fl = project.site(id: r.site)?.featureLine(id: r.line) { hasher.combine(fl) } else { hasher.combine(r) } }
+        let fp = hasher.finalize()
+        if let (f, m) = hardscapes[h.id], f == fp { return m }
+        let m = HardscapeBuilder.build(h, project: project)
+        hardscapes[h.id] = (fp, m)
+        return m
+    }
+
+    /// Corridor, grading and hardscape surfaces, which Civil 3D lists under Surfaces.
     func derivedSurfaces(project: Project) -> [TinSurface] {
         var out: [TinSurface] = []
         for c in project.corridors {
@@ -134,9 +149,15 @@ final class DerivedCache {
                 if let s = gradingModel(for: g, site: site, project: project).surface { out.append(s) }
             }
         }
+        for h in project.hardscapes where h.finishSurface || h.subgradeSurface {
+            let m = hardscapeModel(for: h, project: project)
+            guard m.isValid else { continue }
+            if h.finishSurface { out.append(m.finishSurface(unit: project.linearUnit)) }
+            if h.subgradeSurface { out.append(m.subgradeSurface(unit: project.linearUnit)) }
+        }
         return out
     }
 
     func invalidate(surface id: UUID) { surfaces[id] = nil }
-    func invalidateAll() { surfaces = [:]; alignments = [:]; corridors = [:]; gradings = [:] }
+    func invalidateAll() { surfaces = [:]; alignments = [:]; corridors = [:]; gradings = [:]; hardscapes = [:] }
 }

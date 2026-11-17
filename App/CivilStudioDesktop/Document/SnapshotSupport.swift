@@ -438,6 +438,26 @@ enum SnapshotSupport {
                         if sources.isEmpty { document.engine.log("script: @stakeout needs a selection") } else { document.commands.createStakeout(sources: sources, options: o, surfaceID: nil) }
                         continue
                     }
+                    if line.hasPrefix("@hardscape") {
+                        // @hardscape [n][,finish][,subgrade]: builds a hardscape on the first closed superline that
+                        // has none yet, with the open superlines that reach into it as grade breaks and the n-th
+                        // pavement section of the drawing's list (1 = the first), listing the surfaces named.
+                        let parts = line.dropFirst("@hardscape".count).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+                        let lines = document.commands.superlines()
+                        let used = Set(document.project.hardscapes.map(\.perimeter))
+                        if let edge = lines.first(where: { $0.line.closed && !used.contains($0.ref) }), let box = edge.line.bounds {
+                            let breaks = lines.filter { l in
+                                guard !l.line.closed, let b = l.line.bounds else { return false }
+                                return b.minX <= box.maxX && b.maxX >= box.minX && b.minY <= box.maxY && b.maxY >= box.minY
+                            }.map(\.ref)
+                            let sections = document.project.pavementSections
+                            let n = parts.compactMap { Int($0) }.first ?? 1
+                            let section = sections[max(0, min(sections.count - 1, n - 1))]
+                            document.commands.saveHardscape(Hardscape(name: document.commands.nextHardscapeName(), perimeter: edge.ref, gradeBreaks: breaks, section: section,
+                                                                    finishSurface: parts.contains("finish"), subgradeSurface: parts.contains("subgrade")))
+                        } else { document.engine.log("script: @hardscape needs a closed superline without a hardscape") }
+                        continue
+                    }
                     if line.hasPrefix("@trench") {
                         // @trench [interval]: saves the stock template (with that section interval) on the first network and builds its surfaces.
                         if let n = document.project.pipeNetworks.first {
@@ -587,12 +607,19 @@ enum SnapshotSupport {
                         }
                         continue
                     }
+                    if line == "@deselect" {
+                        // Nothing selected, as after Escape.
+                        document.viewState.selectedRefs = []; document.viewState.selection = nil
+                        continue
+                    }
                     if line.hasPrefix("@select ") {
                         if line.hasSuffix(" xref"), let x = document.project.xrefs.first { document.viewState.selectedRefs = [.xref(x.id)]; continue }
                         if line.hasSuffix(" pdf"), let u = document.project.pdfUnderlays.first { document.viewState.selectedRefs = [.pdf(u.id)]; continue }
                         if line.hasSuffix(" pointcloud"), let c = document.project.pointClouds.first { document.viewState.selectedRefs = [.pointCloud(c.id)]; continue }
                         // "@select alignment" picks the first alignment as the Toolspace does, so the profile view shows it.
                         if line.hasSuffix(" alignment"), let a = document.project.alignments.first { document.viewState.selection = .alignment(a.id); continue }
+                        // "@select hardscape" picks the first hardscape as the Prospector does.
+                        if line.hasSuffix(" hardscape"), let h = document.project.hardscapes.first { document.viewState.selectedRefs = []; document.viewState.selection = .hardscape(h.id); continue }
                         // "@select last" picks the entity drawn last, for the commands that convert a selection.
                         if line.hasSuffix(" last") { document.viewState.selectedRefs = document.project.entities.last.map { [.drawing($0.id)] } ?? []; continue }
                         document.viewState.selectedRefs = CommandSupport.refs(in: Bounds2D(minX: -1e12, minY: -1e12, maxX: 1e12, maxY: 1e12), crossing: true, document)
@@ -677,6 +704,11 @@ enum SnapshotSupport {
                 if refs.isEmpty, let sel = document.viewState.selection, let r = EntityRef(sel) { refs = [r] }
                 document.commands.present(.stakeout(refs))
             case "stakeoutReport": document.commands.present(.stakeoutReport)
+            case "hardscape":
+                if let h = p.hardscapes.first { document.commands.present(.hardscape(HardscapeDraft(id: h.id))) }
+                else if let edge = document.commands.superlines().first(where: { $0.line.closed }) { document.commands.present(.hardscape(HardscapeDraft(id: nil, perimeter: edge.ref))) }
+            case "hardscapeReport": document.commands.present(.hardscapeReport(nil))
+            case "formwork": document.commands.present(.formwork(nil))
             case "trenchTemplate": document.commands.present(.trenchTemplate(p.pipeNetworks.first?.id))
             case "trenchMaterials": document.commands.present(.trenchMaterials(p.pipeNetworks.first?.id))
             case "exportIFC": document.commands.present(.exportIFC)

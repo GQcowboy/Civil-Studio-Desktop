@@ -279,6 +279,8 @@ struct ExportIFCSheet: View {
     @State private var units = IFCExportOptions.Units.drawing
     /// "" = every network.
     @State private var network = ""
+    /// Hardscapes go out too, each course a solid.
+    @State private var hardscapes = true
 
     private var p: Project { document.project }
     private var networkIDs: Set<UUID>? { p.pipeNetworks.first { $0.id.uuidString == network }.map { [$0.id] } }
@@ -289,17 +291,21 @@ struct ExportIFCSheet: View {
     var body: some View {
         let nets = p.pipeNetworks.filter { networkIDs == nil || networkIDs!.contains($0.id) }
         let runs = nets.reduce(0) { $0 + $1.runs.count }, structures = nets.reduce(0) { $0 + $1.structures.count }
-        SheetFrame(title: "Export Pipe Networks to IFC", primary: "Export…", canSubmit: runs + structures > 0, onSubmit: {
+        let paved = hardscapes ? p.hardscapes.count : 0
+        SheetFrame(title: "Export to IFC", primary: "Export…", canSubmit: runs + structures + paved > 0, onSubmit: {
             if ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT"] == nil {
                 UserDefaults.standard.set(position.rawValue, forKey: ExportIFCSheet.positionKey)
                 UserDefaults.standard.set(units.rawValue, forKey: ExportIFCSheet.unitsKey)
             }
-            commands.exportIFC(options: options, networkIDs: networkIDs)
+            commands.exportIFC(options: options, networkIDs: networkIDs, hardscapeIDs: hardscapes ? nil : [])
         }) {
             Form {
                 Picker("Networks", selection: $network) {
                     Text("All pipe networks (\(p.pipeNetworks.count))").tag("")
                     ForEach(p.pipeNetworks) { Text($0.name).tag($0.id.uuidString) }
+                }
+                if !p.hardscapes.isEmpty {
+                    Toggle("Hardscapes (\(p.hardscapes.count)), each course of the pavement a solid", isOn: $hardscapes)
                 }
                 Picker("Position", selection: $position) {
                     ForEach(IFCExportOptions.Position.allCases) { Text($0.rawValue).tag($0) }
@@ -315,7 +321,7 @@ struct ExportIFCSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(explanation).fixedSize(horizontal: false, vertical: true)
                 Text(landing(nets)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                Text("\(runs) pipe run\(runs == 1 ? "" : "s") and \(structures) structure\(structures == 1 ? "" : "s"), IFC4.").foregroundStyle(.secondary)
+                Text("\(runs) pipe run\(runs == 1 ? "" : "s") and \(structures) structure\(structures == 1 ? "" : "s")" + (paved > 0 ? ", \(paved) hardscape\(paved == 1 ? "" : "s") as IfcSlab pavings" : "") + ", IFC4.").foregroundStyle(.secondary)
             }
             .font(.caption)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -341,8 +347,8 @@ struct ExportIFCSheet: View {
 
     /// Where the lower-left corner of the networks ends up in the file.
     private func landing(_ nets: [PipeNetwork]) -> String {
-        guard !nets.isEmpty else { return "" }
-        let o = IFCWriter.localOrigin(project: p, networkIDs: networkIDs)
+        guard !nets.isEmpty || (hardscapes && !p.hardscapes.isEmpty) else { return "" }
+        let o = IFCWriter.localOrigin(project: p, networkIDs: networkIDs, hardscapeIDs: hardscapes ? nil : [])
         let unit = options.fileUnit(for: p.linearUnit)
         let k = p.linearUnit.metersPerUnit / unit.metersPerUnit
         let real = String(format: "E %.3f, N %.3f %@", o.x * k, o.y * k, unit.abbreviation)

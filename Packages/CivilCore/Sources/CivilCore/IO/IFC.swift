@@ -1,6 +1,7 @@
 import Foundation
 
-// IFC4 (STEP physical file) interchange for pipe networks: pipe runs go out as
+// IFC4 (STEP physical file) interchange. Hardscapes go out as IfcSlab pavings, one per course of the
+// pavement section, each a triangulated solid. For pipe networks: pipe runs go out as
 // IfcPipeSegment extrusions with their catalog size and come back from any
 // IFC that carries pipes (IfcPipeSegment / IfcPipeFitting with extruded or
 // swept-disk solids) and chambers (IfcDistributionChamberElement), building
@@ -66,13 +67,17 @@ public struct IFCExportOptions: Hashable, Sendable {
 public enum IFCWriter {
     /// The corner the file's local coordinates are measured from: the lower
     /// left of the networks written (drawing units).
-    public static func localOrigin(project p: Project, networkIDs: Set<UUID>? = nil) -> Point2D {
+    public static func localOrigin(project p: Project, networkIDs: Set<UUID>? = nil, hardscapeIDs: Set<UUID>? = nil) -> Point2D {
         var b: Bounds2D? = nil
         for n in p.pipeNetworks where networkIDs == nil || networkIDs!.contains(n.id) { b = Bounds2D.union(b, n.bounds) }
+        for h in p.hardscapes where hardscapeIDs == nil || hardscapeIDs!.contains(h.id) {
+            if let fl = p.site(id: h.perimeter.site)?.featureLine(id: h.perimeter.line) { b = Bounds2D.union(b, fl.bounds) }
+        }
         return b.map { Point2D(x: $0.minX, y: $0.minY) } ?? .zero
     }
 
-    public static func write(project p: Project, networkIDs: Set<UUID>? = nil, options: IFCExportOptions = IFCExportOptions()) -> String {
+    /// Writes the pipe networks and the hardscapes named (nil = all of them, an empty set = none).
+    public static func write(project p: Project, networkIDs: Set<UUID>? = nil, hardscapeIDs: Set<UUID>? = nil, options: IFCExportOptions = IFCExportOptions()) -> String {
         let fileUnit = options.fileUnit(for: p.linearUnit)
         // Drawing units to file units.
         let k = p.linearUnit.metersPerUnit / fileUnit.metersPerUnit
@@ -98,7 +103,7 @@ public enum IFCWriter {
         // single-precision viewers). Where that corner really is goes in the
         // site's placement (every viewer applies it), in IfcMapConversion
         // (georeferencing software applies it), or nowhere.
-        let origin = localOrigin(project: p, networkIDs: networkIDs)
+        let origin = localOrigin(project: p, networkIDs: networkIDs, hardscapeIDs: hardscapeIDs)
 
         let stamp = ISO8601DateFormatter().string(from: Date())
         let header = """
@@ -275,6 +280,39 @@ public enum IFCWriter {
                     ("Inverts", label(n.portAssignments(at: s.id, catalog: p.structureCatalog).ports.map { pa in "\(pa.port.name) \(pa.port.role.rawValue) \(f(pa.port.angle))° inv \(f(pa.invert * k))" }.joined(separator: "; "))),
                     ("Connections", label(n.connections(at: s.id).map { c in "\(n.run(id: c.runID)?.name ?? "?") \(c.role.rawValue) inv \(f(c.invert * k)) at \(f(c.entranceAngle))°" }.joined(separator: "; "))),
                 ])
+            }
+        }
+        // Hardscapes: each course of the pavement section is a slab, a closed triangulated solid between
+        // its top and bottom with vertical sides along the perimeter.
+        for h in p.hardscapes where hardscapeIDs == nil || hardscapeIDs!.contains(h.id) {
+            let m = HardscapeBuilder.build(h, project: p)
+            guard m.isValid else { continue }
+            for (li, q) in m.layers.enumerated() where q.layer.thickness > 0 {
+                let mesh = m.solid(of: q)
+                let coords = add("IFCCARTESIANPOINTLIST3D((" + mesh.vertices.map { "(\(f(($0.x - origin.x) * k)),\(f(($0.y - origin.y) * k)),\(f($0.z * k)))" }.joined(separator: ",") + "))")
+                let faces = add("IFCTRIANGULATEDFACESET(#\(coords),$,.T.,(" + mesh.triangles.map { "(\($0.a + 1),\($0.b + 1),\($0.c + 1))" }.joined(separator: ",") + "),$)")
+                let rep = add("IFCSHAPEREPRESENTATION(#\(body),'Body','Tessellation',(#\(faces)))")
+                let shape = add("IFCPRODUCTDEFINITIONSHAPE($,$,(#\(rep)))")
+                let local = add("IFCLOCALPLACEMENT(#\(sitePlacement),#\(add("IFCAXIS2PLACEMENT3D(#\(pt(0, 0, 0)),$,$)")))")
+                // The surface course is the paving; the courses under it are slabs of their own kind.
+                let kind = li == 0 ? ".PAVING." : ".USERDEFINED."
+                let objectType = li == 0 ? h.section.name : q.layer.name.uppercased() + " COURSE"
+                let e = add("IFCSLAB('\(IFC.guid())',$,\(str("\(h.name) - \(q.layer.name)")),\(str(q.layer.label)),\(str(objectType)),#\(local),#\(shape),$,\(kind))")
+                elements.append(e)
+                byMaterial[q.layer.label, default: []].append(e)
+                pset("Pset_CivilStudioHardscape", e, [
+                    ("Hardscape", label(h.name)), ("Section", label(h.section.name)), ("Course", label(q.layer.name)), ("Material", label(q.layer.material.label)), ("Spec", label(q.layer.spec)),
+                    ("Thickness", length(q.layer.thickness * k)), ("DepthBelowFinish", length(q.top * k)),
+                    ("PlanArea", "IFCAREAMEASURE(\(f(m.planArea * k * k)))"), ("Volume", "IFCVOLUMEMEASURE(\(f(q.volume * k * k * k)))"),
+                ])
+                let quantities = [
+                    add("IFCQUANTITYLENGTH('Depth',$,$,\(f(q.layer.thickness * k)),$)"),
+                    add("IFCQUANTITYLENGTH('Perimeter',$,$,\(f(m.perimeter * k)),$)"),
+                    add("IFCQUANTITYAREA('GrossArea',$,$,\(f(m.planArea * k * k)),$)"),
+                    add("IFCQUANTITYVOLUME('GrossVolume',$,$,\(f(q.volume * k * k * k)),$)"),
+                ]
+                let qto = add("IFCELEMENTQUANTITY('\(IFC.guid())',$,'Qto_SlabBaseQuantities',$,$,(\(quantities.map { "#\($0)" }.joined(separator: ","))))")
+                add("IFCRELDEFINESBYPROPERTIES('\(IFC.guid())',$,$,$,(#\(e)),#\(qto))")
             }
         }
         if !elements.isEmpty {

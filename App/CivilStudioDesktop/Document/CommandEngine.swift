@@ -412,6 +412,7 @@ final class CommandEngine: ObservableObject {
         DistCommand.self, AreaCommand.self, IDCommand.self, ListCommand.self, MeasureGeomCommand.self,
         DrawOrderCommand.self, BringToFrontCommand.self, SendToBackCommand.self, HideObjectsCommand.self, IsolateObjectsCommand.self, UnisolateObjectsCommand.self, QuickProfileCommand.self, PointCloudFilterCommand.self, PointCloudClassifyRegionCommand.self,
         StakeoutCommand.self, StakeoutReportCommand.self, TrenchTemplateCommand.self, TrenchMaterialsCommand.self,
+        HardscapeCommand.self, HardscapeReportCommand.self, FormworkCommand.self,
         LayerCommand.self, LayerCLICommand.self, LayOnCommand.self, LayThwCommand.self, LayUnisoCommand.self, LayMcurCommand.self, LayOffCommand.self, LayIsoCommand.self, LayFrzCommand.self, LayLckCommand.self, LayUlkCommand.self, LayCurCommand.self, LayMchCommand.self, LayDelCommand.self,
         ZoomCommand.self, PanCommand.self, RegenCommand.self, UndoCommand.self, RedoCommand.self, SelectCommand.self, PropertiesCommand.self, OsnapCommand.self, OrthoCommand.self, HelpCommand.self, QuickElevationEditCommand.self, ElevationsFromSurfaceCommand.self, RaiseLowerCommand.self, SetGradeCommand.self, FeatureLineFromObjectsCommand.self, ParcelFromObjectsCommand.self, AlignmentFromObjectsCommand.self,
         CatalogLibraryCommand.self, CatalogLibraryCLICommand.self, CatalogExportCLICommand.self,

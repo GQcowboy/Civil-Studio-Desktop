@@ -229,6 +229,7 @@ final class PlanNSView: NSView {
             return Bounds2D(points: m.gradings.flatMap { $0.daylight.map(\.plan) + $0.projections.map { $0.0.plan } })
         case .assembly: return nil
         case .corridor(let id): return doc.corridorModel(id)?.bounds
+        case .hardscape(let id): return doc.commands.hardscapeModel(id)?.bounds?.expanded(by: 5)
         case .pipeNetwork(let id): return doc.pipeNetwork(id)?.bounds?.expanded(by: 10)
         case .structure(let nid, let sid):
             return doc.pipeNetwork(nid)?.structure(id: sid).flatMap { Bounds2D(points: [$0.location])?.expanded(by: 15) }
@@ -421,6 +422,7 @@ final class PlanNSView: NSView {
             s.featureLines.removeAll { hidden.contains(.featureLine(site: site.id, line: $0.id)) }
             return s
         }
+        drawHardscapes(ctx, doc, selection: selection)
         if vs.showParcels { for site in sites { drawParcels(ctx, site, selection: selection) } }
         if vs.showFeatureLines { for site in sites { drawFeatureLinesAndGrading(ctx, site, doc: doc, selection: selection) } }
         clock?.lap("sites")
@@ -1623,6 +1625,33 @@ final class PlanNSView: NSView {
             let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 11), .foregroundColor: selected ? NSColor.systemBlue : theme.label(.systemGreen)]
             let v = toView(s.origin)
             NSAttributedString(string: c.name, attributes: attrs).draw(at: CGPoint(x: v.x + 6, y: v.y - 16))
+        }
+    }
+
+    /// Hardscapes: the paved area filled in its surface material's colour under its superlines, with its
+    /// name, material and thickness when there is room.
+    private func drawHardscapes(_ ctx: CGContext, _ doc: ProjectDocument, selection: Selection?) {
+        let project = doc.project
+        for h in project.hardscapes where !project.isHidden(h.id) {
+            let m = doc.cache.hardscapeModel(for: h, project: project)
+            guard m.ring.count >= 3, let first = m.ring.first else { continue }
+            let selected: Bool = { if case .hardscape(h.id) = selection { return true } else { return false } }()
+            let color = AppCommands.pavingColor(h.section.surface?.material ?? .other)
+            ctx.move(to: toView(first.plan))
+            for v in m.ring.dropFirst() { ctx.addLine(to: toView(v.plan)) }
+            ctx.closePath()
+            ctx.setFillColor((selected ? NSColor.systemBlue.withAlphaComponent(0.3) : color.withAlphaComponent(0.5)).cgColor)
+            ctx.setStrokeColor((selected ? NSColor.systemBlue : color.blended(withFraction: 0.35, of: .black) ?? color).cgColor)
+            ctx.setLineWidth(selected ? 2 : 1)
+            ctx.drawPath(using: .fillStroke)
+            guard let b = m.bounds, scale * CGFloat(max(b.width, 1)) > 90, scale * CGFloat(max(b.height, 1)) > 26, let c = PolygonGeometry.centroid(m.ring.map(\.plan)) else { continue }
+            let ink = plot != nil ? NSColor.black : (ThemeStore.shared.isModelDark ? NSColor.white : NSColor.black)
+            let title = NSAttributedString(string: h.name, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: ink.withAlphaComponent(0.85)])
+            let detail = NSAttributedString(string: (h.section.surface?.label ?? "") + ", " + ReportDocument.thickness(h.section.totalThickness, project.linearUnit),
+                                            attributes: [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: ink.withAlphaComponent(0.7)])
+            let v = toView(c)
+            title.draw(at: CGPoint(x: v.x - title.size().width / 2, y: v.y + 1))
+            detail.draw(at: CGPoint(x: v.x - detail.size().width / 2, y: v.y - detail.size().height))
         }
     }
 

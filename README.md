@@ -126,16 +126,17 @@ points, and build the existing ground and the storm network from it."*
 
 ![Agent Connector](docs/screenshots/agent-connector.png)
 
-**What an agent can do** (27 tools, in `CivilCore/Agent`):
+**What an agent can do** (32 tools, in `CivilCore/Agent`):
 
 | | |
 |---|---|
 | The drawing | `get_drawing`, `set_unit` (feet or metres, and the volume unit), `list_points`, `delete_objects`, `undo` |
 | Points and surfaces | `add_points`, `add_polylines` (contours at an elevation), `add_breaklines`, `create_surface`, `get_surface`, `sample_surface` |
-| Pipe networks | `list_catalog`, `create_pipe_network`, `add_structures`, `add_pipes`, `get_pipe_network`, `remove_from_network` |
+| Pipe networks | `list_catalog` (pipe and structure types, pavement sections, formwork templates), `create_pipe_network`, `add_structures`, `add_pipes`, `get_pipe_network`, `remove_from_network` |
+| Sitework | `create_hardscape` (from breaklines by name or from vertices; a pavement section, courses, or a material and thickness; finish and subgrade surfaces; `replace` updates), `get_hardscape`, `save_formwork_template`, `export_ifc` (pipes and hardscapes) |
 | PDF sheets | `pdf_info`, `pdf_render`, `pdf_text`, `pdf_linework`, `pdf_crossings`, `place_pdf`, `import_pdf_linework` |
-| Reports | `create_report`: volumes, takeoff, trench, corridor, parcel or alignment, as text, and as a PDF or CSV file when asked |
-| The app itself | `run_command` (the whole command line), `render_plan` (a picture of the plan view) |
+| Reports | `create_report`: volumes, takeoff, trench, corridor, parcel, alignment, hardscape or formwork, as text, and as a PDF or CSV file when asked |
+| The app itself | `run_command` (the whole command line), `render_plan` (a picture of the plan view), `render_3d` (a picture of the 3D model from a compass direction and tilt, of everything or a box of the drawing) |
 
 **Working from a PDF.** The point of the PDF tools is that numbers are read,
 not guessed from a picture:
@@ -1095,6 +1096,111 @@ Reports menu lists the same items. Verified headlessly with
 `stakeout-sheet.png`, `stakeout-report.png`, `trench-template-sheet.png`,
 `trench-surfaces-3d.png`, `trench-materials-report.png`).
 
+## Sitework: hardscapes, pavement sections and formwork
+
+A **hardscape** is a paved area (a walk, a slab, a drive, a pad) built from superlines. A closed superline
+is its perimeter at finish grade; any superlines inside it are grade breaks (a ridge, a valley, a crown);
+a pavement section says what it is made of from the finish surface down. Thickness is measured straight
+down, so the pavement goes in the -z direction from the superlines.
+
+**Building one.** Design ▸ Sitework ▸ Hardscape (`HARDSCAPE`, Civil ▸ Hardscape…): select the perimeter
+superline, then the grade breaks (Return for none), or select the superlines first and run the command
+(the closed one is the perimeter). The dialog (`docs/screenshots/hardscape-dialog.png`) has:
+
+- the name, the perimeter, and a checklist of the superlines that reach into it for grade breaks;
+- the **pavement section**: one row per course with its name, material (concrete, asphalt, pavers,
+  aggregate base, sand, compacted soil, other), spec, thickness (inches in foot drawings, millimetres in
+  metric ones), unit weight and unit cost. One row is the plain case, a material and a thickness; Add
+  Course Below puts a base or bedding under it. Sections lists seven stock sections (concrete walk 4 in on
+  4 in of base, concrete pavement 6 on 6, heavy concrete 8 on 6, asphalt drive 3 on 8, asphalt road 2 over
+  4 on 10, pavers on sand and base, gravel) and any saved in the drawing; Save Section keeps the one
+  being edited. A picture of the section is drawn to scale beside it;
+- **Finish surface** and **Subgrade surface** checkboxes: either or both are listed with the drawing's
+  surfaces ("<Name> Finish", "<Name> Subgrade") for contours, profiles and volumes against the ground;
+- the plan area, perimeter, slope range and each course's volume as you type, and any warnings.
+
+The finish surface is a triangulation of the perimeter with the grade breaks held as triangle edges. A
+break drawn past the perimeter is cut to it; where a break lands on an edge it puts a point on the edge at
+the break's elevation; where it lands on a perimeter corner at another elevation the corner's elevation
+stands, with a warning. Each course is the finish surface dropped by the courses above it, and its
+volume is the plan area times its thickness. Nothing is stored but the choice of superlines and the
+section: move or regrade a superline and the hardscape, its surfaces and its quantities follow.
+
+**Where it shows.** Prospector ▸ Hardscapes lists them with an eye each (Edit, Hide, Quantities, Formwork,
+Delete); Properties shows the area, perimeter, thickness, slope and courses. The plan view fills the
+area in the surface material's colour with the name, material and thickness, on sheets too. The 3D
+view draws each course as a solid in its material's colour, selectable, with snaps at the subgrade
+corners for measuring down through the pavement (`docs/screenshots/hardscape-plan-3d.png`,
+`hardscape-3d-courses.png`).
+
+**IFC.** Output ▸ Export to IFC (the dialog is no longer only for pipe networks) has a Hardscapes checkbox.
+Each course goes out as an `IfcSlab` (the surface course `.PAVING.`, the courses under it user-defined
+by their course name) whose body is a closed `IfcTriangulatedFaceSet`, with its `IfcMaterial`, a
+`Pset_CivilStudioHardscape` (hardscape, section, course, material, spec, thickness, depth below finish,
+plan area, volume) and `Qto_SlabBaseQuantities` (depth, perimeter, gross area, gross volume). `-EXPORTIFC`
+writes them too. Checked by reading the file back: every reference defined, every solid closed and
+consistently wound. It has not been opened in an IFC viewer here.
+
+**Hardscape Quantities** (Reports ▸ Sitework, `HARDSCAPEREPORT`; `docs/screenshots/hardscape-quantities.png`):
+for all hardscapes or one, a table of hardscapes (section, plan and surface area, perimeter, thickness,
+finish elevations, slope, surfaces), a table of courses (material, spec, thickness, area, volume in the
+drawing's volume unit, weight, cost) and totals by material. Copy as CSV, Save CSV, Save PDF.
+
+**Formwork** (Reports ▸ Sitework, `FORMWORK`; `docs/screenshots/formwork-report.png`): tick the concrete
+hardscapes and pick or edit a **formwork template**:
+
+- form boards: by slab thickness (the shortest board as tall as the concrete, a board allowed to stand
+  3/4 in (19 mm) short of it as a 2x4 forms a 4 in walk; boards are stacked when none is tall enough), or
+  one fixed size. Dimension lumber 2x4 to 2x12 (38 x 89 to 38 x 286 in metric drawings);
+- the stock lengths boards are bought in (8 to 20 ft, 2.4 to 6.0 m), the saw cut, the shortest piece
+  worth setting;
+- the stake (1x2 or 2x2 wood, 3/4 in steel nail stakes, each in its stock lengths), the spacing on straight
+  forms and on curves, how far it goes into the ground, a stake at each board joint, fasteners per stake;
+- what curved edges are formed with and the length it comes in, and the angle from which a bend is a
+  corner.
+
+The report lists what to buy (boards by size and stock length, curved form, stakes by length, fasteners),
+a **cut list** board by board, and the forms run by run with their boards, pieces and stakes; its facts
+give the form length, form contact area, lumber bought against lumber needed, waste as a length and a
+percentage, and what the cut plan saves against cutting each piece from its own board. Templates are
+saved in the drawing; two stock ones start it off.
+
+How the forms are worked out: the perimeter is walked into straight runs between corners and curved runs
+(short segments with gentle bends); an edge shared by two of the chosen hardscapes is formed once, at the
+taller of the two. A straight run is whole stock boards with the last cut to fit, in the combination of
+lengths that overshoots least (a run within half an inch of whole boards takes them uncut; a sliver at
+the end is evened out with the board before it). The pieces of every run are then cut from stock
+lengths so the least is bought: up to 13 pieces left over after the whole boards are shared out by
+trying every split (27 ft of pieces 7, 7, 5, 5, 3 come out of a 16 and a 12, one foot over, where a board
+each would take 40 ft), and a larger job places its longest pieces greedily first, each board in the
+stock length its pieces fill best. Lengths follow the slope of the edge.
+
+**For agents.** The connector builds all of this: `create_hardscape` takes the edge and grade breaks as
+breakline names or as [x, y, z] vertices (it adds the breaklines), and the pavement as a section name,
+a list of courses, or one material and thickness (inches in foot drawings, millimetres in metric ones;
+a thickness past 60 in or 1500 mm is refused as a unit slip); `replace` updates one in place.
+`get_hardscape` returns areas, slope range, course volumes and warnings; `get_drawing` lists hardscapes,
+breaklines (with whether each is closed) and the surfaces hardscapes make, which `get_surface`,
+`sample_surface` and the volumes report read like any other; `list_catalog` lists pavement sections
+and formwork templates; `save_formwork_template` makes or changes a template; `create_report` has
+`hardscape` and `formwork`; `export_ifc` writes pipes and hardscapes; `delete_objects` takes hardscapes;
+`render_3d` returns a picture of the 3D model. The connector's instructions tell an agent how to go
+about pavement. Checked through the tools on a file (`HardscapeTests.testAgentsBuildHardscapes`) and
+against the running app's connector (create, describe, volumes against the ground, both pictures, a
+template, the formwork report, the IFC file, undo).
+
+`docs/scripts/hardscape-demo.txt` builds three hardscapes (concrete pavement with a ridge, a concrete walk
+beside it, an asphalt drive) and logs their quantities; headless, `@hardscape [n][,finish][,subgrade]`
+builds one on the first closed superline without one, `@select hardscape` selects the first, and
+`CIVILSTUDIO_SNAPSHOT_SHEET=hardscape|hardscapeReport|formwork` opens each dialog. `HardscapeTests` (14)
+covers areas, volumes and closed solids on flat, sloped and concave slabs, grade breaks, the cut plan,
+runs, board choice, formwork with shared and curved edges, the reports, IFC and the agent tool.
+
+Not done: curbs, joints and reinforcement; holes in a hardscape (an island); a grade break only folds
+the surface (it is not a thickened edge); partial overlaps of shared edges are not found (two edges must
+share both ends); curves are recognised from their segments, since superlines have no true arcs; form
+reuse between pours and lumber cost are not worked out; the hatch in the plan view is a flat colour.
+
 ## Profile view zoom and pan
 
 The profile view (an alignment's profiles, or a quick profile) zooms and
@@ -1793,7 +1899,7 @@ first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@zoom` zooms to the drawing's extents with nothing selected; `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
 `@wheel3d` does the same in the 3D model view (`@wheel3d n,fx,fy` or `@wheel3d n,point` dollies about that spot or object and logs what it anchored on, as in `docs/scripts/zoom3d-demo.txt` and `zoom3d-cloud-demo.txt`); `@orbit3d spot,dx,dy[,hold]` and `@pan3d spot,dx,dy` drag the 3D view from a spot (`fx,fy` or an object: `pipe`, `structure`, `surface`, `point`, `entity`, `alignment`, `superline`, `cloud`, and the places snaps land, `rim`, `rim2`, `rim3`, `sump`, `invert`, `top`, `vertex`) and log what was held and where it sat on screen before and after, `@hover3d spot` logs the object snap a click there would take, `@cam3d` logs the camera, `@frame3d [selection]` zooms to extents or to the selection, and `@bench3d` times the snap and zoom lookups (`docs/scripts/nav3d-demo.txt`); `@surface name` creates a surface from the
 selection; `@cs CODE` ties the drawing to a catalog coordinate system (e.g. `CO83-C`), `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
-(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`, `exportPointCloud`, `classifyPointCloud`; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud, `CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=tolerance` then classifies the cloud's ground against it, and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment; `@stakeout interval,offset[,vertical[,NSEW]]` stakes the selection (the letters are the structure offset directions) and `@trench [interval]` saves the stock trench template on the first network and builds its surfaces; `@click3d fx,fy[,shift]` clicks the 3D view at a fraction of its size and `@click3d pipe|structure|surface|point|entity|alignment|superline[,shift]` clicks where that object projects, logging what was picked; `@pcselect x1,y1,x2,y2[,remove]` adds a plan window to the point cloud selection (`CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClasses` opens the floating classes panel, which the capture draws over the window) and `@pcselect3d fx1,fy1,fx2,fy2[,remove]` a window of the 3D view, logging the loaded points inside); `@bench [frames]` times redraws of the plan view pass by pass and `@benchmove [moves]` times mouse moves across it (see Drawing speed with many points); `@wait` lets the UI render before the
+(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`, `exportPointCloud`, `classifyPointCloud`; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud, `CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=tolerance` then classifies the cloud's ground against it, and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment; `@hardscape [n][,finish][,subgrade]` builds a hardscape on the first closed superline without one (section n of the list, the surfaces named), `@select hardscape` selects the first and `@deselect` clears the selection; sheets `hardscape`, `hardscapeReport`, `formwork`; `@stakeout interval,offset[,vertical[,NSEW]]` stakes the selection (the letters are the structure offset directions) and `@trench [interval]` saves the stock trench template on the first network and builds its surfaces; `@click3d fx,fy[,shift]` clicks the 3D view at a fraction of its size and `@click3d pipe|structure|surface|point|entity|alignment|superline[,shift]` clicks where that object projects, logging what was picked; `@pcselect x1,y1,x2,y2[,remove]` adds a plan window to the point cloud selection (`CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClasses` opens the floating classes panel, which the capture draws over the window) and `@pcselect3d fx1,fy1,fx2,fy2[,remove]` a window of the 3D view, logging the loaded points inside); `@bench [frames]` times redraws of the plan view pass by pass and `@benchmove [moves]` times mouse moves across it (see Drawing speed with many points); `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a
 value, `@describe` logs the selected object)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so

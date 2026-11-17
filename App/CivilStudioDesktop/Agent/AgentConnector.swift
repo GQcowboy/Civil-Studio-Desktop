@@ -278,6 +278,7 @@ final class DocumentAgentHost: AgentHost {
         if after.surfaces.count > before.surfaces.count { vs.showContours = true }
         if after.pipeNetworks != before.pipeNetworks { vs.showPipeNetworks = true; document.commands.currentNetworkID = after.pipeNetworks.last?.id }
         if after.sites != before.sites { vs.showFeatureLines = true }
+        if after.hardscapes.count > before.hardscapes.count, let h = after.hardscapes.last { vs.selectedRefs = []; vs.selection = .hardscape(h.id) }
         if let now = extents(after) {
             let was = extents(before)
             let grew = was.map { now.minX < $0.minX - 1e-6 || now.minY < $0.minY - 1e-6 || now.maxX > $0.maxX + 1e-6 || now.maxY > $0.maxY + 1e-6 } ?? true
@@ -302,6 +303,49 @@ final class DocumentAgentHost: AgentHost {
         }
         document.viewState.redrawTick += 1
         return out.isEmpty ? "(the command line printed nothing)" : out.joined(separator: "\n")
+    }
+
+    /// The 3D model drawn offscreen by the app's own 3D view, on white: everything, or a box of the drawing,
+    /// seen from a compass direction and a tilt above the horizon.
+    func renderModel(azimuth: Double, tilt: Double, bounds: Bounds2D?, elevations: ClosedRange<Double>?, pixelWidth: Int) throws -> Data {
+        guard let document else { throw AgentToolError(MCPBridge.offline) }
+        guard document.xrefs.bounds != nil else { throw AgentToolError("The drawing is empty: there is nothing to look at yet.") }
+        // The view draws at the screen's pixel density, so its size in points is the picture's width over that.
+        let density = max(NSView(frame: NSRect(x: 0, y: 0, width: 1, height: 1)).convertToBacking(NSSize(width: 1, height: 1)).width, NSScreen.main?.backingScaleFactor ?? 1, 1)
+        let w = (CGFloat(pixelWidth) / density).rounded(), h = (w * 0.62).rounded()
+        let a = azimuth * .pi / 180, t = max(5, min(89, tilt)) * .pi / 180
+        var camera: SheetCamera?
+        if let b = bounds {
+            // The box's middle, and an eye far enough back for all of it to show.
+            let ground = document.elevation(at: b.center)?.0 ?? 0
+            let z = elevations ?? ground...ground
+            let ex = document.viewState.exaggeration3D
+            let tall = (z.upperBound - z.lowerBound) * ex
+            let radius = max((b.width * b.width + b.height * b.height + tall * tall).squareRoot() / 2, 1e-3)
+            let vertical = 50.0 * .pi / 180, horizontal = 2 * atan(tan(vertical / 2) * Double(w / h))
+            let distance = radius / sin(min(vertical, horizontal) / 2) * 0.85
+            let target = Point3D(x: b.center.x, y: b.center.y, z: (z.lowerBound + z.upperBound) / 2)
+            // The view tilts in the scene, where heights are exaggerated; the eye's height is given back in drawing terms.
+            let eye = Point3D(x: target.x + sin(a) * cos(t) * distance, y: target.y + cos(a) * cos(t) * distance, z: target.z + sin(t) * distance / max(ex, 1e-9))
+            camera = SheetCamera(eye: eye, target: target, fieldOfView: 50, aspect: Double(w / h))
+        }
+        let model = ModelSCNView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        model.document = document
+        // Scene axes: x east, z south; the view's yaw is measured from south toward east.
+        model.configureForPlot(yaw: .pi - a, pitch: t, camera: camera)
+        var image = model.offscreenSnapshot()
+        if !document.project.pointClouds.isEmpty {
+            // Point cloud pieces stream in: draw again until none are pending, for a few seconds at most.
+            let deadline = Date().addingTimeInterval(4)
+            var quiet = 0
+            repeat {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                image = model.offscreenSnapshot()
+                quiet = model.lastCloudStats.nodesPending == 0 ? quiet + 1 : 0
+            } while quiet < 2 && Date() < deadline
+        }
+        guard let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) else { throw AgentToolError("The picture could not be made.") }
+        return png
     }
 
     func undo() throws -> String {

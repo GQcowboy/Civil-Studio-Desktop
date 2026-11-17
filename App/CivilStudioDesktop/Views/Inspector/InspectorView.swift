@@ -83,6 +83,8 @@ struct InspectorView: View {
             if let i = document.assemblyIndex(id) { AssemblyEditor(document: document, commands: commands, index: i) }
         case .corridor(let id):
             if let i = document.corridorIndex(id) { CorridorEditor(document: document, viewState: viewState, commands: commands, index: i) }
+        case .hardscape(let id):
+            if let m = commands.hardscapeModel(id) { HardscapeSummary(document: document, commands: commands, model: m) }
         case .pipeNetwork(let id):
             if let i = document.networkIndex(id) { PipeNetworkEditor(document: document, viewState: viewState, commands: commands, index: i) }
         case .structure(let nid, let sid):
@@ -500,5 +502,38 @@ struct SectionPlot: View {
         }
         .background(Color(nsColor: .textBackgroundColor).opacity(0.3))
         .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+}
+
+/// The Properties of a hardscape: what it is made of and what it comes to, with the way into its dialogs.
+struct HardscapeSummary: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var commands: AppCommands
+    let model: HardscapeBuilder.Model
+
+    var body: some View {
+        let h = model.hardscape, p = document.project, q = p.quantities, u = p.linearUnit.abbreviation
+        VStack(alignment: .leading, spacing: 8) {
+            Text(h.name).font(.headline)
+            Text("Hardscape — \(h.section.name)").font(.caption).foregroundStyle(.secondary)
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 3) {
+                GridRow { Text("Plan area").foregroundStyle(.secondary); Text(String(format: "%.1f %@²", model.planArea, u)).monospacedDigit() }
+                GridRow { Text("Perimeter").foregroundStyle(.secondary); Text(String(format: "%.1f %@", model.perimeter, u)).monospacedDigit() }
+                GridRow { Text("Thickness").foregroundStyle(.secondary); Text(ReportDocument.thickness(h.section.totalThickness, p.linearUnit)).monospacedDigit() }
+                if let s = model.slopeRange { GridRow { Text("Slope").foregroundStyle(.secondary); Text(String(format: "%.2f%% to %.2f%%", s.lowerBound, s.upperBound)).monospacedDigit() } }
+                ForEach(model.layers) { l in
+                    GridRow { Text(l.layer.name).foregroundStyle(.secondary); Text(String(format: "%@, %@, %.2f %@", l.layer.label, ReportDocument.thickness(l.layer.thickness, p.linearUnit), q.reported(l.volume), q.reportedLabel)).monospacedDigit() }
+                }
+            }.font(.system(size: 11))
+            ForEach(model.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+            HStack {
+                Button("Edit…") { commands.present(.hardscape(HardscapeDraft(id: h.id))) }
+                Button("Quantities…") { commands.present(.hardscapeReport(h.id)) }
+                if h.section.isConcrete { Button("Formwork…") { commands.present(.formwork(h.id)) } }
+            }.controlSize(.small)
+            Spacer()
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

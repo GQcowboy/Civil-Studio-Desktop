@@ -51,6 +51,9 @@ extension RibbonCatalog {
         b("sheet.pipeCatalog", "Pipe Catalog", "cylinder"),
         b("sheet.structureCatalog", "Structure Catalog", "shippingbox"),
         b("cmd.TRENCHTEMPLATE", "Trench Template", "rectangle.split.1x2"),
+        b("cmd.HARDSCAPE", "Hardscape", "square.stack.3d.up"),
+        b("cmd.HARDSCAPEREPORT", "Hardscape Quantities", "square.stack.3d.up.badge.automatic"),
+        b("cmd.FORMWORK", "Formwork", "ruler"),
         b("cmd.POINTBYBEARING", "Bearing/Distance", "location.north.line"),
         b("cmd.POINTSFROMENTITIES", "Points from Objects", "arrow.triangle.2.circlepath"),
         b("cmd.STAKEOUT", "Stakeout", "scope"),
@@ -304,6 +307,11 @@ extension RibbonCatalog {
             i("sheet.structureCatalog"),
             i("cmd.TRENCHTEMPLATE"),
         ]))
+        p.append(panel("design.sitework", "Sitework", [
+            i("cmd.HARDSCAPE", large: true),
+            i("cmd.HARDSCAPEREPORT", brk: true),
+            i("cmd.FORMWORK"),
+        ]))
         return RibbonTabConfig(id: "design", title: "Design", isHidden: false, panels: p)
     }
 
@@ -554,6 +562,10 @@ extension RibbonCatalog {
         p.append(panel("reports.pipe-networks", "Pipe Networks", [
             i("sheet.takeoff", large: true),
             i("cmd.TRENCHMATERIALS", large: true),
+        ]))
+        p.append(panel("reports.sitework", "Sitework", [
+            i("cmd.HARDSCAPEREPORT", large: true),
+            i("cmd.FORMWORK", large: true),
         ]))
         p.append(panel("reports.volumes-and-materials", "Volumes and Materials", [
             i("sheet.volumes", large: true),

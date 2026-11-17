@@ -1,0 +1,50 @@
+# Sitework hardscape demo (feet; run on a drawing with a ground surface around 0..500, 0..600). Draws three paved
+# areas as closed polylines and a ridge line across the first, turns them into superlines (elevations from the
+# ground), lifts them a foot to finish grade, and builds: a concrete pavement (6 in on 6 in of base) with the ridge
+# as a grade break and both surfaces listed, a concrete walk beside it (4 in on 4 in), and an asphalt drive (3 in
+# on 8 in). The log gives each hardscape's area and course volumes. Then both views zoom to them with the first
+# selected. Reports ▸ Hardscape Quantities and Formwork work from there (CIVILSTUDIO_SNAPSHOT_SHEET=
+# hardscape | hardscapeReport | formwork opens each dialog), and -EXPORTIFC writes the courses as IfcSlab solids.
+PLINE
+150,250
+230,250
+230,300
+150,300
+C
+PLINE
+190,240
+190,310
+
+PLINE
+150,300
+230,300
+230,312
+150,312
+C
+PLINE
+230,250
+290,250
+290,312
+230,312
+C
+SUPERLINEFROMOBJECTS
+ALL
+
+RAISELOWER
+ALL
+
+1
+@hardscape 2,finish,subgrade
+@hardscape 1
+@hardscape 4
+@zoom
+@wait
+ZOOM
+W
+120,225
+320,335
+@select hardscape
+@wait
+@frame3d selection
+@orbit3d 0.5,0.5,70,-20
+@cam3d
