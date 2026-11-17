@@ -55,6 +55,7 @@ struct InspectorView: View {
             if let i = document.project.pointGroups.firstIndex(where: { $0.id == id }) { PointGroupEditor(document: document, index: i) }
         case .surface(let id):
             if let i = document.surfaceIndex(id) { SurfaceEditor(document: document, commands: commands, index: i) }
+            else if let s = document.derivedSurfaces.first(where: { $0.id == id }) { DerivedSurfaceSummary(document: document, commands: commands, surface: s) }
         case .alignment(let id):
             if let i = document.alignmentIndex(id) { AlignmentEditor(document: document, viewState: viewState, commands: commands, index: i) }
         case .profile(let aid, let pid):
@@ -254,6 +255,70 @@ struct SurfaceEditor: View {
             Menu("Add point group") {
                 ForEach(document.project.pointGroups) { g in Button(g.name) { commands.addToSurface(s.id, items: [.pointGroup(g.id)]) } }
             }.frame(width: 130)
+        }.controlSize(.small)
+    }
+
+    private func stat(_ k: String, _ v: String) -> some View { GridRow { Text(k).foregroundStyle(.secondary); Text(v) } }
+}
+
+/// A surface worked out from another object (a hardscape's finish surface, finish grade or subgrade, a
+/// corridor's or a grading's surface): what it comes from and its statistics. It is changed by changing the
+/// object it follows; Extract makes a surface of its own from it.
+struct DerivedSurfaceSummary: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var commands: AppCommands
+    let surface: TinSurface
+
+    /// The hardscape and level a surface belongs to, when it is one of a hardscape's.
+    private var paving: (hardscape: Hardscape, level: HardscapeLevel)? {
+        for h in document.project.hardscapes { for l in h.listedLevels where h.surfaceID(l) == surface.id { return (h, l) } }
+        return nil
+    }
+
+    var body: some View {
+        let s = surface, p = document.project, u = p.linearUnit
+        let off = p.isOff(s.id)
+        SectionHeader("TIN Surface")
+        VStack(alignment: .leading, spacing: 8) {
+            Text(s.name).font(.headline)
+            if let (h, level) = paving {
+                Text("\(level.label) of the hardscape \(h.name): \(level.meaning).").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
+                    stat("Hardscape", h.name)
+                    stat("Pavement section", h.section.name)
+                    stat("Level", level.label)
+                    stat("Below finish surface", level == .finishSurface ? "at it" : ReportDocument.thickness(level.depth(in: h.section), u))
+                    if level != .finishSurface, !h.section.hasBase { stat("Base", "none: finish grade is at subgrade") }
+                    stat("Shown", off ? "no (its eye is off)" : "yes")
+                }.font(.system(size: 11))
+            } else {
+                Text(s.description.isEmpty ? "Worked out from another object." : s.description).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Text("It follows the object it comes from, so it is not edited here. Extract makes a surface of its own from it as it is now.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        if let st = s.statistics() {
+            SectionHeader("Statistics")
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
+                stat("Points", "\(st.pointCount)"); stat("Triangles", "\(st.triangleCount)")
+                stat("Min elevation", String(format: "%.3f", st.minimumElevation)); stat("Max elevation", String(format: "%.3f", st.maximumElevation))
+                stat("Mean elevation", String(format: "%.3f", st.meanElevation))
+                stat("2D area", String(format: "%.2f", st.area2D)); stat("3D area", String(format: "%.2f", st.area3D))
+                stat("Max triangle length", String(format: "%.2f", st.maximumTriangleLength))
+                stat("Contour interval", String(format: "%g and %g %@", s.minorContourInterval, s.majorContourInterval, u.abbreviation))
+            }.font(.system(size: 11, design: .monospaced))
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            if let (h, _) = paving {
+                HStack {
+                    Button("Hardscape…") { commands.present(.hardscape(HardscapeDraft(id: h.id))) }.help("Opens the hardscape this surface follows")
+                    Button("Surfaces…") { commands.present(.hardscapeSurfaces(h.id)) }.help("Which of the hardscape's levels are surfaces")
+                }
+            }
+            HStack {
+                if paving != nil { Button(off ? "Show" : "Hide") { commands.setHidden([s.id], !off, what: "Surface \(s.name)") } }
+                Button("Extract") { commands.extractSurface(s) }.help("Makes a surface of its own from this one as it is now; it no longer follows the object")
+            }
         }.controlSize(.small)
     }
 

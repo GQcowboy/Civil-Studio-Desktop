@@ -1233,7 +1233,11 @@ hardscape itself is switched off: its finish surface, finish grade and subgrade,
 again goes on to its finish surface, then finish grade, then subgrade, and round to the hardscape again
 (the status line says which, and the one picked is outlined). With the hardscape switched off the first
 click picks the top surface that is on, as a click in the 3D view does. Surfaces that are off are
-skipped.
+skipped. The Properties panel shows a picked hardscape surface as it does any surface: its
+name, the hardscape, pavement section and level it comes from, how far below the finish surface it is,
+and its statistics (points, triangles, elevations, areas, contour interval), with Hardscape, Surfaces,
+Show / Hide and Extract buttons (`docs/screenshots/hardscape-surface-properties.png`). Corridor and
+grading surfaces get the same panel.
 
 The Hardscape dialog has the same three checkboxes for the one hardscape, and its section picture marks
 the levels. Agents: `hardscape_surfaces` (hardscapes by name or all; `finish_surface`, `finish_grade`,
