@@ -22,6 +22,28 @@ public struct ReinforcementTakeoff: Sendable {
 }
 
 /// A curb or thickened edge worked out along its line.
+/// What a hardscape's expansion joints take: the joints, the filler, the void cap and the sealant.
+public struct ExpansionTakeoff: Sendable {
+    public var spec: ExpansionJointSpec
+    /// How many joints there are (each line across the paving, however many pieces islands cut it into).
+    public var joints = 0
+    /// Their length in plan.
+    public var length = 0.0
+    /// The length filler and void cap come in, and how many lengths of each.
+    public var stockLength = 0.0
+    public var fillerPieces = 0
+    public var voidCapLength = 0.0
+    public var voidCapPieces = 0
+    /// The length sealed, and the tubes that takes at the tube's length of joint per tube.
+    public var sealantLength = 0.0
+    public var tubes = 0
+
+    /// Lengths to buy for a run of joint: whole stock lengths, offcuts used.
+    public static func pieces(_ length: Double, stock: Double) -> Int { length > 1e-9 && stock > 1e-9 ? Int((length / stock - 1e-9).rounded(.up)) : 0 }
+    /// Tubes for a length of joint.
+    public static func tubes(_ length: Double, coverage: Double) -> Int { length > 1e-9 && coverage > 1e-9 ? Int((length / coverage - 1e-9).rounded(.up)) : 0 }
+}
+
 public struct CurbRun: Identifiable, Sendable {
     public var id: UUID
     public var section: CurbSection
@@ -123,7 +145,7 @@ extension HardscapeBuilder {
 
     /// Lines across a polygon with holes, in two directions at right angles: `positions` says where they
     /// sit across the polygon's extent in each direction. Each line is cut to what lies inside.
-    static func gridLines(_ rings: [[Point2D]], angle: Double, positions: (_ low: Double, _ high: Double) -> [Double]) -> [[(Point2D, Point2D)]] {
+    static func gridLines(_ rings: [[Point2D]], angle: Double, positions: (_ across: Bool, _ low: Double, _ high: Double) -> [Double]) -> [[(Point2D, Point2D)]] {
         let c = cos(angle), s = sin(angle)
         func local(_ p: Point2D) -> (u: Double, v: Double) { (p.x * c + p.y * s, -p.x * s + p.y * c) }
         func world(_ u: Double, _ v: Double) -> Point2D { Point2D(x: u * c - v * s, y: u * s + v * c) }
@@ -136,7 +158,7 @@ extension HardscapeBuilder {
             let all = locals.flatMap { $0 }.map(fixed)
             guard let low = all.min(), let high = all.max(), high - low > 1e-9 else { out.append([]); continue }
             var segments: [(Point2D, Point2D)] = []
-            for at in positions(low, high) {
+            for at in positions(along, low, high) {
                 var cuts: [Double] = []
                 for ring in locals {
                     for i in ring.indices {
@@ -220,12 +242,47 @@ extension HardscapeBuilder {
         let finish = SurfaceQuery(surface: m.finishSurface(unit: metric ? .meter : .foot))
         func lifted(_ p: Point2D, down: Double = 0) -> Point3D { Point3D(x: p.x, y: p.y, z: (finish.elevation(at: p) ?? m.ring.first?.z ?? 0) - down) }
 
+        /// Where evenly spaced lines go between two ends so that nothing between them is wider than `spacing`.
+        func evenly(_ low: Double, _ high: Double, _ spacing: Double) -> [Double] {
+            let panels = max(1, Int(((high - low) / spacing - 1e-9).rounded(.up)))
+            return panels > 1 ? (1..<panels).map { low + (high - low) * Double($0) / Double(panels) } : []
+        }
+
+        // Expansion joints: evenly spaced, across the length, along it, or both. Control joints then divide
+        // what lies between them, so the two never fall on the same line.
+        var expansionAt: [Bool: [Double]] = [:]
+        if let e = h.expansionJoints {
+            if e.spacing > 1e-6 {
+                var t = ExpansionTakeoff(spec: e)
+                let grid = gridLines(plans, angle: angle) { across, low, high in
+                    guard e.direction == .both || (e.direction == .across) == across else { return [] }
+                    let at = evenly(low, high, e.spacing)
+                    expansionAt[across] = at
+                    return at
+                }
+                for (a, b) in grid.flatMap({ $0 }) {
+                    m.expansionLines.append((lifted(a), lifted(b)))
+                    t.length += a.distance(to: b)
+                }
+                t.joints = expansionAt.values.reduce(0) { $0 + $1.count }
+                t.stockLength = ExpansionJointSpec.stockLength(metric: metric)
+                t.fillerPieces = ExpansionTakeoff.pieces(t.length, stock: t.stockLength)
+                if e.voidCap { t.voidCapLength = t.length; t.voidCapPieces = ExpansionTakeoff.pieces(t.length, stock: t.stockLength) }
+                if e.sealant { t.sealantLength = t.length; t.tubes = ExpansionTakeoff.tubes(t.length, coverage: e.tube.coverage) }
+                m.expansion = t
+                if t.joints == 0 { m.warnings.append("The expansion joint spacing is wider than the slab, so there are none.") }
+                if e.sealant, e.tube.coverage <= 1e-9 { m.warnings.append("\(e.tube.name) has no length of joint per tube, so no tubes are counted.") }
+                if concrete > 0, e.size.depth > concrete + 1e-9 { m.warnings.append("The expansion joint filler (\(e.size.name)) is deeper than the concrete.") }
+            }
+            if !h.section.isConcrete { m.warnings.append("Expansion joints are set, but the surface course is not concrete.") }
+        }
+
         // Control joints: the fewest evenly spaced lines each way that keep panels within the spacing.
         if let j = h.joints {
             if j.spacing > 1e-6 {
-                let grid = gridLines(plans, angle: angle) { low, high in
-                    let panels = max(1, Int(((high - low) / j.spacing - 1e-9).rounded(.up)))
-                    return panels > 1 ? (1..<panels).map { low + (high - low) * Double($0) / Double(panels) } : []
+                let grid = gridLines(plans, angle: angle) { across, low, high in
+                    let stops = [low] + (expansionAt[across] ?? []) + [high]
+                    return zip(stops, stops.dropFirst()).flatMap { evenly($0, $1, j.spacing) }
                 }
                 for (a, b) in grid.flatMap({ $0 }) {
                     m.jointLines.append((lifted(a), lifted(b)))
@@ -252,7 +309,7 @@ extension HardscapeBuilder {
                 let lap = 40 * size.diameter
                 var pieces: [Double] = []
                 if r.barSpacing > 1e-6 {
-                    let grid = gridLines(plans, angle: angle) { low, high in
+                    let grid = gridLines(plans, angle: angle) { _, low, high in
                         var at: [Double] = [], x = low + r.cover
                         while x <= high - r.cover + 1e-9 { at.append(x); x += r.barSpacing }
                         return at

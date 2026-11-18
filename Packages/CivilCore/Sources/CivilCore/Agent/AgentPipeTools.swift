@@ -69,6 +69,8 @@ extension AgentToolbox {
                     "formwork_templates": .array(p.formworkTemplates.map { templateSummary($0, p) }),
                     "curb_sections": .array(p.curbSections.map { curbSummary($0, p) }),
                     "rebar_sizes": .array(RebarSize.table(metric: p.linearUnit.isMetric).map { .string($0.name) }),
+                    "expansion_joint_sizes": .array(ExpansionJointSize.stock(metric: p.linearUnit.isMetric).map { .string($0.name) }),
+                    "sealant_tubes": .array(p.sealantTubes.map { ["name": .string($0.name), "length_per_tube": .rounded($0.coverage, 2)] }),
                     "unit": .string(unitName(p.linearUnit)),
                 ])
             },

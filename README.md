@@ -126,14 +126,14 @@ points, and build the existing ground and the storm network from it."*
 
 ![Agent Connector](docs/screenshots/agent-connector.png)
 
-**What an agent can do** (33 tools, in `CivilCore/Agent`):
+**What an agent can do** (34 tools, in `CivilCore/Agent`):
 
 | | |
 |---|---|
 | The drawing | `get_drawing`, `set_unit` (feet or metres, and the volume unit), `list_points`, `delete_objects`, `undo` |
 | Points and surfaces | `add_points`, `add_polylines` (contours at an elevation), `add_breaklines`, `create_surface`, `get_surface`, `sample_surface` |
 | Pipe networks | `list_catalog` (pipe and structure types, pavement sections, formwork templates), `create_pipe_network`, `add_structures`, `add_pipes`, `get_pipe_network`, `remove_from_network` |
-| Sitework | `create_hardscape` (from breaklines by name or from vertices; a pavement section, courses, or a material and thickness; finish surface, finish grade and subgrade surfaces; `replace` updates), `get_hardscape`, `hardscape_surfaces` (the three levels of one hardscape or all of them as surfaces), `save_formwork_template`, `export_ifc` (pipes and hardscapes) |
+| Sitework | `create_hardscape` (from breaklines by name or from vertices; a pavement section, courses, or a material and thickness; finish surface, finish grade and subgrade surfaces; `replace` updates), `get_hardscape`, `hardscape_surfaces` (the three levels of one hardscape or all of them as surfaces), `save_sealant_tube` (a Sikaflex tube size and the joint it seals), `save_formwork_template`, `export_ifc` (pipes and hardscapes) |
 | PDF sheets | `pdf_info`, `pdf_render`, `pdf_text`, `pdf_linework`, `pdf_crossings`, `place_pdf`, `import_pdf_linework` |
 | Reports | `create_report`: volumes, takeoff, trench, corridor, parcel, alignment, hardscape or formwork, as text, and as a PDF or CSV file when asked |
 | The app itself | `run_command` (the whole command line), `render_plan` (a picture of the plan view), `render_3d` (a picture of the 3D model from a compass direction and tilt, of everything or a box of the drawing) |
@@ -1263,6 +1263,36 @@ These were the open items of the first hardscape round; all are in the Hardscape
   keep panels within the spacing, cut to the pavement. Sawcut or tooled, a quarter of the thickness deep.
   An isolation joint can run along the whole edge, islands included. The report gives lengths; the plan
   view draws the joints dashed.
+- **Expansion joints** (concrete; `docs/screenshots/hardscape-expansion-joints-dialog.png`). Tick
+  Expansion joints every, give the spacing, and pick the direction (Across: joints across the slab,
+  spaced along its length; Lengthwise: joints running its length; Both ways: a grid) and the **size** of
+  the filler from the list (3/8, 1/2, 3/4 and 1 in wide by 3-1/2 to 8 in deep; 10 to 25 mm by 100 to
+  200 mm in metric drawings). The dialog starts from 1/2 in (12 mm) as deep as the slab, every 40 ft
+  (12 m). Joints are spaced evenly so that nothing between them is wider than the spacing, are cut by
+  islands, and are drawn in the plan view as a heavy unbroken line; **control joints then divide what
+  lies between the expansion joints**, so the two never fall on the same line.
+  - **Void cap**: a cap over the filler, pulled after the pour to leave room for the sealant; counted by
+    the joint's length in 10 ft (3 m) lengths, as the filler is.
+  - **Sikaflex**: sealant in the joint, with a list of **tube sizes** (10.1 oz cartridge, 20 oz sausage,
+    29 oz cartridge; 300, 600 and 850 mL in metric drawings). Each size has its own **feet per tube**,
+    typed beside the list or set for every size under Tube Sizes, where sizes are added, renamed and
+    removed. The stock figures are for a 1/2 in joint sealed 1/4 in deep (12, 24 and 35 ft); a wider or
+    deeper bead takes its own figure. The sizes are kept with the drawing, and every hardscape that uses
+    a size is counted again when its figure changes. Tubes are the joint's length over the feet per tube,
+    rounded up.
+  - **Reports** (`docs/screenshots/hardscape-expansion-joints-report.png`): Hardscape Quantities gets an
+    Expansion joints table (size, spacing, direction, joints, length, filler lengths, void cap length and
+    lengths, tube size, feet per tube, tubes for each hardscape) and an Expansion joint materials table of
+    what to buy over all the hardscapes reported (filler by size, void cap by width, Sikaflex by tube
+    size: offcuts and part tubes carry from one hardscape to the next). Control joints stay in the Joints
+    table. The dialog, the properties panel and the command line give the same counts.
+  - Agents: `create_hardscape` takes `expansion_joints` (`spacing`, `direction`, `size`, `void_cap`,
+    `sealant`, `tube`, `length_per_tube`); `get_hardscape` returns them with the lengths and tubes;
+    `list_catalog` lists the filler sizes and the drawing's tubes; `save_sealant_tube` adds, changes or
+    removes a tube size. Headless, `@hardscape` takes `expansion` (with a void cap and Sikaflex) and
+    `bothways`; `docs/scripts/hardscape-expansion-joints-demo.txt` builds a slab with both kinds of joint.
+    `HardscapeTests.testExpansionJointsVoidCapAndSealant` covers the layout, the counts, the tube sizes,
+    saving and the report.
 - **Reinforcement** (concrete). Welded wire mesh (sheets with their laps), a rebar grid (bar size,
   spacing each way, one or two mats, held 3 in or 75 mm off the edge, bars longer than stock lapped 40
   diameters, the stock bars to buy worked out by the same cut planner as the forms, and the weight), or

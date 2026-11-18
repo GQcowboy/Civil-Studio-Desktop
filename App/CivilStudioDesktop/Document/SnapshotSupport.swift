@@ -496,6 +496,13 @@ enum SnapshotSupport {
                                 h.islands = lines.filter { l in l.line.closed && l.ref != edge.ref && !used.contains(l.ref) && l.line.points.allSatisfy { PolygonGeometry.contains(ring, $0.plan) } }.map(\.ref)
                             }
                             if parts.contains("joints") { h.joints = JointSpec.suggested(thickness: section.concreteThickness, metric: metric); h.joints?.isolation = true }
+                            // "expansion": expansion joints at the usual spacing, with a void cap and Sikaflex; "bothways" makes them a grid.
+                            if parts.contains("expansion") {
+                                var e = ExpansionJointSpec.suggested(thickness: section.concreteThickness, metric: metric, tubes: document.project.sealantTubes)
+                                e.voidCap = true; e.sealant = true
+                                if parts.contains("bothways") { e.direction = .both }
+                                h.expansionJoints = e
+                            }
                             if let kind = Reinforcement.Kind.allCases.first(where: { parts.contains($0.rawValue) }) { h.reinforcement = .stock(kind, metric: metric) }
                             let curbs = document.project.curbSections
                             if parts.contains("curb") { h.edges.append(HardscapeEdge(section: curbs[0])) }

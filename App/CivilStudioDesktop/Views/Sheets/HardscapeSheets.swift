@@ -80,6 +80,41 @@ private struct OptionalNumberField: View {
     }
 }
 
+/// The drawing's sealant tube sizes and how much joint a tube of each seals: add, change or remove them.
+private struct SealantTubesEditor: View {
+    @State var tubes: [SealantTube]
+    let unit: String
+    let done: ([SealantTube]) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Sikaflex tube sizes").font(.headline)
+            Text("How much joint one tube seals depends on the joint's width and how deep the sealant is. Set it for each size here; every hardscape that uses the size is counted again.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 4) {
+                GridRow { Text("Tube size"); Text("\(unit) per tube"); Text("") }.font(.caption).foregroundStyle(.secondary)
+                ForEach($tubes) { $t in
+                    GridRow {
+                        TextField("", text: $t.name).textFieldStyle(.roundedBorder).frame(width: 180)
+                        ScaledField(value: $t.coverage, factor: 1, width: 64, places: 1)
+                        Button { tubes.removeAll { $0.id == t.id } } label: { Image(systemName: "minus.circle") }.buttonStyle(.borderless).disabled(tubes.count <= 1).help("Remove this size")
+                    }
+                }
+            }
+            HStack {
+                Button("Add Size") { tubes.append(SealantTube(name: "New tube", coverage: tubes.last?.coverage ?? 10)) }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Done") { done(tubes.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }); dismiss() }
+                    .keyboardShortcut(.defaultAction).disabled(tubes.contains { $0.coverage <= 0 })
+            }
+        }
+        .padding(14)
+        .frame(width: 330)
+    }
+}
+
 // MARK: - Hardscape
 
 /// Sitework ▸ Hardscape: a paved area from a closed superline and the grade breaks inside it, with what
@@ -102,6 +137,9 @@ struct HardscapeSheet: View {
     @State private var islands: Set<SuperlineRef> = []
     @State private var jointsOn = false
     @State private var joints = JointSpec(spacing: 10)
+    @State private var expansionOn = false
+    @State private var expansion = ExpansionJointSpec.suggested(thickness: 4.0 / 12, metric: false)
+    @State private var editingTubes = false
     @State private var reinforcementKind: Reinforcement.Kind?
     @State private var reinforcement = Reinforcement.stock(.mesh, metric: false)
     @State private var edges: [HardscapeEdge] = []
@@ -118,9 +156,11 @@ struct HardscapeSheet: View {
         let all = commands.superlines().map(\.ref)
         var steel: Reinforcement?
         if let kind = reinforcementKind { steel = reinforcement; steel?.kind = kind }
-        return Hardscape(id: hardscapeID, name: name.trimmingCharacters(in: .whitespaces), perimeter: perimeter, gradeBreaks: all.filter { breaks.contains($0) && !islands.contains($0) },
-                         section: section, finishSurface: finish, subgradeSurface: subgrade, notes: notes,
-                         islands: all.filter { islands.contains($0) }, joints: jointsOn ? joints : nil, reinforcement: steel, edges: edges, finishGradeSurface: finishGrade)
+        var h = Hardscape(id: hardscapeID, name: name.trimmingCharacters(in: .whitespaces), perimeter: perimeter, gradeBreaks: all.filter { breaks.contains($0) && !islands.contains($0) },
+                          section: section, finishSurface: finish, subgradeSurface: subgrade, notes: notes,
+                          islands: all.filter { islands.contains($0) }, joints: jointsOn ? joints : nil, reinforcement: steel, edges: edges, finishGradeSurface: finishGrade)
+        h.expansionJoints = expansionOn ? expansion : nil
+        return h
     }
     private var model: HardscapeBuilder.Model? { hardscape.map { HardscapeBuilder.build($0, project: p) } }
 
@@ -131,7 +171,7 @@ struct HardscapeSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(isEditing ? "Hardscape" : "Create Hardscape").font(.title3).fontWeight(.semibold)
             // Courses, curbs and warnings each add a row: past what the screen holds, the settings scroll.
-            let rows = CGFloat(section.layers.count) * 28 + CGFloat(max(edges.count, 1)) * 26 + CGFloat(m?.warnings.count ?? 0) * 30
+            let rows = CGFloat(section.layers.count) * 28 + CGFloat(max(edges.count, 1)) * 26 + CGFloat(m?.warnings.count ?? 0) * 30 + (expansionOn ? 74 : 28)
             ScrollWhenTall(tall: 540 + rows > dialogRoom, height: dialogRoom - 110) {
             HStack(alignment: .top, spacing: 18) {
                 // What it is drawn from.
@@ -241,6 +281,9 @@ struct HardscapeSheet: View {
                             }
                         }.font(.system(size: 11)).monospacedDigit()
                     }
+                    if let m, let t = m.expansion {
+                        Text(expansionText(t)).font(.system(size: 11)).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                    }
                     ForEach(m?.warnings ?? [], id: \.self) { Text($0).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
                     if perimeter == nil { Text("Choose the perimeter superline.").font(.caption).foregroundStyle(.orange) }
                 }
@@ -261,6 +304,15 @@ struct HardscapeSheet: View {
         .onAppear(perform: load)
     }
 
+    /// "Expansion joints 2, 100.0 ft: 10 lengths of filler, 10 of void cap, 9 tubes of Sikaflex".
+    private func expansionText(_ t: ExpansionTakeoff) -> String {
+        let u = p.linearUnit
+        var parts = ["\(t.fillerPieces) \(ReportDocument.stockLength(t.stockLength, u)) length\(t.fillerPieces == 1 ? "" : "s") of \(t.spec.size.name) filler"]
+        if t.spec.voidCap { parts.append("\(t.voidCapPieces) of void cap") }
+        if t.spec.sealant { parts.append("\(t.tubes) tube\(t.tubes == 1 ? "" : "s") of Sikaflex (\(t.spec.tube.name))") }
+        return String(format: "Expansion joints %d, %.1f %@: ", t.joints, t.length, u.abbreviation) + parts.joined(separator: ", ")
+    }
+
     private func steelText(_ r: ReinforcementTakeoff) -> String {
         let u = p.linearUnit.abbreviation, w = metric ? "kg" : "lb"
         switch r.kind {
@@ -268,6 +320,17 @@ struct HardscapeSheet: View {
         case .rebar: return String(format: "%@: %d bars, %.0f %@, %d stock bars, %.0f %@", r.summary, r.bars, r.barLength, u, r.stockBars, r.weight, w)
         case .fibre: return String(format: "%@: %.1f %@", r.summary, r.weight, w)
         }
+    }
+
+    /// The filler sizes to pick from, with the one in use when it is not one of the stock sizes.
+    private var jointSizes: [ExpansionJointSize] {
+        let stock = ExpansionJointSize.stock(metric: metric)
+        return stock.contains { $0.name == expansion.size.name } ? stock : [expansion.size] + stock
+    }
+    /// The drawing's tube sizes, with the one in use when the drawing no longer lists it.
+    private var tubeChoices: [SealantTube] {
+        let list = p.sealantTubes
+        return list.contains { $0.id == expansion.tube.id } ? list : [expansion.tube] + list
     }
 
     /// Joints, reinforcement, and curbs and thickened edges.
@@ -280,6 +343,38 @@ struct HardscapeSheet: View {
                 Text(u)
                 Picker("", selection: $joints.kind) { Text("Sawcut").tag("Sawcut"); Text("Tooled").tag("Tooled") }.labelsHidden().frame(width: 92).disabled(!jointsOn)
                 Toggle("Isolation joint at the edge", isOn: $joints.isolation).toggleStyle(.checkbox).disabled(!jointsOn)
+            }
+            // Expansion joints: the filler's size, how far apart and which way; a void cap and Sikaflex by the tube.
+            HStack(spacing: 6) {
+                Toggle("Expansion joints every", isOn: $expansionOn).toggleStyle(.checkbox)
+                ScaledField(value: $expansion.spacing, factor: 1, width: 50).disabled(!expansionOn)
+                Text(u)
+                Picker("", selection: $expansion.direction) { ForEach(ExpansionJointSpec.Direction.allCases) { Text($0.label).tag($0) } }
+                    .labelsHidden().frame(width: 116).disabled(!expansionOn)
+                    .help("Across: joints across the slab, spaced along its length. Lengthwise: joints running the length of the slab, spaced across its width. Both ways: a grid")
+                Text("Size")
+                Picker("", selection: Binding(get: { expansion.size.name }, set: { n in if let s = jointSizes.first(where: { $0.name == n }) { expansion.size = s } })) {
+                    ForEach(jointSizes) { Text($0.name).tag($0.name) }
+                }.labelsHidden().frame(width: 128).disabled(!expansionOn).help("The joint's width and how deep the filler goes")
+            }
+            if expansionOn {
+                HStack(spacing: 6) {
+                    Toggle("Void cap", isOn: $expansion.voidCap).toggleStyle(.checkbox).help("A cap over the filler that is pulled after the pour, leaving room for the sealant")
+                    Toggle("Sikaflex", isOn: $expansion.sealant).toggleStyle(.checkbox).help("Sealant in the joint, counted in tubes")
+                    Picker("", selection: Binding(get: { expansion.tube.id }, set: { id in if let t = tubeChoices.first(where: { $0.id == id }) { expansion.tube = t } })) {
+                        ForEach(tubeChoices) { Text($0.name).tag($0.id) }
+                    }.labelsHidden().frame(width: 150).disabled(!expansion.sealant)
+                    ScaledField(value: $expansion.tube.coverage, factor: 1, width: 46, places: 1).disabled(!expansion.sealant)
+                        .help("How much joint one tube of this size seals. Kept for the tube size in this drawing when the hardscape is saved")
+                    Text("\(u) per tube").foregroundStyle(expansion.sealant ? .primary : .secondary)
+                    Button("Tube Sizes…") { editingTubes = true }.controlSize(.small)
+                        .popover(isPresented: $editingTubes, arrowEdge: .bottom) {
+                            SealantTubesEditor(tubes: p.sealantTubes, unit: u) { list in
+                                commands.setSealantTubes(list)
+                                expansion.tube = list.first { $0.id == expansion.tube.id } ?? list.first ?? expansion.tube
+                            }
+                        }
+                }.padding(.leading, 20)
             }
             HStack(spacing: 6) {
                 Text("Reinforcement")
@@ -362,6 +457,8 @@ struct HardscapeSheet: View {
             finish = h.finishSurface; subgrade = h.subgradeSurface; finishGrade = h.finishGradeSurface; notes = h.notes
             islands = Set(h.islands); edges = h.edges
             jointsOn = h.joints != nil
+            expansionOn = h.expansionJoints != nil
+            expansion = h.expansionJoints ?? ExpansionJointSpec.suggested(thickness: max(h.section.concreteThickness, h.section.surface?.thickness ?? 0), metric: metric, tubes: p.sealantTubes)
             joints = h.joints ?? JointSpec.suggested(thickness: max(h.section.concreteThickness, h.section.surface?.thickness ?? 0), metric: metric)
             reinforcementKind = h.reinforcement?.kind
             reinforcement = h.reinforcement ?? .stock(.mesh, metric: metric)

@@ -1702,6 +1702,12 @@ final class PlanNSView: NSView {
                         for (p, q) in m.jointLines { ctx.move(to: toView(p.plan)); ctx.addLine(to: toView(q.plan)) }
                         ctx.strokePath()
                     }
+                    // Expansion joints: a heavier unbroken line, so they read apart from the control joints.
+                    if !m.expansionLines.isEmpty, scale * CGFloat(h.expansionJoints?.spacing ?? 0) > 6 {
+                        ctx.setStrokeColor(ink.withAlphaComponent(0.8).cgColor); ctx.setLineWidth(1.8); ctx.setLineDash(phase: 0, lengths: [])
+                        for (p, q) in m.expansionLines { ctx.move(to: toView(p.plan)); ctx.addLine(to: toView(q.plan)) }
+                        ctx.strokePath()
+                    }
                     ctx.restoreGState()
                 }
             }

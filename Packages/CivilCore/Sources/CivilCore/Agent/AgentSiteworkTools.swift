@@ -10,6 +10,16 @@ public extension Project {
         hardscapes.filter { !$0.listedLevels.isEmpty }.flatMap { HardscapeBuilder.build($0, project: self).listedSurfaces(unit: linearUnit) }
     }
 
+    /// Keeps a sealant tube size in the drawing's list (one of the same id or name is replaced), and gives the
+    /// hardscapes that use that tube its new length of joint per tube.
+    mutating func saveSealantTube(_ tube: SealantTube) {
+        var list = sealantTubes
+        var kept = tube
+        if let i = list.firstIndex(where: { $0.id == tube.id }) ?? list.firstIndex(where: { $0.name.caseInsensitiveCompare(tube.name) == .orderedSame }) { kept.id = list[i].id; list[i] = kept } else { list.append(kept) }
+        sealantTubes = list
+        for i in hardscapes.indices where hardscapes[i].expansionJoints?.tube.id == kept.id { hardscapes[i].expansionJoints?.tube = kept }
+    }
+
     /// Lists (or stops listing) levels of hardscapes as surfaces: each level named is switched on or off for
     /// the hardscapes named; a level left out is left as it is. Says which surfaces there are afterwards.
     @discardableResult
@@ -123,6 +133,15 @@ extension AgentToolbox {
             if j.isolation { jo["isolation_joint_length"] = .rounded(m.isolationLength, 2); jo["isolation_material"] = .string(j.isolationMaterial) }
             o["joints"] = .object(jo)
         }
+        if let t = m.expansion {
+            let e = t.spec
+            var eo: [String: JSONValue] = ["size": .string(e.size.name), "width": .rounded(e.size.width * small.perDrawingUnit, 3), "depth": .rounded(e.size.depth * small.perDrawingUnit, 2),
+                                           "spacing": .rounded(e.spacing, 3), "direction": .string(e.direction.rawValue), "joints": .number(Double(t.joints)), "length": .rounded(t.length, 2),
+                                           "filler_lengths": .number(Double(t.fillerPieces)), "filler_stock_length": .rounded(t.stockLength, 2), "void_cap": .bool(e.voidCap), "sealant": .bool(e.sealant)]
+            if e.voidCap { eo["void_cap_length"] = .rounded(t.voidCapLength, 2); eo["void_cap_lengths"] = .number(Double(t.voidCapPieces)) }
+            if e.sealant { eo["sealant_product"] = .string("Sikaflex"); eo["tube"] = .string(e.tube.name); eo["length_per_tube"] = .rounded(e.tube.coverage, 2); eo["tubes"] = .number(Double(t.tubes)) }
+            o["expansion_joints"] = .object(eo)
+        }
         if let r = m.reinforcement {
             var ro: [String: JSONValue] = ["kind": .string(r.kind.rawValue), "what": .string(r.summary)]
             switch r.kind {
@@ -184,6 +203,7 @@ extension AgentToolbox {
                                                   "islands": Schema.strings("Closed breaklines inside the perimeter to leave out of the pavement (a planter, a tree well, a column pad)."),
                                                   "island_vertices": Schema.array(["type": "array", "items": ["type": "array", "items": ["type": "number"]]], "Instead of islands: each island's [[x, y, z], …] (closed for you)."),
                                                   "joints": Schema.loose("Control joints for concrete: {spacing (drawing units; left out, 30 times the thickness up to 15 ft or 4.5 m), depth (inches or millimetres; left out, a quarter of the concrete), kind (Sawcut or Tooled), isolation (true for an isolation joint round the edge, islands included), isolation_material}. false for none."),
+                                                  "expansion_joints": Schema.loose("Expansion joints for concrete (full-depth joints with a filler, apart from the control joints, which then divide what lies between them): {spacing (drawing units; left out, 40 ft or 12 m), direction: across (joints across the slab, spaced along its length; the default) | along | both, size: a filler size by name such as \"1/2 in x 4 in\" (list_catalog lists them; left out, 1/2 in or 12 mm wide and as deep as the slab), void_cap: true for a void cap over the filler, sealant: true for Sikaflex in the joint, tube: the tube size by name (list_catalog lists the drawing's tubes; left out, the first), length_per_tube: how much joint one tube seals, in drawing units, which is also kept for that tube size in the drawing}. get_hardscape and the hardscape report give the joints, their length, the filler and void cap lengths to buy and the tubes. false removes them."),
                                                   "reinforcement": Schema.loose("Reinforcement for concrete: {kind: mesh | rebar | fibre}. mesh: mesh (designation), sheet_length and sheet_width (drawing units), lap (inches or millimetres), layers. rebar: bar (\"#4\", \"10M\"; list_catalog lists the sizes), spacing (inches or millimetres each way), layers (mats), stock_length (the length bars are bought in, drawing units), cover (clear distance to the edge, inches or millimetres). fibre: dosage (lb per cubic yard or kg per cubic metre). false for none."),
                                                   "curbs": Schema.array(Schema.loose("One curb or thickened edge: {section, kind, width, height, depth, gutter_width, gutter_drop, taper, line, flip, save_as}"),
                                                                         "Curbs and thickened edges, each {section: a curb section's name (list_catalog lists them), or kind: vertical | curbAndGutter | band | thickenedEdge to make one; sizes in inches or millimetres override the section's: width (the curb's top, or how far a thickened edge reaches in under the slab from the edge), height (above finish grade), depth (below finish grade; for a thickened edge its full depth), gutter_width and gutter_drop for curb and gutter, taper for a thickened edge (how far its inside face leans back per unit of rise: 0 or left out is plumb, 1 is a haunch at one to one, which adds to the width at the slab's underside); line: a breakline to follow (left out: the whole perimeter); flip: along a breakline, true to stand on the left of the line instead of the right; round the perimeter, true to stand beyond it instead of inside it; save_as: a name to keep the section under in the drawing's list}. Round the perimeter a curb stands inside it with its back on the perimeter, so the perimeter is the border of the work, and the slab and base stop at the curb (their volumes leave out what the curb stands in the place of); along another breakline it stands beside the line. A thickened edge hangs under the slab inside the line."),
@@ -276,6 +296,41 @@ extension AgentToolbox {
                         hardscape.joints = spec
                     }
                 } else { hardscape.joints = existing?.joints }
+                var tubeToSave: SealantTube?
+                if let e = a["expansion_joints"] {
+                    if e.bool == false { hardscape.expansionJoints = nil } else {
+                        let slab = section.concreteThickness > 0 ? section.concreteThickness : section.totalThickness
+                        var spec = existing?.expansionJoints ?? ExpansionJointSpec.suggested(thickness: slab, metric: metric, tubes: p.sealantTubes)
+                        if let v = e["spacing"]?.double { guard v > 0 else { throw AgentToolError("The expansion joint spacing must be more than zero.") }; spec.spacing = v }
+                        if let d = e["direction"]?.string?.lowercased(), !d.isEmpty {
+                            if d.contains("both") || d.contains("each") || d.contains("two") { spec.direction = .both } else if d.contains("along") || d.contains("length") && !d.contains("across") { spec.direction = .along }
+                            else if d.contains("across") || d.contains("one") || d.contains("trans") { spec.direction = .across }
+                            else { throw AgentToolError("An expansion joint direction is across, along or both.") }
+                        }
+                        if let wanted = e["size"]?.string, !wanted.isEmpty {
+                            let sizes = ExpansionJointSize.stock(metric: metric)
+                            func plain(_ t: String) -> String { t.lowercased().filter { !$0.isWhitespace && $0 != "\"" } .replacingOccurrences(of: "inch", with: "in") }
+                            guard let match = sizes.first(where: { plain($0.name) == plain(wanted) }) ?? sizes.first(where: { plain($0.name).replacingOccurrences(of: "in", with: "") == plain(wanted).replacingOccurrences(of: "in", with: "") }) else {
+                                throw AgentToolError("There is no expansion joint size \"\(wanted)\". There are: " + sizes.map(\.name).joined(separator: "; ") + ".")
+                            }
+                            spec.size = match
+                        }
+                        if let v = e["void_cap"]?.bool { spec.voidCap = v }
+                        if let v = e["sealant"]?.bool ?? e["sikaflex"]?.bool { spec.sealant = v }
+                        if let wanted = e["tube"]?.string, !wanted.isEmpty {
+                            let tubes = p.sealantTubes
+                            guard let match = tubes.first(where: { $0.name.caseInsensitiveCompare(wanted) == .orderedSame }) ?? tubes.first(where: { $0.name.lowercased().contains(wanted.lowercased()) }) else {
+                                throw AgentToolError("There is no sealant tube called \"\(wanted)\". There are: " + tubes.map(\.name).joined(separator: "; ") + ". save_sealant_tube adds one.")
+                            }
+                            spec.tube = match; spec.sealant = e["sealant"]?.bool ?? e["sikaflex"]?.bool ?? true
+                        } else if let current = p.sealantTubes.first(where: { $0.id == spec.tube.id }) { spec.tube = current }
+                        if let v = e["length_per_tube"]?.double ?? e["feet_per_tube"]?.double {
+                            guard v > 0 else { throw AgentToolError("The length of joint a tube seals must be more than zero.") }
+                            spec.tube.coverage = v; tubeToSave = spec.tube
+                        }
+                        hardscape.expansionJoints = spec
+                    }
+                } else { hardscape.expansionJoints = existing?.expansionJoints }
                 if let r = a["reinforcement"] {
                     if r.bool == false { hardscape.reinforcement = nil } else {
                         let kindText = r["kind"]?.string?.lowercased() ?? ""
@@ -375,6 +430,7 @@ extension AgentToolbox {
                         hardscape.islands.append(add(pts, closed: true, base: "\(hardscape.name) island"))
                     }
                     if let i = q.hardscapes.firstIndex(where: { $0.id == hardscape.id }) { q.hardscapes[i] = hardscape } else { q.hardscapes.append(hardscape) }
+                    if let tube = tubeToSave { q.saveSealantTube(tube) }
                     if !curbsToSave.isEmpty {
                         var list = q.curbSections
                         for var c in curbsToSave {
@@ -439,6 +495,26 @@ extension AgentToolbox {
                                     }),
                                     "note": h.section.hasBase ? .null : .string("This section has no base, so its finish grade is at its subgrade.")])
                 }), "thickness_unit": .string(small.name)])
+            },
+
+            AgentTool(name: "save_sealant_tube", title: "Save a sealant tube size",
+                      description: "Adds or changes a sealant tube size in the drawing: its name and how much joint one tube seals. Expansion joints (create_hardscape's expansion_joints) count their Sikaflex tubes with it, and hardscapes already using the tube are recounted. remove: true takes the size out of the list. list_catalog lists the tubes.",
+                      inputSchema: Schema.object(["name": Schema.string("The tube size, such as \"10.1 oz cartridge\" or \"20 oz sausage\" (an existing name is changed)."),
+                                                  "length_per_tube": Schema.number("How much joint one tube seals, in drawing units (feet per tube, or metres per tube)."),
+                                                  "remove": Schema.bool("Take this size out of the drawing's list.")], required: ["name"]), readOnly: false) { a in
+                let p = host.project
+                guard let name = a["name"]?.string?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { throw AgentToolError("Give the tube size a name.") }
+                let existing = p.sealantTubes.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+                if a["remove"]?.bool == true {
+                    guard let existing else { throw AgentToolError("There is no sealant tube called \"\(name)\". There are: " + p.sealantTubes.map(\.name).joined(separator: "; ") + ".") }
+                    guard p.sealantTubes.count > 1 else { throw AgentToolError("The drawing needs at least one sealant tube size.") }
+                    host.mutate("Agent: Remove Sealant Tube") { q in q.sealantTubes = q.sealantTubes.filter { $0.id != existing.id } }
+                } else {
+                    guard let coverage = a["length_per_tube"]?.double ?? a["feet_per_tube"]?.double ?? existing?.coverage, coverage > 0 else { throw AgentToolError("Give length_per_tube: how much joint one tube seals, more than zero.") }
+                    host.mutate("Agent: Save Sealant Tube") { q in q.saveSealantTube(SealantTube(id: existing?.id ?? UUID(), name: existing?.name ?? name, coverage: coverage)) }
+                }
+                let after = host.project
+                return AgentToolResult(json: ["sealant_tubes": .array(after.sealantTubes.map { ["name": .string($0.name), "length_per_tube": .rounded($0.coverage, 2)] }), "unit": .string(unitName(after.linearUnit))])
             },
 
             AgentTool(name: "save_formwork_template", title: "Save a formwork template",

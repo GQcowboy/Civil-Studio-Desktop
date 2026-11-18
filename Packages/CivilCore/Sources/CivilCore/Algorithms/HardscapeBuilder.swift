@@ -51,6 +51,9 @@ public enum HardscapeBuilder {
         public var jointLines: [(Point3D, Point3D)] = []
         public var jointLength = 0.0
         public var isolationLength = 0.0
+        /// Expansion joints, as lines at the finish surface, and what they take.
+        public var expansionLines: [(Point3D, Point3D)] = []
+        public var expansion: ExpansionTakeoff?
         public var reinforcement: ReinforcementTakeoff?
         public var curbs: [CurbRun] = []
         /// The finish surface: vertices at finish grade, triangles counter-clockwise in plan.

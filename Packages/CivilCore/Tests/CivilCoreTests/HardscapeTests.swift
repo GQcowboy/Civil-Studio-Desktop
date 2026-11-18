@@ -479,6 +479,26 @@ final class HardscapeTests: XCTestCase {
         XCTAssertFalse(fewer.contains { ($0["surfaces"]?.array ?? []).contains { $0["level"]?.string == "finishGrade" } })
         XCTAssertTrue(call("hardscape_surfaces", ["hardscapes": ["Court"]]).text.contains("Say which levels"))
         XCTAssertTrue(call("hardscape_surfaces", ["hardscapes": ["Nowhere"], "subgrade": true]).isError)
+        // Expansion joints, with a void cap and Sikaflex by the tube; the tube's length of joint is the drawing's to set.
+        XCTAssertEqual(catalog["sealant_tubes"]?.array?.count, 3); XCTAssertTrue(catalog["expansion_joint_sizes"]?.array?.contains(.string("3/4 in x 6 in")) ?? false)
+        let jointed = json(call("create_hardscape", ["name": "Court", "perimeter": "Court edge", "material": "concrete", "thickness": 6, "replace": true,
+                                                     "expansion_joints": ["spacing": 30, "direction": "both", "size": "3/4 in x 6 in", "void_cap": true, "tube": "20 oz", "length_per_tube": 18]]))["expansion_joints"]
+        XCTAssertEqual(jointed?["size"]?.string, "3/4 in x 6 in"); XCTAssertEqual(jointed?["direction"]?.string, "both"); XCTAssertEqual(jointed?["void_cap"]?.bool, true)
+        XCTAssertEqual(jointed?["tube"]?.string, "20 oz sausage"); XCTAssertEqual(jointed?["length_per_tube"]?.double, 18); XCTAssertEqual(jointed?["sealant_product"]?.string, "Sikaflex")
+        let run = jointed?["length"]?.double ?? 0
+        XCTAssertGreaterThan(run, 0); XCTAssertEqual(jointed?["tubes"]?.double, (run / 18).rounded(.up)); XCTAssertEqual(jointed?["filler_lengths"]?.double, (run / 10).rounded(.up))
+        XCTAssertEqual(jointed?["void_cap_lengths"]?.double, (run / 10).rounded(.up))
+        XCTAssertEqual(host.project.sealantTubes.first { $0.name == "20 oz sausage" }?.coverage, 18)
+        let tubes = json(call("save_sealant_tube", ["name": "20 oz sausage", "length_per_tube": 9]))["sealant_tubes"]?.array
+        XCTAssertEqual(tubes?.first { $0["name"]?.string == "20 oz sausage" }?["length_per_tube"]?.double, 9)
+        XCTAssertEqual(json(call("get_hardscape", ["hardscape": "Court"]))["expansion_joints"]?["tubes"]?.double, (run / 9).rounded(.up))
+        XCTAssertEqual(json(call("save_sealant_tube", ["name": "Pail", "length_per_tube": 500]))["sealant_tubes"]?.array?.count, 4)
+        XCTAssertEqual(json(call("save_sealant_tube", ["name": "Pail", "remove": true]))["sealant_tubes"]?.array?.count, 3)
+        XCTAssertTrue(call("create_report", ["report": "hardscape"]).text.contains("Expansion joint materials"))
+        XCTAssertTrue(call("create_hardscape", ["name": "Court", "perimeter": "Court edge", "material": "concrete", "thickness": 6, "replace": true, "expansion_joints": ["size": "2 in"]]).text.contains("There are: 3/8 in x 4 in"))
+        XCTAssertTrue(call("create_hardscape", ["name": "Court", "perimeter": "Court edge", "material": "concrete", "thickness": 6, "replace": true, "expansion_joints": ["tube": "bucket"]]).text.contains("save_sealant_tube"))
+        XCTAssertNotNil(json(call("create_hardscape", ["name": "Court", "perimeter": "Court edge", "material": "concrete", "thickness": 6, "replace": true]))["expansion_joints"])     // kept when not mentioned
+        XCTAssertNil(json(call("create_hardscape", ["name": "Court", "perimeter": "Court edge", "material": "concrete", "thickness": 6, "replace": true, "expansion_joints": false]))["expansion_joints"])
         // A thickened edge is as wide as asked (18 in), and wider at the slab's underside only when it is given a taper.
         func footing(_ taper: Double?) -> JSONValue? {
             var curb: [String: JSONValue] = ["kind": "thickened edge", "width": 18, "depth": 24]
@@ -538,6 +558,98 @@ final class HardscapeTests: XCTestCase {
         let s = JointSpec.suggested(thickness: 0.5, metric: false)
         XCTAssertEqual(s.spacing, 15, accuracy: 1e-9); XCTAssertEqual(JointSpec.suggested(thickness: 4.0 / 12, metric: false).spacing, 10, accuracy: 1e-9)
         XCTAssertEqual(JointSpec.suggested(thickness: 0.1, metric: true).spacing, 3, accuracy: 1e-9)
+    }
+
+    func testExpansionJointsVoidCapAndSealant() throws {
+        // Filler sizes, and the one a slab starts from: the usual width, as deep as the slab or the next size down.
+        XCTAssertEqual(ExpansionJointSize.suggested(thickness: 4.0 / 12, metric: false).name, "1/2 in x 4 in")
+        XCTAssertEqual(ExpansionJointSize.suggested(thickness: 0.5, metric: false).name, "1/2 in x 6 in")
+        XCTAssertEqual(ExpansionJointSize.suggested(thickness: 5.0 / 12, metric: false).name, "1/2 in x 4 in")
+        XCTAssertEqual(ExpansionJointSize.suggested(thickness: 0.15, metric: true).name, "12 x 150 mm")
+        XCTAssertTrue(ExpansionJointSize.stock(metric: false).map(\.name).contains("1/2 in x 3-1/2 in"))
+        XCTAssertEqual(SealantTube.stock(metric: false).map(\.name), ["10.1 oz cartridge", "20 oz sausage", "29 oz cartridge"])
+        XCTAssertEqual(SealantTube.stock(metric: false).map(\.coverage), [12, 24, 35])
+
+        // An 80 by 40 slab, joints across its length every 40 ft: one joint across the middle, 40 ft long.
+        var h = hardscape()
+        var e = ExpansionJointSpec.suggested(thickness: 0.5, metric: false)
+        XCTAssertEqual(e.spacing, 40); XCTAssertEqual(e.direction, .across); XCTAssertFalse(e.voidCap); XCTAssertFalse(e.sealant)
+        h.expansionJoints = e
+        var m = HardscapeBuilder.build(h, perimeter: rect(80, 40), gradeBreaks: [])
+        var t = try XCTUnwrap(m.expansion)
+        XCTAssertEqual(t.joints, 1); XCTAssertEqual(t.length, 40, accuracy: 1e-9); XCTAssertEqual(m.expansionLines.count, 1)
+        XCTAssertEqual(m.expansionLines[0].0.x, 40, accuracy: 1e-9); XCTAssertEqual(m.expansionLines[0].0.z, 100, accuracy: 1e-9)
+        XCTAssertEqual(t.fillerPieces, 4); XCTAssertEqual(t.stockLength, 10)                       // 10 ft lengths
+        XCTAssertEqual(t.voidCapPieces, 0); XCTAssertEqual(t.tubes, 0); XCTAssertTrue(m.warnings.isEmpty, "\(m.warnings)")
+        // With a void cap and Sikaflex: the same length of each, and tubes at the tube's feet per tube.
+        e.voidCap = true; e.sealant = true
+        h.expansionJoints = e
+        t = try XCTUnwrap(HardscapeBuilder.build(h, perimeter: rect(80, 40), gradeBreaks: []).expansion)
+        XCTAssertEqual(t.voidCapLength, 40, accuracy: 1e-9); XCTAssertEqual(t.voidCapPieces, 4)
+        XCTAssertEqual(t.sealantLength, 40, accuracy: 1e-9); XCTAssertEqual(t.tubes, 4)             // 40 ft at 12 ft a tube
+        e.tube.coverage = 6.1
+        h.expansionJoints = e
+        XCTAssertEqual(HardscapeBuilder.build(h, perimeter: rect(80, 40), gradeBreaks: []).expansion?.tubes, 7)
+        e.tube = SealantTube.stock(metric: false)[2]
+        // The other way, and both ways: every 30 ft is two joints across (80 ft in three) and one along (40 ft in two).
+        e.spacing = 30; e.direction = .along
+        h.expansionJoints = e
+        t = try XCTUnwrap(HardscapeBuilder.build(h, perimeter: rect(80, 40), gradeBreaks: []).expansion)
+        XCTAssertEqual(t.joints, 1); XCTAssertEqual(t.length, 80, accuracy: 1e-9)
+        e.direction = .both
+        h.expansionJoints = e
+        m = HardscapeBuilder.build(h, perimeter: rect(80, 40), gradeBreaks: [])
+        t = try XCTUnwrap(m.expansion)
+        XCTAssertEqual(t.joints, 3); XCTAssertEqual(t.length, 160, accuracy: 1e-9); XCTAssertEqual(t.fillerPieces, 16); XCTAssertEqual(t.tubes, 5)   // 160 ft at 35 ft a tube
+        XCTAssertEqual(Set(m.expansionLines.filter { abs($0.0.x - $0.1.x) < 1e-9 }.map { ($0.0.x * 1000).rounded() / 1000 }), [26.667, 53.333])
+        // Control joints divide what lies between the expansion joints, and never fall on one.
+        e.spacing = 40; e.direction = .across
+        h.expansionJoints = e; h.joints = JointSpec(spacing: 15)
+        m = HardscapeBuilder.build(h, perimeter: rect(80, 40), gradeBreaks: [])
+        let across = m.jointLines.filter { abs($0.0.x - $0.1.x) < 1e-9 }.map { ($0.0.x * 1000).rounded() / 1000 }.sorted()
+        XCTAssertEqual(across, [13.333, 26.667, 53.333, 66.667])
+        XCTAssertEqual(m.jointLength, 4 * 40 + 2 * 80, accuracy: 1e-9); XCTAssertEqual(m.expansion?.length ?? 0, 40, accuracy: 1e-9)
+        h.expansionJoints = nil
+        XCTAssertEqual(HardscapeBuilder.build(h, perimeter: rect(80, 40), gradeBreaks: []).jointLines.filter { abs($0.0.x - $0.1.x) < 1e-9 }.count, 5)   // one of them at 40
+        h.joints = nil; h.expansionJoints = e
+        // An island cuts a joint; a spacing wider than the slab, a filler deeper than it and asphalt each say so.
+        m = HardscapeBuilder.build(h, perimeter: rect(80, 40), gradeBreaks: [], islands: [rect(10, 10, x0: 35, y0: 15)])
+        XCTAssertEqual(m.expansion?.length ?? 0, 30, accuracy: 1e-9); XCTAssertEqual(m.expansionLines.count, 2); XCTAssertEqual(m.expansion?.joints, 1)
+        e.spacing = 100; e.size = ExpansionJointSize.stock(metric: false).last!
+        h.expansionJoints = e
+        m = HardscapeBuilder.build(h, perimeter: rect(80, 40), gradeBreaks: [])
+        XCTAssertEqual(m.expansion?.joints, 0); XCTAssertTrue(m.warnings.contains { $0.contains("wider than the slab") }); XCTAssertTrue(m.warnings.contains { $0.contains("deeper than the concrete") })
+        var tar = hardscape(PavementSection.stock(metric: false)[3]); tar.expansionJoints = e
+        XCTAssertTrue(HardscapeBuilder.build(tar, perimeter: rect(80, 40), gradeBreaks: []).warnings.contains { $0.contains("not concrete") })
+
+        // Saved with the drawing; a hardscape saved before expansion joints has none.
+        var (p, pad) = drawing()
+        e = ExpansionJointSpec.suggested(thickness: 0.5, metric: false, tubes: p.sealantTubes)
+        e.spacing = 20; e.voidCap = true; e.sealant = true
+        pad.expansionJoints = e
+        p.hardscapes = [pad]
+        XCTAssertNil(p.sealantTubeLibrary); XCTAssertEqual(p.sealantTubes.count, 3)
+        XCTAssertEqual(try ProjectCodec.decode(try ProjectCodec.encode(p)).hardscapes[0].expansionJoints, e)
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(pad)) as? [String: Any])
+        old["expansionJoints"] = nil
+        XCTAssertNil(try JSONDecoder().decode(Hardscape.self, from: JSONSerialization.data(withJSONObject: old)).expansionJoints)
+        // The drawing's tube sizes: a new length of joint per tube reaches the hardscapes that use the size.
+        var tube = p.sealantTubes[0]; tube.coverage = 8
+        p.saveSealantTube(tube)
+        XCTAssertEqual(p.sealantTubeLibrary?.count, 3); XCTAssertEqual(p.hardscapes[0].expansionJoints?.tube.coverage, 8)
+        p.saveSealantTube(SealantTube(name: "5 gal pail", coverage: 700))
+        XCTAssertEqual(p.sealantTubes.map(\.name).last, "5 gal pail")
+        XCTAssertEqual(try ProjectCodec.decode(try ProjectCodec.encode(p)).sealantTubes, p.sealantTubes)
+        // On the report: the joints of each hardscape, and what to buy over all of them.
+        let pm = HardscapeBuilder.build(p.hardscapes[0], project: p)                 // 40 by 20: one joint across, 20 ft
+        let r = ReportDocument.hardscapes([pm, pm], project: p)
+        let joints = try XCTUnwrap(r.tables.first { $0.heading == "Expansion joints" })
+        XCTAssertEqual(joints.columns.count, 12); XCTAssertEqual(joints.rows.count, 2)
+        XCTAssertEqual(joints.rows[0], ["Pad", "1/2 in x 6 in", "20.00", "Across", "1", "20.00", "2", "20.00", "2", "10.1 oz cartridge", "8.00", "3"])
+        let buy = try XCTUnwrap(r.tables.first { $0.heading == "Expansion joint materials" })
+        XCTAssertEqual(buy.rows.map { $0[0] }, ["Expansion joint filler 1/2 in x 6 in", "Void cap, 1/2 in", "Sikaflex, 10.1 oz cartridge"])
+        XCTAssertEqual(buy.rows.map { $0[2] }, ["4", "4", "5"])                      // 40 ft in all: four 10 ft lengths, five tubes at 8 ft
+        XCTAssertNil(ReportDocument.hardscapes([HardscapeBuilder.build(hardscape(), perimeter: rect(40, 20), gradeBreaks: [])], project: p).tables.first { $0.heading == "Expansion joints" })
     }
 
     func testReinforcementTakeoff() {

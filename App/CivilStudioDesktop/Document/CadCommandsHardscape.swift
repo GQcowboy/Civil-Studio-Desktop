@@ -158,6 +158,8 @@ extension AppCommands {
         let isNew = document.project.hardscape(id: h.id) == nil
         document.mutate(isNew ? "Create Hardscape" : "Edit Hardscape") { p in
             if let i = p.hardscapes.firstIndex(where: { $0.id == h.id }) { p.hardscapes[i] = h } else { p.hardscapes.append(h) }
+            // A length of joint per tube typed for this hardscape is the tube size's from now on.
+            if let e = h.expansionJoints, e.sealant, p.sealantTubes.first(where: { $0.id == e.tube.id }) != e.tube { p.saveSealantTube(e.tube) }
         }
         document.viewState.selection = .hardscape(h.id)
         document.viewState.selectedRefs = []
@@ -167,6 +169,11 @@ extension AppCommands {
         msg += m.layers.map { String(format: ", %@ %.2f %@", $0.layer.name.lowercased(), q.reported($0.volume), q.reportedLabel) }.joined()
         let surfaces = h.listedLevels.map { h.surfaceName($0) }
         if !surfaces.isEmpty { msg += "; surface\(surfaces.count == 1 ? "" : "s") \(surfaces.joined(separator: " and "))" }
+        if let t = m.expansion {
+            msg += String(format: "; %d expansion joint%@, %.1f %@", t.joints, t.joints == 1 ? "" : "s", t.length, p.linearUnit.abbreviation)
+            if t.spec.voidCap { msg += ", void cap" }
+            if t.spec.sealant { msg += ", \(t.tubes) tube\(t.tubes == 1 ? "" : "s") of Sikaflex" }
+        }
         msg += "."
         document.viewState.log(msg); document.engine.log(msg)
         for w in m.warnings { document.engine.log("** \(h.name): \(w) **") }
@@ -187,6 +194,16 @@ extension AppCommands {
             p.pavementSections = list
         }
         document.engine.log("Saved the pavement section \(s.name) in this drawing.")
+    }
+
+    /// The drawing's sealant tube sizes, with how much joint each seals; hardscapes that use a size follow it.
+    func setSealantTubes(_ list: [SealantTube]) {
+        guard !list.isEmpty, list != document.project.sealantTubes else { return }
+        document.mutate("Sealant Tube Sizes") { p in
+            p.sealantTubes = list
+            for t in list { p.saveSealantTube(t) }
+        }
+        document.engine.log("Sealant tube sizes: " + list.map { String(format: "%@ %.1f %@ per tube", $0.name, $0.coverage, document.project.linearUnit.abbreviation) }.joined(separator: ", ") + ".")
     }
 
     /// Keeps a curb section in the drawing's own list (replacing one of the same name).

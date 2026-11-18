@@ -594,6 +594,12 @@ struct HardscapeSummary: View {
                     GridRow { Text(c.section.kind.label).foregroundStyle(.secondary); Text(String(format: "%.1f %@, %.2f %@", c.length, u, q.reported(c.volume), q.reportedLabel)).monospacedDigit() }
                 }
                 if h.joints != nil { GridRow { Text("Joints").foregroundStyle(.secondary); Text(String(format: "%.1f %@", model.jointLength, u) + (model.isolationLength > 0 ? String(format: ", isolation %.1f %@", model.isolationLength, u) : "")).monospacedDigit() } }
+                if let t = model.expansion {
+                    GridRow {
+                        Text("Expansion joints").foregroundStyle(.secondary)
+                        Text(String(format: "%d, %.1f %@, %@", t.joints, t.length, u, t.spec.size.name) + (t.spec.voidCap ? ", void cap" : "") + (t.spec.sealant ? ", \(t.tubes) tube\(t.tubes == 1 ? "" : "s") of Sikaflex" : "")).monospacedDigit()
+                    }
+                }
                 if let r = model.reinforcement { GridRow { Text("Reinforcement").foregroundStyle(.secondary); Text(r.summary) } }
             }.font(.system(size: 11))
             ForEach(model.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }

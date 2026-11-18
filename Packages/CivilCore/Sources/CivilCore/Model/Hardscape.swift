@@ -188,6 +188,8 @@ public struct Hardscape: Identifiable, Hashable, Codable, Sendable {
     public var reinforcement: Reinforcement?
     /// Curbs and thickened edges along the perimeter or along other superlines.
     public var edges: [HardscapeEdge] = []
+    /// Expansion joints across the slab; nil for none.
+    public var expansionJoints: ExpansionJointSpec?
 
     public init(id: UUID = UUID(), name: String, perimeter: SuperlineRef, gradeBreaks: [SuperlineRef] = [], section: PavementSection, finishSurface: Bool = true, subgradeSurface: Bool = false, notes: String = "",
                 islands: [SuperlineRef] = [], joints: JointSpec? = nil, reinforcement: Reinforcement? = nil, edges: [HardscapeEdge] = [], finishGradeSurface: Bool = false) {
@@ -196,7 +198,7 @@ public struct Hardscape: Identifiable, Hashable, Codable, Sendable {
         self.islands = islands; self.joints = joints; self.reinforcement = reinforcement; self.edges = edges
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, perimeter, gradeBreaks, section, finishSurface, subgradeSurface, finishGradeSurface, notes, islands, joints, reinforcement, edges }
+    private enum CodingKeys: String, CodingKey { case id, name, perimeter, gradeBreaks, section, finishSurface, subgradeSurface, finishGradeSurface, notes, islands, joints, reinforcement, edges, expansionJoints }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -213,6 +215,7 @@ public struct Hardscape: Identifiable, Hashable, Codable, Sendable {
         joints = try c.decodeIfPresent(JointSpec.self, forKey: .joints)
         reinforcement = try c.decodeIfPresent(Reinforcement.self, forKey: .reinforcement)
         edges = try c.decodeIfPresent([HardscapeEdge].self, forKey: .edges) ?? []
+        expansionJoints = try c.decodeIfPresent(ExpansionJointSpec.self, forKey: .expansionJoints)
     }
 
     /// Ids of the surfaces a hardscape lists, the same from one launch to the next.
@@ -273,6 +276,97 @@ public struct JointSpec: Hashable, Codable, Sendable {
         let most = metric ? 4.5 : 15.0, least = metric ? 1.2 : 4.0
         return JointSpec(spacing: max(least, min(most, thickness * 30)), isolationMaterial: metric ? "12 mm fibre expansion joint" : "1/2 in fibre expansion joint")
     }
+}
+
+/// A size of expansion joint filler (fibre board, foam): how wide the joint is and how deep the filler goes.
+public struct ExpansionJointSize: Identifiable, Hashable, Codable, Sendable {
+    public var id: String { name }
+    public var name: String
+    /// The joint's width (the filler's thickness) and the filler's depth, in drawing units.
+    public var width: Double
+    public var depth: Double
+    public init(name: String, width: Double, depth: Double) { self.name = name; self.width = width; self.depth = depth }
+
+    /// The joint's width as the size names it: "1/2 in", "12 mm". A void cap is sold by this width.
+    public var widthLabel: String {
+        let first = name.components(separatedBy: " x ").first ?? name
+        return first.hasSuffix("in") || first.hasSuffix("mm") ? first : first + " mm"
+    }
+
+    /// The sizes filler is sold in.
+    public static func stock(metric: Bool) -> [ExpansionJointSize] {
+        if metric {
+            return [(10, 100), (12, 100), (12, 150), (20, 100), (20, 150), (25, 150), (25, 200)].map { ExpansionJointSize(name: "\($0.0) x \($0.1) mm", width: Double($0.0) / 1000, depth: Double($0.1) / 1000) }
+        }
+        return [("3/8", 0.375, 4.0), ("1/2", 0.5, 3.5), ("1/2", 0.5, 4), ("1/2", 0.5, 6), ("1/2", 0.5, 8), ("3/4", 0.75, 4), ("3/4", 0.75, 6), ("3/4", 0.75, 8), ("1", 1, 4), ("1", 1, 6), ("1", 1, 8)].map {
+            ExpansionJointSize(name: "\($0.0) in x \($0.2 == $0.2.rounded() ? String(Int($0.2)) : "3-1/2") in", width: $0.1 / 12, depth: $0.2 / 12)
+        }
+    }
+    /// The size to start from for a slab: the usual width (1/2 in or 12 mm), as deep as the slab or the
+    /// nearest size that is not deeper.
+    public static func suggested(thickness: Double, metric: Bool) -> ExpansionJointSize {
+        let all = stock(metric: metric), usual = metric ? 0.012 : 0.5 / 12
+        let same = all.filter { abs($0.width - usual) < 1e-9 }
+        return same.filter { $0.depth <= thickness + 1e-9 }.max { $0.depth < $1.depth } ?? same.min { $0.depth < $1.depth } ?? all[0]
+    }
+}
+
+/// A size of sealant tube and how much joint one tube seals. The lengths are the drawing's to set: they
+/// depend on how wide and deep the bead is.
+public struct SealantTube: Identifiable, Hashable, Codable, Sendable {
+    public var id: UUID
+    public var name: String
+    /// How much joint one tube seals, in drawing units of length (feet per tube, or metres per tube).
+    public var coverage: Double
+    public init(id: UUID = UUID(), name: String, coverage: Double) { self.id = id; self.name = name; self.coverage = coverage }
+
+    /// The usual tubes, with what each seals of a 1/2 in joint filled 1/4 in deep (12 mm by 6 mm).
+    public static func stock(metric: Bool) -> [SealantTube] {
+        let sizes: [(String, Double)] = metric
+            ? [("300 mL cartridge", 4.2), ("600 mL sausage", 8.3), ("850 mL cartridge", 11.8)]
+            : [("10.1 oz cartridge", 12), ("20 oz sausage", 24), ("29 oz cartridge", 35)]
+        return sizes.map { SealantTube(id: PipeNetwork.stableID("sealant-tube|\($0.0)"), name: $0.0, coverage: $0.1) }
+    }
+}
+
+/// Expansion joints across a concrete hardscape: full-depth joints with a filler, at a spacing, one way or
+/// both, with an optional void cap over the filler and sealant in the joint.
+public struct ExpansionJointSpec: Hashable, Codable, Sendable {
+    public enum Direction: String, Codable, CaseIterable, Identifiable, Sendable {
+        /// Joints across the slab, spaced along its length (the usual way for a walk or a drive).
+        case across
+        /// Joints running the length of the slab, spaced across its width.
+        case along
+        case both
+        public var id: String { rawValue }
+        public var label: String {
+            switch self {
+            case .across: return "Across"
+            case .along: return "Lengthwise"
+            case .both: return "Both ways"
+            }
+        }
+    }
+    /// The most between expansion joints, in drawing units.
+    public var spacing: Double
+    public var direction: Direction
+    public var size: ExpansionJointSize
+    /// A void cap over the filler: a strip that is pulled after the pour to leave room for the sealant.
+    public var voidCap: Bool
+    /// Sikaflex in the joint, and the tube it comes in.
+    public var sealant: Bool
+    public var tube: SealantTube
+
+    public init(spacing: Double, direction: Direction = .across, size: ExpansionJointSize, voidCap: Bool = false, sealant: Bool = false, tube: SealantTube) {
+        self.spacing = spacing; self.direction = direction; self.size = size; self.voidCap = voidCap; self.sealant = sealant; self.tube = tube
+    }
+
+    /// What to start from for a slab: every 40 ft (12 m), across the length, filler as deep as the slab.
+    public static func suggested(thickness: Double, metric: Bool, tubes: [SealantTube]? = nil) -> ExpansionJointSpec {
+        ExpansionJointSpec(spacing: metric ? 12 : 40, size: .suggested(thickness: thickness, metric: metric), tube: (tubes ?? SealantTube.stock(metric: metric)).first ?? SealantTube.stock(metric: metric)[0])
+    }
+    /// The length filler and void cap are sold in: 10 ft, or 3 m.
+    public static func stockLength(metric: Bool) -> Double { metric ? 3 : 10 }
 }
 
 /// A reinforcing bar size: its diameter in drawing units and its weight per drawing unit of length

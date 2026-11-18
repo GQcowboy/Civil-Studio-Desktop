@@ -24,8 +24,32 @@ public extension ReportDocument {
         struct Total { var volume = 0.0, area = 0.0, tons = 0.0, cost = 0.0, hasTons = false, hasCost = false }
         var totals: [String: Total] = [:], order: [String] = []
         var planArea = 0.0, notes: [String] = []
+        // Expansion joints: a row for each hardscape, and what to buy over all of them, by size and by tube.
+        var expansionRows: [[String]] = []
+        var filler: [String: Double] = [:], caps: [String: Double] = [:], sealed: [UUID: (tube: SealantTube, length: Double)] = [:]
+        var fillerOrder: [String] = [], capOrder: [String] = [], tubeOrder: [UUID] = []
+        let stock = ExpansionJointSpec.stockLength(metric: u.isMetric)
         for m in models {
             let h = m.hardscape
+            if let t = m.expansion {
+                let e = t.spec
+                expansionRows.append([h.name, e.size.name, n(e.spacing), e.direction.label, "\(t.joints)", n(t.length), "\(t.fillerPieces)",
+                                      e.voidCap ? n(t.voidCapLength) : "", e.voidCap ? "\(t.voidCapPieces)" : "",
+                                      e.sealant ? e.tube.name : "", e.sealant ? n(e.tube.coverage) : "", e.sealant ? "\(t.tubes)" : ""])
+                if t.length > 0 {
+                    if filler[e.size.name] == nil { fillerOrder.append(e.size.name) }
+                    filler[e.size.name, default: 0] += t.length
+                    if e.voidCap {
+                        let width = e.size.widthLabel
+                        if caps[width] == nil { capOrder.append(width) }
+                        caps[width, default: 0] += t.length
+                    }
+                    if e.sealant {
+                        if sealed[e.tube.id] == nil { tubeOrder.append(e.tube.id) }
+                        sealed[e.tube.id] = (e.tube, (sealed[e.tube.id]?.length ?? 0) + t.length)
+                    }
+                }
+            }
             planArea += m.planArea
             let slope = m.slopeRange.map { String(format: "%.2f%% to %.2f%%", $0.lowerBound, $0.upperBound) } ?? ""
             let z = m.elevationRange.map { "\(n($0.lowerBound)) to \(n($0.upperBound))" } ?? ""
@@ -79,6 +103,17 @@ public extension ReportDocument {
         ]
         if !curbRows.isEmpty { d.tables.append(Table(heading: "Curbs and edges", columns: ["Hardscape", "Section", "Kind", "Along", "Length (\(lu))", "Section (\(lu)²)", "Volume (\(vu))", "Weight (\(q.weightLabel))", "Cost"], rows: curbRows)) }
         if !jointRows.isEmpty { d.tables.append(Table(heading: "Joints", columns: ["Hardscape", "Control joints", "Spacing (\(lu))", "Depth", "Length (\(lu))", "Isolation joint (\(lu))", "Isolation material"], rows: jointRows)) }
+        if !expansionRows.isEmpty {
+            d.tables.append(Table(heading: "Expansion joints",
+                                  columns: ["Hardscape", "Size", "Spacing (\(lu))", "Direction", "Joints", "Length (\(lu))", "Filler (\(stockLength(stock, u)) lengths)", "Void cap (\(lu))", "Void cap (\(stockLength(stock, u)) lengths)", "Sikaflex tube", "\(lu) per tube", "Tubes"],
+                                  rows: expansionRows))
+            // Bought over the whole job: offcuts and part tubes carry from one hardscape to the next.
+            var buy: [[String]] = []
+            for size in fillerOrder { let l = filler[size]!; buy.append(["Expansion joint filler \(size)", stockLength(stock, u), "\(ExpansionTakeoff.pieces(l, stock: stock))", n(l)]) }
+            for width in capOrder { let l = caps[width]!; buy.append(["Void cap, \(width)", stockLength(stock, u), "\(ExpansionTakeoff.pieces(l, stock: stock))", n(l)]) }
+            for id in tubeOrder { let s = sealed[id]!; buy.append(["Sikaflex, \(s.tube.name)", "\(n(s.tube.coverage)) \(lu) per tube", "\(ExpansionTakeoff.tubes(s.length, coverage: s.tube.coverage))", n(s.length)]) }
+            if !buy.isEmpty { d.tables.append(Table(heading: "Expansion joint materials", columns: ["Item", "Comes in", "Quantity", "Joint (\(lu))"], rows: buy)) }
+        }
         if !steelRows.isEmpty { d.tables.append(Table(heading: "Reinforcement", columns: ["Hardscape", "Kind", "What", "Quantity"], rows: steelRows)) }
         d.notes = ["Thickness is measured straight down from the finish surface, so a course's volume is its plan area times its thickness."] + notes
         return d
