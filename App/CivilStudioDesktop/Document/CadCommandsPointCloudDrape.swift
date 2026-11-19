@@ -11,78 +11,6 @@ import CivilCore
 // "Point Cloud Features" site); a superline is updated where it is, or copied. The reading of the cloud is
 // `CloudDrape` in CivilCore; the points come from the whole file, not from what happens to be on screen.
 
-/// Reads the points of a cloud that lie beside a stretch of a line, straight from its file. Any thread.
-final class CloudStripReader {
-    let cloud: PointCloud
-    let file: LasFile
-    let hierarchy: PointCloudHierarchy
-    let unit: LinearUnit
-    let halfWidth: Double
-    var isCancelled: (() -> Bool)?
-    private(set) var cancelled = false
-    private(set) var failed: Error?
-    /// Decoded nodes, kept while neighbouring stretches of the line want them again.
-    private var blocks: [VoxelKey: PointBlock] = [:]
-    private var order: [VoxelKey] = []
-    private var held = 0
-    private let budget = 12_000_000
-
-    init(cloud: PointCloud, file: LasFile, hierarchy: PointCloudHierarchy, unit: LinearUnit, halfWidth: Double) {
-        self.cloud = cloud; self.file = file; self.hierarchy = hierarchy; self.unit = unit; self.halfWidth = halfWidth
-    }
-
-    private func block(_ k: VoxelKey, _ e: CopcEntry) -> PointBlock? {
-        if let b = blocks[k] { return b }
-        do {
-            let b = file.decode(try file.records(of: e))
-            blocks[k] = b; order.append(k); held += b.count
-            while held > budget, order.count > 1 { let old = order.removeFirst(); held -= blocks[old]?.count ?? 0; blocks[old] = nil }
-            return b
-        } catch { failed = error; return nil }
-    }
-
-    /// The cloud's shown points within the half width of the stretch a→b and of its two ends, each with its
-    /// distance along it from `a` (negative before `a`, more than the length past `b`).
-    func samples(from a: Point2D, to b: Point2D) -> [CloudDrape.Sample] {
-        let len = a.distance(to: b)
-        guard len > 1e-9, !cancelled else { return [] }
-        let dir = (b - a) * (1 / len)
-        let h = file.header
-        var out: [CloudDrape.Sample] = []
-        // The stretch, run on by the half width at both ends, is read in pieces, so that a long line running
-        // corner to corner does not ask for every node in the rectangle it spans.
-        let from = -halfWidth, to = len + halfWidth
-        let pieces = max(1, Int(((to - from) / max(halfWidth * 40, len / 400)).rounded(.up)))
-        for i in 0..<pieces {
-            if isCancelled?() == true { cancelled = true; return [] }
-            let s0 = from + (to - from) * Double(i) / Double(pieces), s1 = from + (to - from) * Double(i + 1) / Double(pieces)
-            let p0 = Point2D(x: a.x + dir.dx * s0, y: a.y + dir.dy * s0), p1 = Point2D(x: a.x + dir.dx * s1, y: a.y + dir.dy * s1)
-            let (lo, hi) = cloud.fileBox(over: Bounds2D(minX: min(p0.x, p1.x) - halfWidth, minY: min(p0.y, p1.y) - halfWidth, maxX: max(p0.x, p1.x) + halfWidth, maxY: max(p0.y, p1.y) + halfWidth), drawingUnit: unit)
-            var stack: [VoxelKey] = [.root]
-            while let k = stack.popLast() {
-                guard let e = hierarchy.entry(k) else { continue }
-                let nb = hierarchy.bounds(of: k)
-                guard nb.max.x >= lo.x, nb.min.x <= hi.x, nb.max.y >= lo.y, nb.min.y <= hi.y, nb.max.z >= lo.z, nb.min.z <= hi.z else { continue }
-                stack.append(contentsOf: hierarchy.childKeys(of: k))
-                guard e.pointCount > 0, let blk = block(k, e) else { continue }
-                for j in 0..<blk.count {
-                    let fp = blk.point(j, header: h)
-                    guard fp.x >= lo.x, fp.x <= hi.x, fp.y >= lo.y, fp.y <= hi.y else { continue }
-                    let d = cloud.toDrawing(fp, drawingUnit: unit)
-                    let v = d.plan - a
-                    let along = v.dx * dir.dx + v.dy * dir.dy
-                    // Each piece takes the points from its start up to (not at) its end; the last takes its end too.
-                    guard along >= s0, i == pieces - 1 ? along <= s1 : along < s1, abs(v.dx * dir.dy - v.dy * dir.dx) <= halfWidth else { continue }
-                    let cls = Int(blk.classification[j])
-                    guard cloud.shows(d, class: cls) else { continue }
-                    out.append(.init(along: along, z: d.z, cls: cloud.classification(of: d, original: cls)))
-                }
-            }
-        }
-        return out
-    }
-}
-
 /// One thing to drape: where it runs in plan, and what it is.
 struct DrapeSource: Equatable {
     var ref: EntityRef
@@ -139,37 +67,12 @@ extension AppCommands {
         return loaded.first(where: crosses) ?? loaded.first
     }
 
-    /// The usual settings for a drawing in this unit: read within half a foot (15 cm), a vertex every 5 ft (2 m),
-    /// vertices that change the line by less than 0.03 ft (1 cm) dropped.
-    /// For a sparse cloud the search distance is widened to one and a half times the distance between its
-    /// points, so that most places along a line have points to read.
-    static func usualDrape(_ unit: LinearUnit, cloud: PointCloud? = nil) -> CloudDrape.Options {
-        var o: CloudDrape.Options = unit.isMetric ? .init(rule: .lowest, searchWidth: 0.15, spacing: 2, weed: 0.01) : .init(rule: .lowest, searchWidth: 0.5, spacing: 5, weed: 0.03)
-        if let c = cloud, c.pointCount > 0, let b = c.bounds(drawingUnit: unit), b.width > 0, b.height > 0 {
-            let between = (b.width * b.height / Double(c.pointCount)).squareRoot()
-            let step = unit.isMetric ? 0.05 : 0.1
-            o.searchWidth = max(o.searchWidth, (between * 1.5 / step).rounded(.up) * step)
-        }
-        return o
-    }
-
-    /// Drapes each source onto a cloud. Any thread. A source nowhere near the cloud comes back with no result.
-    static func drape(_ sources: [DrapeSource], onto c: PointCloud, file: LasFile, hierarchy: PointCloudHierarchy, unit: LinearUnit, options: CloudDrape.Options,
+    /// Drapes each source onto a cloud, reading its file. Any thread. A source with no cloud points near any
+    /// of its vertices comes back with no result.
+    static func drape(_ sources: [DrapeSource], onto c: PointCloud, hostURL: URL?, unit: LinearUnit, options: CloudDrape.Options,
                       progress: ((Double) -> Void)? = nil, isCancelled: (() -> Bool)? = nil) throws -> [(DrapeSource, CloudDrape.Result?)] {
-        let reader = CloudStripReader(cloud: c, file: file, hierarchy: hierarchy, unit: unit, halfWidth: max(options.searchWidth, 1e-6))
-        reader.isCancelled = isCancelled
-        let total = max(sources.map { PolygonGeometry.perimeter($0.path, closed: $0.closed) }.reduce(0, +), 1e-9)
-        var before = 0.0
-        var out: [(DrapeSource, CloudDrape.Result?)] = []
-        for s in sources {
-            let len = PolygonGeometry.perimeter(s.path, closed: s.closed)
-            let r = CloudDrape.drape(s.path, closed: s.closed, options: options, strip: { reader.samples(from: $0, to: $1) }, progress: { progress?((before + $0 * len) / total) })
-            if reader.cancelled { throw PointCloudIndexer.Cancelled() }
-            if let e = reader.failed { throw e }
-            out.append((s, r))
-            before += len
-        }
-        return out
+        let results = try CloudDrape.drape(sources.map { ($0.path, $0.closed) }, onto: c, source: try CloudSource.open(c, hostURL: hostURL), unit: unit, options: options, progress: progress, isCancelled: isCancelled)
+        return Array(zip(sources, results))
     }
 
     /// Puts draped lines into the drawing as one undo step; returns what to tell the user.
@@ -257,7 +160,7 @@ final class PointCloudDrapeNowCommand: CadCommand {
     func begin(_ ctx: CommandContext) -> CommandStep {
         guard ctx.project.pointClouds.contains(where: { ctx.document.pointClouds.loaded($0) != nil }) else { ctx.error("Drape to Cloud needs a loaded point cloud in the drawing."); return .done }
         sources = ctx.document.commands.drapeSources(ctx.pickFirst)
-        o = ctx.viewState.cloudDrape ?? AppCommands.usualDrape(ctx.project.linearUnit, cloud: ctx.document.commands.cloudUnder(sources))
+        o = ctx.viewState.cloudDrape ?? CloudDrape.usual(ctx.project.linearUnit, cloud: ctx.document.commands.cloudUnder(sources))
         if !sources.isEmpty { return rulePrompt() }
         return .prompt(Prompt(message: "Select lines, arcs, polylines or superlines to drape onto the cloud", kind: .selection))
     }
@@ -285,10 +188,10 @@ final class PointCloudDrapeNowCommand: CadCommand {
         case (.weed, .number(let v)) where v >= 0: o.weed = v; fallthrough
         case (.weed, .enter):
             let commands = ctx.document.commands
-            guard let c = commands.cloudUnder(sources), let l = ctx.document.pointClouds.loaded(c) else { ctx.error("No loaded point cloud."); return .done }
+            guard let c = commands.cloudUnder(sources) else { ctx.error("No loaded point cloud."); return .done }
             ctx.viewState.cloudDrape = o
             do {
-                let done = try AppCommands.drape(sources, onto: c, file: l.file, hierarchy: l.hierarchy, unit: ctx.project.linearUnit, options: o)
+                let done = try AppCommands.drape(sources, onto: c, hostURL: ctx.document.fileURL, unit: ctx.project.linearUnit, options: o)
                 ctx.log(commands.applyDrape(done, cloud: c, rule: o.rule, superlines: .update, eraseSources: false))
             } catch { ctx.error("Drape to Cloud failed: \(error.localizedDescription)") }
             return .done
@@ -371,7 +274,7 @@ struct DrapeToCloudSheet: View {
         .onAppear {
             guard !loaded else { return }
             loaded = true
-            o = viewState.cloudDrape ?? AppCommands.usualDrape(p.linearUnit, cloud: cloud)
+            o = viewState.cloudDrape ?? CloudDrape.usual(p.linearUnit, cloud: cloud)
         }
     }
 
@@ -386,13 +289,13 @@ struct DrapeToCloudSheet: View {
 
     private func drape() {
         let s = sources
-        guard let c = cloud, let l = document.pointClouds.loaded(c), !s.isEmpty else { return }
+        guard let c = cloud, !s.isEmpty else { return }
         running = true; error = nil; said = nil; cancel.value = false; fraction = 0
         viewState.cloudDrape = o
-        let unit = p.linearUnit, flag = cancel, options = o, how = superlines, eraseSources = erase
+        let unit = p.linearUnit, flag = cancel, options = o, how = superlines, eraseSources = erase, hostURL = document.fileURL
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let done = try AppCommands.drape(s, onto: c, file: l.file, hierarchy: l.hierarchy, unit: unit, options: options,
+                let done = try AppCommands.drape(s, onto: c, hostURL: hostURL, unit: unit, options: options,
                                                  progress: { f in DispatchQueue.main.async { fraction = f } }, isCancelled: { flag.value })
                 DispatchQueue.main.async {
                     running = false

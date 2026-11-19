@@ -21,7 +21,7 @@ struct CloudClassifier: Identifiable {
 
     static let all: [CloudClassifier] = [
         CloudClassifier(id: "auto", name: "Everything",
-                        summary: "The whole cloud: Ground, Low / Medium / High vegetation by height, Building under roofs, and Noise. Nothing to set up; written to a new cloud file.",
+                        summary: "The whole cloud: Ground, Low / Medium / High vegetation by height, Building (roofs, walls, overhangs), and Noise. Nothing to set up; written to a new cloud file.",
                         unavailable: { _ in nil },
                         run: { commands, cloud in commands.present(.autoClassifyPointCloud(cloud)) }),
         CloudClassifier(id: "ground-surface", name: "Ground, from a Surface",

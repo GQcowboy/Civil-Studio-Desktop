@@ -93,10 +93,26 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
         change(&after)
         guard after != before else { return }
         project = after
-        undoManager?.registerUndo(withTarget: self) { doc in
+        register(actionName, before: before, after: after)
+    }
+
+    /// Set while an agent's call is being carried out: each change registered then is its own step to undo.
+    /// The undo manager puts everything registered between two events of the user's into one step, and an
+    /// agent's calls arrive with no such event between them (the user is watching, not clicking): left to
+    /// that, a whole run of calls would undo as one.
+    var isolatesUndo = false
+
+    private func register(_ actionName: String, before: Project, after: Project) {
+        guard let undo = undoManager else { return }
+        // Grouped by hand, round just this registration. Only when no group is open: one that is belongs to
+        // something still going on, and this goes with it.
+        let alone = isolatesUndo && undo.groupsByEvent && undo.groupingLevel == 0
+        if alone { undo.groupsByEvent = false; undo.beginUndoGrouping() }
+        undo.registerUndo(withTarget: self) { doc in
             doc.restore(before, redoTo: after, actionName: actionName)
         }
-        undoManager?.setActionName(actionName)
+        undo.setActionName(actionName)
+        if alone { undo.endUndoGrouping(); undo.groupsByEvent = true }
     }
 
     // MARK: Command transactions
@@ -119,10 +135,7 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
         transactionBefore = nil
         let after = project
         guard after != before else { return }
-        undoManager?.registerUndo(withTarget: self) { doc in
-            doc.restore(before, redoTo: after, actionName: actionName)
-        }
-        undoManager?.setActionName(actionName)
+        register(actionName, before: before, after: after)
     }
 
     /// Drops the open transaction without registering anything (UNDO/REDO commands).

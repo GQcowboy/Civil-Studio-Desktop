@@ -107,6 +107,60 @@ final class CloudAutoClassifierTests: XCTestCase {
         XCTAssertEqual(r.count(0) + r.count(1), 0, "nothing is left unclassified")
     }
 
+    /// A building as a scanner on the ground sees it: a wall with windows, an overhang's underside with the
+    /// ground in plain sight beneath it and a car parked under it, a fascia; and a tree seen from one side,
+    /// its near half thick with returns and its far half a thin shell. What each point is: 2 ground,
+    /// 60 wall or fascia, 61 the overhang, 8 the car, 5 the tree.
+    func testABuildingScannedFromTheGroundIsWallsAndSlabs() throws {
+        var pts: [(Double, Double, Double, UInt16, UInt8, UInt16, UInt16, UInt16)] = []
+        var truth: [String: Int] = [:]
+        var rng = SplitMix(seed: 23)
+        func ground(_ x: Double, _ y: Double) -> Double { 100 + 0.01 * x }
+        func add(_ x: Double, _ y: Double, _ z: Double, _ what: Int) { pts.append((x, y, z, 100, 0, 0, 0, 0)); truth[Self.key(x, y, z)] = what }
+        for _ in 0..<96_000 { let x = rng.next() * 40, y = rng.next() * 30; add(x, y, ground(x, y) + (rng.next() - 0.5) * 0.02, 2) }
+        // The wall along y = 20, 16 m long and 7 m high, with two windows that return nothing.
+        for _ in 0..<45_000 {
+            let x = 10 + rng.next() * 16, h = rng.next() * 7
+            if h > 1, h < 2.2, (x > 13 && x < 15) || (x > 19 && x < 21) { continue }
+            add(x, 20 + (rng.next() - 0.5) * 0.02, ground(x, 20) + h, 60)
+        }
+        // The overhang: its underside 3.2 m up, 3.5 m deep in front of the wall, and its fascia.
+        for _ in 0..<17_000 { let x = 10 + rng.next() * 16, y = 16.5 + rng.next() * 3.5; add(x, y, ground(x, y) + 3.2 + (rng.next() - 0.5) * 0.02, 61) }
+        for _ in 0..<4_000 { let x = 10 + rng.next() * 16; add(x, 16.5 + (rng.next() - 0.5) * 0.02, ground(x, 16.5) + 3.2 + rng.next() * 0.6, 60) }
+        // A car under the overhang: its roof and its sides.
+        for _ in 0..<3_000 { let x = 12 + rng.next() * 4, y = 17 + rng.next() * 2; add(x, y, ground(x, y) + 1.5 + (rng.next() - 0.5) * 0.02, 8) }
+        for _ in 0..<3_000 { let x = 12 + rng.next() * 4, h = 0.3 + rng.next() * 1.2; add(x, rng.next() < 0.5 ? 17 : 19, ground(x, 18) + h, 8) }
+        // The tree: a crown 3 m in radius, 6 m up. The half toward the scanner (south) is full of returns; the
+        // far half is only its outer shell.
+        var n = 0
+        while n < 9_000 {
+            let dx = (rng.next() * 2 - 1) * 3, dy = (rng.next() * 2 - 1) * 3, dz = (rng.next() * 2 - 1) * 3
+            let r = (dx * dx + dy * dy + dz * dz).squareRoot()
+            guard r <= 3, dy < 0 || r > 2.85 else { continue }
+            add(30 + dx, 8 + dy, ground(30, 8) + 6 + dz, 5); n += 1
+        }
+        for _ in 0..<600 { let a = rng.next() * 2 * .pi; add(30 + 0.15 * cos(a), 8 + 0.15 * sin(a), ground(30, 8) + rng.next() * 3.5, 5) }
+        let las = scratch.appendingPathComponent("street-scan.las")
+        try PointCloudIndexerTests().writeLegacyLAS(points: pts, to: las)
+        let copc = scratch.appendingPathComponent("street-scan.copc.laz")
+        var opts = PointCloudIndexer.Options(); opts.leafPointLimit = 2000; opts.samplingGrid = 32
+        _ = try PointCloudIndexer.build(source: try LasFile(url: las), to: copc, options: opts)
+
+        let (_, t) = try run((copc, truth))
+        XCTAssertGreaterThan(share(t, of: 2, as: [2]), 0.97, "ground: \(t[2] ?? [:])")
+        XCTAssertGreaterThan(share(t, of: 60, as: [6]), 0.9, "wall and fascia points classed building: \(t[60] ?? [:])")
+        XCTAssertGreaterThan(share(t, of: 61, as: [6]), 0.9, "overhang points classed building: \(t[61] ?? [:])")
+        // The car stands on the ground under the overhang: it is not the building.
+        XCTAssertLessThan(share(t, of: 8, as: [6]), 0.05, "car: \(t[8] ?? [:])")
+        // The tree stays a tree, thin far side and all.
+        XCTAssertLessThan(share(t, of: 5, as: [6]), 0.05, "tree points classed building: \(t[5] ?? [:])")
+        XCTAssertGreaterThan(share(t, of: 5, as: [4, 5]), 0.9, "tree: \(t[5] ?? [:])")
+        // With buildings not looked for, the file is read once and the wall is vegetation by height, as before.
+        var plain = CloudAutoClassifier.Options(); plain.findBuildings = false
+        let (_, without) = try run((copc, truth), options: plain)
+        XCTAssertEqual(share(without, of: 60, as: [6]), 0)
+    }
+
     func testTheSameSiteInFeetGivesTheSameAnswer() throws {
         // A cloud in feet, classified as feet: thresholds are in real lengths, not in file numbers.
         let cloud = try makeCloud(scale: 3.28084, name: "feet")

@@ -26,6 +26,20 @@ public struct AgentToolError: Error, CustomStringConvertible {
     public init(_ description: String) { self.description = description }
 }
 
+/// Work too long to do on the thread the drawing lives on (reading a point cloud's file, classifying it).
+/// A tool that has such work takes what it needs from the drawing first, hands this back, and the work is
+/// then run somewhere else; what the work returns is run back on the drawing's thread to put the result in.
+public struct AgentWork {
+    /// What is being done, for a person to read while it runs.
+    public var label: String
+    public var run: (_ progress: @escaping (Double) -> Void, _ isCancelled: @escaping () -> Bool) throws -> () throws -> AgentToolResult
+
+    public init(_ label: String, run: @escaping (_ progress: @escaping (Double) -> Void, _ isCancelled: @escaping () -> Bool) throws -> () throws -> AgentToolResult) {
+        self.label = label
+        self.run = run
+    }
+}
+
 /// One thing an agent can do: its name, what it is for, the arguments it takes (a JSON Schema), and the work.
 public struct AgentTool {
     public var name: String
@@ -35,6 +49,8 @@ public struct AgentTool {
     /// True when the tool only reads the drawing or a file.
     public var readOnly: Bool
     public var handler: (JSONValue) throws -> AgentToolResult
+    /// For a tool with long work: the first step, on the drawing's thread. `handler` does all three steps in a row.
+    public var staged: ((JSONValue) throws -> AgentWork)?
 
     public init(name: String, title: String, description: String, inputSchema: JSONValue, readOnly: Bool, handler: @escaping (JSONValue) throws -> AgentToolResult) {
         self.name = name
@@ -45,9 +61,62 @@ public struct AgentTool {
         self.handler = handler
     }
 
+    public init(name: String, title: String, description: String, inputSchema: JSONValue, readOnly: Bool, staged: @escaping (JSONValue) throws -> AgentWork) {
+        self.init(name: name, title: title, description: description, inputSchema: inputSchema, readOnly: readOnly) { a in try staged(a).run({ _ in }, { false })() }
+        self.staged = staged
+    }
+
     var listing: JSONValue {
         ["name": .string(name), "title": .string(title), "description": .string(description), "inputSchema": inputSchema,
          "annotations": ["title": .string(title), "readOnlyHint": .bool(readOnly), "destructiveHint": .bool(!readOnly), "openWorldHint": false]]
+    }
+}
+
+/// What long work is going on for agents, and what finished after its caller had stopped waiting. Any thread.
+public final class AgentJobs {
+    public static let shared = AgentJobs()
+
+    public final class Job {
+        public let tool: String
+        public let label: String
+        public let started = Date()
+        private let lock = NSLock()
+        private var _fraction = 0.0, _late = false, _ended: Date?, _result = "", _failed = false
+        init(tool: String, label: String) { self.tool = tool; self.label = label }
+        public var fraction: Double { get { lock.lock(); defer { lock.unlock() }; return _fraction } set { lock.lock(); _fraction = max(0, min(1, newValue)); lock.unlock() } }
+        /// True once the caller was told "still working" and went away.
+        public var late: Bool { get { lock.lock(); defer { lock.unlock() }; return _late } set { lock.lock(); _late = newValue; lock.unlock() } }
+        public var ended: Date? { lock.lock(); defer { lock.unlock() }; return _ended }
+        public var result: String { lock.lock(); defer { lock.unlock() }; return _result }
+        public var failed: Bool { lock.lock(); defer { lock.unlock() }; return _failed }
+        func end(_ text: String, failed: Bool) { lock.lock(); _ended = Date(); _result = text; _failed = failed; lock.unlock() }
+    }
+
+    private let lock = NSLock()
+    private var jobs: [Job] = []
+
+    public func begin(tool: String, label: String) -> Job {
+        let j = Job(tool: tool, label: label)
+        lock.lock()
+        // Finished work is kept a while, for an agent that comes back to ask how it went.
+        jobs.removeAll { j in j.ended.map { !j.late || Date().timeIntervalSince($0) > 3600 } ?? false }
+        jobs.append(j)
+        lock.unlock()
+        return j
+    }
+
+    public var running: [Job] { lock.lock(); defer { lock.unlock() }; return jobs.filter { $0.ended == nil } }
+    /// Work that finished after its caller was told it was still going, newest last.
+    public var finishedLate: [Job] { lock.lock(); defer { lock.unlock() }; return jobs.filter { $0.ended != nil && $0.late } }
+
+    /// What is running and what finished unseen, for a tool to report (leaving out the tool that is asking).
+    public func report(except tool: String? = nil) -> [String: JSONValue] {
+        var o: [String: JSONValue] = [:]
+        let now = running.filter { $0.tool != tool }
+        if !now.isEmpty { o["working"] = .array(now.map { ["task": .string($0.label), "done": .string(String(format: "%.0f %%", $0.fraction * 100)), "seconds": .number(Date().timeIntervalSince($0.started).rounded())] }) }
+        let done = finishedLate.suffix(5)
+        if !done.isEmpty { o["finished_in_background"] = .array(done.map { ["task": .string($0.label), "result": .string($0.result), "failed": .bool($0.failed), "seconds_ago": .number(Date().timeIntervalSince($0.ended ?? Date()).rounded())] }) }
+        return o
     }
 }
 
@@ -70,21 +139,95 @@ public final class MCPServer {
         self.tools = tools
     }
 
+    /// How calls are run when the drawing lives on one thread that a person is also using.
+    public struct Threads {
+        /// Runs a block on the drawing's thread and waits for it. False when it never ran (the thread was busy too long).
+        public var drawing: (@escaping () -> Void) -> Bool
+        /// How long a call waits for long work before answering "still working"; the work carries on and its
+        /// result goes into the drawing when it is done. Infinite: all of a call is done on the calling thread.
+        public var patience: TimeInterval
+        /// What to say when the drawing's thread never answered.
+        public var busy: String
+
+        public init(patience: TimeInterval = .infinity, busy: String = "The drawing is busy.", drawing: @escaping (@escaping () -> Void) -> Bool) {
+            self.drawing = drawing; self.patience = patience; self.busy = busy
+        }
+
+        /// Everything on the calling thread.
+        public static let inline = Threads { block in block(); return true }
+    }
+
     /// Answers one message (or a batch). Nil when nothing is owed: a notification, or a reply to a request this server never made.
-    public func handle(_ body: Data) -> Data? {
+    public func handle(_ body: Data, threads: Threads = .inline) -> Data? {
         guard let message = JSONValue(data: body) else { return MCPServer.failure(id: .null, code: -32700, "The message is not JSON.").data }
         if let batch = message.array {
-            let replies = batch.compactMap { respond(to: $0) }
+            let replies = batch.compactMap { respond(to: $0, threads) }
             return replies.isEmpty ? nil : JSONValue.array(replies).data
         }
-        return respond(to: message)?.data
+        return respond(to: message, threads)?.data
+    }
+
+    /// A result that long work may set after the call that started it has gone.
+    private final class Pending {
+        private let lock = NSLock()
+        private let done = DispatchSemaphore(value: 0)
+        private var result: AgentToolResult?
+        private var left = false
+        /// True when the caller had already gone.
+        func finish(_ r: AgentToolResult) -> Bool { lock.lock(); result = r; let gone = left; lock.unlock(); done.signal(); return gone }
+        /// The result if it comes within `patience`; otherwise nil, and from then on the caller counts as gone.
+        func wait(_ patience: TimeInterval) -> AgentToolResult? {
+            _ = done.wait(timeout: .now() + patience)
+            lock.lock(); defer { lock.unlock() }
+            if result == nil { left = true }
+            return result
+        }
+    }
+
+    private static func attempt(_ body: () throws -> AgentToolResult) -> AgentToolResult {
+        do { return try body() }
+        catch let e as AgentToolError { return AgentToolResult(e.description, isError: true) }
+        catch let e as LocalizedError { return AgentToolResult(e.errorDescription ?? "\(e)", isError: true) }
+        catch { return AgentToolResult("\(error)", isError: true) }
+    }
+
+    /// Runs a tool: on the drawing's thread, with any long work in between done off it.
+    private func call(_ tool: AgentTool, _ arguments: JSONValue, _ threads: Threads) -> AgentToolResult? {
+        guard let staged = tool.staged else {
+            var outcome: AgentToolResult?
+            return threads.drawing { outcome = MCPServer.attempt { try tool.handler(arguments) } } ? outcome : nil
+        }
+        var work: AgentWork?
+        var early: AgentToolResult?
+        guard threads.drawing({ do { work = try staged(arguments) } catch { early = MCPServer.attempt { throw error } } }) else { return nil }
+        guard let work else { return early }
+        let job = AgentJobs.shared.begin(tool: tool.name, label: work.label)
+        let pending = Pending()
+        let body = { [weak self] in
+            var result: AgentToolResult
+            do {
+                let finish = try work.run({ job.fraction = $0 }, { false })
+                var finished: AgentToolResult?
+                result = threads.drawing { finished = MCPServer.attempt(finish) } ? (finished ?? AgentToolResult(threads.busy, isError: true)) : AgentToolResult(threads.busy, isError: true)
+            } catch { result = MCPServer.attempt { throw error } }
+            job.end(result.text, failed: result.isError)
+            // Nobody is waiting any more: say in the log what became of it.
+            if pending.finish(result) { _ = threads.drawing { self?.onCall?(tool.name, arguments, AgentToolResult("Finished in the background: " + result.text, isError: result.isError)) } }
+        }
+        if threads.patience.isInfinite { body(); return pending.wait(0) }
+        DispatchQueue.global(qos: .userInitiated).async(execute: body)
+        if let result = pending.wait(threads.patience) { return result }
+        // What only reads has nothing to put in the drawing later: its answer is lost, so say how to get one sooner.
+        if tool.readOnly { return AgentToolResult("This is taking more than \(Int(threads.patience)) seconds (\(work.label)), too long to wait for. Ask for less at a time: a smaller area, a narrower picture or fewer places.", isError: true) }
+        job.late = true
+        return AgentToolResult("Still working after \(Int(threads.patience)) seconds: \(work.label). It carries on in the background and its result goes into the drawing when it is done (one undo step). get_drawing lists what is still running, how far along it is, and what has finished.")
     }
 
     static func failure(id: JSONValue, code: Int, _ message: String) -> JSONValue {
         ["jsonrpc": "2.0", "id": id, "error": ["code": .number(Double(code)), "message": .string(message)]]
     }
 
-    private func respond(to message: JSONValue) -> JSONValue? {
+    private func respond(to message: JSONValue, _ threads: Threads) -> JSONValue? {
         guard let method = message["method"]?.string else {
             // A response from the client (to a request this server did not send) needs no answer.
             return message["id"] == nil || message["result"] != nil || message["error"] != nil ? nil : MCPServer.failure(id: message["id"] ?? .null, code: -32600, "The message has no method.")
@@ -110,11 +253,8 @@ public final class MCPServer {
                 return MCPServer.failure(id: id, code: -32602, "There is no tool called \(params["name"]?.string ?? "(none)").")
             }
             let arguments = params["arguments"] ?? .object([:])
-            var outcome: AgentToolResult
-            do { outcome = try tool.handler(arguments) }
-            catch let e as AgentToolError { outcome = AgentToolResult(e.description, isError: true) }
-            catch { outcome = AgentToolResult("\(error)", isError: true) }
-            onCall?(toolName, arguments, outcome)
+            guard let outcome = call(tool, arguments, threads) else { return MCPServer.failure(id: id, code: -32000, threads.busy) }
+            _ = threads.drawing { [weak self] in self?.onCall?(toolName, arguments, outcome) }
             var content: [JSONValue] = [["type": "text", "text": .string(outcome.text)]]
             for image in outcome.images { content.append(["type": "image", "data": .string(image.data.base64EncodedString()), "mimeType": .string(image.mimeType)]) }
             return result(["content": .array(content), "isError": .bool(outcome.isError)])

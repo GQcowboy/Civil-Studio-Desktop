@@ -14,6 +14,7 @@ import CivilCore
 ///   civilstudio pointcloud-index <in.las|laz|e57|ply|xyz|pts> [out.copc.laz]
 ///   civilstudio pointcloud-info <file.las|laz>
 ///   civilstudio pointcloud-classify <file.copc.laz|las|laz> [-o out.copc.laz] [--unit m|ft|usft] [--cell metres] [--keep 9,17] [--no-buildings] [--no-noise]
+///   civilstudio pointcloud-picture <file.copc.laz> -o out.png [--color color|intensity|elevation|class|relief] [--extents minx,miny,maxx,maxy] [--width px] [--no-shade] [--lowest]
 ///   civilstudio import-dxf <file.dxf> [-o out.civil]
 ///   civilstudio import-dwg <file.dwg> [-o out.civil]     (AutoCAD 2000, 2004, 2010, 2013, 2018)
 ///   civilstudio dwg-info <file.dwg>                      (version, sections, object counts)
@@ -27,7 +28,7 @@ func fail(_ msg: String) -> Never {
 }
 
 var args = Array(CommandLine.arguments.dropFirst())
-guard let command = args.first else { fail("usage: civilstudio import|info|convert|export-landxml|export-dxf|export-dwg|import-dxf|import-ifc|export-ifc|build-catalog|catalog-info|pointcloud-index|pointcloud-info|pointcloud-classify|build-sample …") }
+guard let command = args.first else { fail("usage: civilstudio import|info|convert|export-landxml|export-dxf|export-dwg|import-dxf|import-ifc|export-ifc|build-catalog|catalog-info|pointcloud-index|pointcloud-info|pointcloud-classify|pointcloud-picture|build-sample …") }
 args.removeFirst()
 
 func option(_ name: String) -> String? {
@@ -236,6 +237,43 @@ case "pointcloud-classify":
         }
         print("wrote \(out.path)")
     } catch { fail("pointcloud-classify: \(error.localizedDescription)") }
+case "pointcloud-picture":
+    // pointcloud-picture <file.copc.laz> -o out.png [--color …] [--extents minx,miny,maxx,maxy] [--width px] [--no-shade] [--lowest]
+    // The cloud from straight above as a PNG, made from its points: the picture an agent gets from render_point_cloud.
+    guard let first = args.first, !first.hasPrefix("-") else { fail("pointcloud-picture: missing file") }
+    var output: URL? = nil
+    var coloring = CloudPicture.Coloring.elevation
+    var window: Bounds2D? = nil
+    var width = 1200, shade = true, lowest = false
+    var i = 1
+    while i < args.count {
+        switch args[i] {
+        case "-o": i += 1; if i < args.count { output = URL(fileURLWithPath: args[i]) }
+        case "--color": i += 1; if i < args.count { guard let c = CloudPicture.Coloring(rawValue: args[i].lowercased()) else { fail("pointcloud-picture: --color is color, intensity, elevation, class or relief") }; coloring = c }
+        case "--extents":
+            i += 1
+            if i < args.count { let e = args[i].split(separator: ",").compactMap { Double($0) }; guard e.count == 4 else { fail("pointcloud-picture: --extents is minx,miny,maxx,maxy") }; window = Bounds2D(minX: min(e[0], e[2]), minY: min(e[1], e[3]), maxX: max(e[0], e[2]), maxY: max(e[1], e[3])) }
+        case "--width": i += 1; if i < args.count { width = Int(args[i]) ?? width }
+        case "--no-shade": shade = false
+        case "--lowest": lowest = true
+        default: fail("pointcloud-picture: unknown option \(args[i])")
+        }
+        i += 1
+    }
+    guard let out = output else { fail("pointcloud-picture: say where the picture goes with -o") }
+    do {
+        let source = try CloudSource.open(URL(fileURLWithPath: first))
+        let h = source.file.header
+        let cloud = PointCloud(name: "cloud", path: first, pointCount: h.pointCount, minimum: h.min, maximum: h.max)
+        var o = CloudPicture.Options(extents: window ?? Bounds2D(minX: h.min.x, minY: h.min.y, maxX: h.max.x, maxY: h.max.y))
+        o.pixelWidth = width; o.coloring = coloring; o.shade = shade; o.lowest = lowest
+        let unit = source.file.crsUnit ?? .meter
+        let r = try CloudPicture.raster(cloud, source: source, unit: unit, options: o)
+        guard let png = CloudPicture.png(r) else { fail("pointcloud-picture: the picture could not be made") }
+        try png.write(to: out)
+        print(String(format: "%d by %d pixels, %.4f a pixel, x %.3f to %.3f, y %.3f to %.3f, %d points read%@", r.width, r.height, r.unitsPerPixel, r.extents.minX, r.extents.maxX, r.extents.minY, r.extents.maxY, r.pointsRead, r.complete ? " (all in the window)" : " (an even spread)"))
+        print("wrote \(out.path)")
+    } catch { fail("pointcloud-picture: \(error.localizedDescription)") }
 case "info":
     guard let path = args.first else { fail("info: missing file") }
     var project = Project()

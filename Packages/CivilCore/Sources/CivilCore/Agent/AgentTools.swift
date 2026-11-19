@@ -67,12 +67,19 @@ public enum AgentToolbox {
     3. Check it with get_hardscape (areas, slope range, each course's volume, warnings) and look at it with render_plan or render_3d. A hardscape has three levels: the finish surface (the top of the hardscape), finish grade (the top of the base, under the concrete, asphalt or pavers) and subgrade (the bottom of the base). With finish_surface, finish_grade_surface or subgrade_surface, or afterwards with hardscape_surfaces for one hardscape or all of them, each is also a surface: create_report "volumes" compares it with the ground.
     4. create_report "hardscape" gives quantities, with curbs, joints and reinforcement; "formwork" gives the form boards, stakes and a cut list for the concrete ones (islands and both faces of curbs included), from a formwork template (save_formwork_template makes or changes one, and can price it and reuse forms from pour to pour). export_ifc writes pipes, hardscapes and curbs to an IFC file.
 
+    Working from a point cloud (a laser scan or photogrammetry attached to the drawing):
+    1. get_point_cloud says what it holds: extents, elevations, point spacing, classes, crops. If its points have no classes (all 0 or 1), auto_classify_point_cloud finds the ground, vegetation and buildings. crop_point_cloud cuts it down to the area of interest, and set_point_cloud_display can show ground only; every tool reads only what the cloud shows.
+    2. Look before drawing: render_point_cloud is the scan from above (relief or elevation with shade shows curbs, walls and banks as lines of light and dark; color or intensity shows paint and pavement). Start with the whole cloud, then give extents to look closer: the reply says what a pixel measures and how to turn a pixel into coordinates. point_cloud_section cuts across a feature and shows its shape (a curb's face, a ditch) with elevations at stations.
+    3. Make the linework: trace a feature as [x, y] vertices from the picture and drape_to_point_cloud turns it into a breakline with the scan's elevations (rule lowest for a flow line or ground under grass, highest for the top of a curb or wall, median for clean pavement, ground on a classified cloud). extract_point_cloud_feature with kind edge and follow traces a sharp edge by itself from one place on it. sample_point_cloud reads single elevations.
+    4. Check it: render_point_cloud draws breaklines in yellow over the scan; cut point_cloud_section across a line to see that it sits on the feature. Then create_surface from the breaklines (and points), or create_hardscape from a closed one.
+    Keep traced lines to what the scan shows: where it is thin or hidden (under a parked car, behind a wall), say so rather than guess.
+
     Say plainly what you could not read or had to assume. The result is a draft for an engineer to check.
     """
 
     /// Every tool, working on `host`.
     public static func tools(host: AgentHost) -> [AgentTool] {
-        var list = drawingTools(host: host) + pipeTools(host: host) + siteworkTools(host: host) + reportTools(host: host)
+        var list = drawingTools(host: host) + pipeTools(host: host) + siteworkTools(host: host) + reportTools(host: host) + pointCloudTools(host: host)
         #if canImport(PDFKit)
         list += pdfTools(host: host)
         #endif
@@ -82,6 +89,12 @@ public enum AgentToolbox {
             guarded.handler = { [weak host] arguments in
                 guard let host, host.isAvailable else { throw AgentToolError(MCPBridge.offline) }
                 return try tool.handler(arguments)
+            }
+            if let staged = tool.staged {
+                guarded.staged = { [weak host] arguments in
+                    guard let host, host.isAvailable else { throw AgentToolError(MCPBridge.offline) }
+                    return try staged(arguments)
+                }
             }
             return guarded
         }
@@ -180,6 +193,15 @@ public enum AgentToolbox {
                          "units_per_inch": .rounded(u.unitsPerInch), "rotation": .rounded(u.rotation * 180 / .pi, 2)]
                     }),
                 ]
+                if !p.pointClouds.isEmpty {
+                    o["point_clouds"] = .array(p.pointClouds.map { c in
+                        var d: [String: JSONValue] = ["name": .string(c.name), "points": .number(Double(c.pointCount)), "extents": bounds(c.bounds(drawingUnit: p.linearUnit)), "crops": .number(Double(c.crops.count))]
+                        if c.style.classFilter != .all { d["shows"] = .string(c.style.classFilter.rawValue.lowercased()) }
+                        return .object(d)
+                    })
+                }
+                // Long work started for an agent: what is still going, and what finished after its caller stopped waiting.
+                for (k, v) in AgentJobs.shared.report() { o[k] = v }
                 // What the user has switched off with the eye in the Prospector: still in the drawing, not drawn (render_plan leaves it out).
                 let off = p.switchables.filter { p.isOff($0.id) }
                 if !off.isEmpty { o["hidden"] = .array(off.map { ["kind": .string($0.kind), "name": .string($0.name)] }) }

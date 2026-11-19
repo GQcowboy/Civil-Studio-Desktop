@@ -13,12 +13,17 @@ import Foundation
 //   Buildings    cells well above the ground whose points lie in a thin layer (a roof is a surface;
 //                a tree is a volume) and whose tops fit a plane with their neighbours', joined into
 //                patches of at least a room's size. Everything under a roof patch is building too.
+//                That is a building from the air. From the ground it is walls and the undersides of
+//                overhangs, with the ground in plain sight beneath them, so the file is read once more
+//                for what stands above the ground now known (`Model.addStructures`): a wall is tall and
+//                thin in plan, a slab is thin in height and flat with its neighbours, and those that
+//                join into something of a building's size are building. A tree is thick both ways.
 //   Noise        points well below the ground, lone points far above it, and cells with nothing near them.
 //   Vegetation   whatever is left, by height: low, medium, high.
 //
 // It is a set of rules, not a trained model: ground and tall vegetation are dependable, buildings are
-// found by their roofs, and what the rules have no word for (vehicles, walls on their own, wires, water)
-// comes out as vegetation of its height.
+// found by their shape, and what the rules have no word for (vehicles, low walls and fences, wires,
+// water) comes out as vegetation of its height.
 
 public enum CloudAutoClassifier {
     public struct Options: Sendable, Equatable {
@@ -37,6 +42,8 @@ public enum CloudAutoClassifier {
         /// How thick the layer of points in a roof cell may be, and how far a cell's top may sit from the
         /// plane through its neighbours' (metres), beyond what the roof's own slope accounts for.
         public var roofThickness = 0.35
+        /// How far the points of a wall may stray from its plane (metres): a facade's relief, and the scan's noise.
+        public var wallThickness = 0.12
         /// A lone point higher than this above the ground is high noise (metres).
         public var highNoiseHeight = 75.0
         /// The largest thing the ground filter takes off the ground (metres across) and the steepest ground.
@@ -70,6 +77,10 @@ public enum CloudAutoClassifier {
         /// Cells under a roof, and the roof's elevation there.
         public var building: [Bool]
         public var roof: [Float]
+        /// In a building cell, the elevation from which points are the building's. Under a roof seen from
+        /// above that is everything; under a slab seen from below (an overhang, a canopy) it is the slab,
+        /// and what stands on the ground beneath it is not.
+        public var base: [Float]
         /// Cells with nothing near them: what is in them is noise.
         public var lonely: [Bool]
         public var count: [Int32]
@@ -115,7 +126,7 @@ public enum CloudAutoClassifier {
             if h <= o.groundTolerance { return 2 }
             if building[k] {
                 // Under the roof and up to a little over it; what stands higher overhangs it (a tree).
-                if (p.z - Double(roof[k])) * m <= 1.0 { return 6 }
+                if (p.z - Double(roof[k])) * m <= 1.0, p.z >= Double(base[k]) { return 6 }
             }
             if h <= o.lowVegetation { return 3 }
             if h <= o.mediumVegetation { return 4 }
@@ -389,48 +400,272 @@ public enum CloudAutoClassifier {
             } }
         }
 
-        return Model(origin: origin, cell: cell, nx: nx, ny: ny, metersPerUnit: m, ground: ground.map { Float($0) }, seen: isGround, building: building, roof: roof, lonely: lonely, count: c.count, options: o)
+        return Model(origin: origin, cell: cell, nx: nx, ny: ny, metersPerUnit: m, ground: ground.map { Float($0) }, seen: isGround, building: building, roof: roof,
+                     base: [Float](repeating: -.infinity, count: n), lonely: lonely, count: c.count, options: o)
     }
 
-    /// The first reading: every point of the file, binned in drawing space.
-    public static func model(file: LasFile, hierarchy: PointCloudHierarchy, toDrawing: @escaping (Point3D) -> Point3D, bounds: Bounds2D, metersPerUnit: Double, options: Options = Options(),
-                             progress: ((Double) -> Void)? = nil, isCancelled: (() -> Bool)? = nil) throws -> Model {
+    /// Per-cell tallies of the second reading: what stands above the ground, now that the ground is known.
+    /// Only points higher than low vegetation are counted.
+    struct Above {
+        /// Height of a bin of `levels`, in metres.
+        static let bin = 0.5
+        var count: [Int32]
+        /// Sums of the points' places in their cell, from its centre, in cells: for the shape they make in plan.
+        var sx: [Float], sy: [Float], sxx: [Float], sxy: [Float], syy: [Float]
+        var top: [Float]
+        /// Which half-metre levels above the ground hold points, lowest in bit 0; everything from 32 m up is in the last.
+        var levels: [UInt64]
+
+        init(cells n: Int) {
+            count = [Int32](repeating: 0, count: n)
+            sx = [Float](repeating: 0, count: n); sy = sx; sxx = sx; sxy = sx; syy = sx
+            top = [Float](repeating: -.infinity, count: n)
+            levels = [UInt64](repeating: 0, count: n)
+        }
+
+        mutating func add(_ k: Int, z: Float, height metres: Double, _ fx: Float, _ fy: Float) {
+            count[k] += 1
+            sx[k] += fx; sy[k] += fy; sxx[k] += fx * fx; sxy[k] += fx * fy; syy[k] += fy * fy
+            if z > top[k] { top[k] = z }
+            levels[k] |= 1 << UInt64(max(0, min(63, Int(metres / Above.bin))))
+        }
+    }
+}
+
+extension CloudAutoClassifier.Model {
+    /// Buildings as a scan from the ground sees them. From the air a building is a roof with nothing seen
+    /// under it; from the ground it is walls, and the undersides of overhangs and canopies with the ground
+    /// in plain sight beneath them. Both are told from a tree by their shape:
+    ///   a wall     tall, and thin in plan: its points, with its neighbours', lie along a line;
+    ///   a slab     thin in height: its points are in one or more thin layers well above the ground.
+    /// A tree is thick both ways. Cells of either kind that join into something of a building's size are
+    /// building, unless they are the thin fringe of something thick (the edge of a tree's crown).
+    mutating func addStructures(_ a: CloudAutoClassifier.Above) {
+        let o = options, m = metersPerUnit, n = nx * ny
+        guard o.findBuildings else { return }
+        let bin = CloudAutoClassifier.Above.bin
+        let firstHigh = max(1, Int((o.buildingHeight / bin).rounded(.down)))           // the first level a roof or slab can be at
+        let highMask: UInt64 = ~((1 << UInt64(firstHigh)) - 1)
+
+        /// Tall: something stands here to at least a building's height.
+        var tall = [Bool](repeating: false, count: n)
+        /// A slab: above a building's height the points are in thin layers (two levels at most), with air between.
+        var slab = [Bool](repeating: false, count: n)
+        /// Thick: points through a metre and a half or more of height without a break, above a building's height: a crown.
+        var thick = [Bool](repeating: false, count: n)
+        for k in 0..<n where a.count[k] >= 2 {
+            let high = a.levels[k] & highMask
+            guard high != 0 else { continue }
+            tall[k] = true
+            var longest = 0, run = 0
+            for b in firstHigh..<64 { if high & (1 << UInt64(b)) != 0 { run += 1; longest = max(longest, run) } else { run = 0 } }
+            if longest <= 2 { slab[k] = true } else if longest >= 3 { thick[k] = true }
+        }
+
+        /// A wall: tall, with points at most levels from near the ground up, and thin in plan with its neighbours.
+        var wall = [Bool](repeating: false, count: n)
+        let thinPlan = max(o.wallThickness / m, 0.2 * cell)
+        for iy in 0..<ny { for ix in 0..<nx {
+            let k = iy * nx + ix
+            guard tall[k], a.count[k] >= 3 else { continue }
+            // Filled in height: at least half the levels up to its top hold points (windows leave gaps; a crown on a bare trunk leaves most of them empty).
+            let topLevel = 63 - a.levels[k].leadingZeroBitCount
+            guard topLevel >= firstHigh, Double(a.levels[k].nonzeroBitCount) >= 0.5 * Double(topLevel) else { continue }
+            var cnt = 0.0, sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0, syy = 0.0
+            for dy in -1...1 { for dx in -1...1 {
+                let x = ix + dx, y = iy + dy
+                guard x >= 0, y >= 0, x < nx, y < ny else { continue }
+                let j = y * nx + x
+                guard a.count[j] > 0 else { continue }
+                let c = Double(a.count[j]), fx = Double(dx), fy = Double(dy)
+                cnt += c
+                sx += Double(a.sx[j]) + c * fx; sy += Double(a.sy[j]) + c * fy
+                sxx += Double(a.sxx[j]) + 2 * fx * Double(a.sx[j]) + c * fx * fx
+                syy += Double(a.syy[j]) + 2 * fy * Double(a.sy[j]) + c * fy * fy
+                sxy += Double(a.sxy[j]) + fx * Double(a.sy[j]) + fy * Double(a.sx[j]) + c * fx * fy
+            } }
+            guard cnt >= 6 else { continue }
+            let mx = sx / cnt, my = sy / cnt
+            let cxx = sxx / cnt - mx * mx, cyy = syy / cnt - my * my, cxy = sxy / cnt - mx * my
+            let mean = (cxx + cyy) / 2, spread = (((cxx - cyy) / 2) * ((cxx - cyy) / 2) + cxy * cxy).squareRoot()
+            let along = max(mean + spread, 0).squareRoot() * cell, across = max(mean - spread, 0).squareRoot() * cell
+            if across <= thinPlan, along >= 2.5 * across, along >= 0.4 * cell { wall[k] = true }
+        } }
+
+        // A slab is flat: its top lies on a plane with the tops of the slab cells round it. (The far side of a
+        // tree's crown, seen from the ground, is a thin shell of leaves too, but a lumpy one.)
+        var flat = [Bool](repeating: false, count: n)
+        let thin = o.roofThickness / m
+        for iy in 0..<ny { for ix in 0..<nx {
+            let k = iy * nx + ix
+            guard slab[k] else { continue }
+            var s = (n: 0.0, x: 0.0, y: 0.0, z: 0.0, xx: 0.0, xy: 0.0, yy: 0.0, xz: 0.0, yz: 0.0)
+            for dy in -1...1 { for dx in -1...1 {
+                let x = ix + dx, y = iy + dy
+                guard x >= 0, y >= 0, x < nx, y < ny, slab[y * nx + x] else { continue }
+                let px = Double(dx) * cell, py = Double(dy) * cell, pz = Double(a.top[y * nx + x])
+                s.n += 1; s.x += px; s.y += py; s.z += pz; s.xx += px * px; s.xy += px * py; s.yy += py * py; s.xz += px * pz; s.yz += py * pz
+            } }
+            guard s.n >= 5, let plane = PointCloudExtraction.solve3([[s.xx, s.xy, s.x], [s.xy, s.yy, s.y], [s.x, s.y, s.n]], [s.xz, s.yz, s.z]) else { continue }
+            var worst = 0.0
+            for dy in -1...1 { for dx in -1...1 {
+                let x = ix + dx, y = iy + dy
+                guard x >= 0, y >= 0, x < nx, y < ny, slab[y * nx + x] else { continue }
+                worst = max(worst, abs(Double(a.top[y * nx + x]) - (plane[0] * Double(dx) * cell + plane[1] * Double(dy) * cell + plane[2])))
+            } }
+            if worst <= thin { flat[k] = true }
+        } }
+
+        // What joins up: walls, flat slab cells, and the slab cells at their rim. A cell of no kind that building
+        // cells all but surround is where a wall and a slab meet, or a sign on a wall: it goes with them.
+        var part = [Bool](repeating: false, count: n)
+        for iy in 0..<ny { for ix in 0..<nx {
+            let k = iy * nx + ix
+            if wall[k] || flat[k] { part[k] = true; continue }
+            guard slab[k] else { continue }
+            for dy in -1...1 { for dx in -1...1 where dx != 0 || dy != 0 {
+                let x = ix + dx, y = iy + dy
+                if x >= 0, y >= 0, x < nx, y < ny, flat[y * nx + x] { part[k] = true }
+            } }
+        } }
+        for _ in 0..<2 {
+            var more = part
+            for iy in 0..<ny { for ix in 0..<nx {
+                let k = iy * nx + ix
+                guard tall[k], !part[k] else { continue }
+                var round = 0
+                for dy in -1...1 { for dx in -1...1 where dx != 0 || dy != 0 {
+                    let x = ix + dx, y = iy + dy
+                    if x >= 0, y >= 0, x < nx, y < ny, part[y * nx + x] { round += 1 }
+                } }
+                if round >= 5 { more[k] = true }
+            } }
+            part = more
+        }
+
+        let minCells = max(4, Int((o.buildingArea / (m * m)) / (cell * cell)))
+        let minLength = 4.0 / m
+        var found = [Bool](repeating: false, count: n)
+        var label = [Bool](repeating: false, count: n)
+        for start in 0..<n where part[start] && !label[start] {
+            label[start] = true
+            var stack = [start], members: [Int] = []
+            var minX = Int.max, maxX = Int.min, minY = Int.max, maxY = Int.min, walls = 0, fringe = 0
+            var counted = Set<Int>()
+            while let k = stack.popLast() {
+                members.append(k)
+                let ix = k % nx, iy = k / nx
+                minX = min(minX, ix); maxX = max(maxX, ix); minY = min(minY, iy); maxY = max(maxY, iy)
+                if wall[k] { walls += 1 }
+                for dy in -1...1 { for dx in -1...1 where dx != 0 || dy != 0 {
+                    let x = ix + dx, y = iy + dy
+                    guard x >= 0, y >= 0, x < nx, y < ny else { continue }
+                    let j = y * nx + x
+                    if part[j] { if !label[j] { label[j] = true; stack.append(j) } }
+                    else if thick[j], counted.insert(j).inserted { fringe += 1 }
+                } }
+            }
+            let length = (Double((maxX - minX + 1) * (maxX - minX + 1) + (maxY - minY + 1) * (maxY - minY + 1))).squareRoot() * cell
+            // Of a building's size: its area, or (for a wall on its own) its length.
+            guard members.count >= minCells || (length >= minLength && walls * 2 >= members.count) else { continue }
+            // Not the thin edge of something thick: a crown's fringe has as much crown beside it as there is of it.
+            guard fringe * 2 < members.count else { continue }
+            for k in members { found[k] = true }
+        }
+
+        // What a building closes in: a clump of tall cells of no kind (a wall and a slab in one cell, ducts
+        // and signs, a stair) with more building round it than anything else. A tree beside a wall touches
+        // it on one side only, and stays a tree.
+        var seenClump = [Bool](repeating: false, count: n)
+        for start in 0..<n where tall[start] && !found[start] && !seenClump[start] {
+            seenClump[start] = true
+            var stack = [start], members: [Int] = []
+            var inside = Set<Int>(), outside = Set<Int>()
+            while let k = stack.popLast() {
+                members.append(k)
+                let ix = k % nx, iy = k / nx
+                for dy in -1...1 { for dx in -1...1 where dx != 0 || dy != 0 {
+                    let x = ix + dx, y = iy + dy
+                    guard x >= 0, y >= 0, x < nx, y < ny else { continue }
+                    let j = y * nx + x
+                    if found[j] { inside.insert(j) }
+                    else if tall[j] { if !seenClump[j] { seenClump[j] = true; stack.append(j) } }
+                    else { outside.insert(j) }
+                } }
+            }
+            if inside.count > outside.count { for k in members { found[k] = true } }
+        }
+
+        let slabBase = Float((o.buildingHeight - 0.3) / m)
+        for k in 0..<n where found[k] && !building[k] {
+            building[k] = true
+            roof[k] = a.top[k].isFinite ? a.top[k] : roof[k]
+            // A wall is the building from the ground up; so is a clump it closes in; under a slab, only the slab is.
+            base[k] = slab[k] && !wall[k] ? ground[k] + slabBase : -.infinity
+        }
+    }
+}
+
+extension CloudAutoClassifier {
+
+    /// Every point of the file, a batch of nodes at a time: decoded and placed in the grid side by side, then
+    /// handed to `each` one after another as (cell, drawing-space point, place in the cell from its centre).
+    static func scan(file: LasFile, hierarchy: PointCloudHierarchy, toDrawing: @escaping (Point3D) -> Point3D, bounds: Bounds2D, cell: Double, nx: Int, ny: Int,
+                     progress: ((Double) -> Void)?, isCancelled: (() -> Bool)?, each: (Int, Point3D, Float, Float) -> Void) throws {
         let h = file.header
-        let cell = cellSize(bounds: bounds, points: h.pointCount, metersPerUnit: metersPerUnit, options: options)
-        let nx = max(1, Int((bounds.width / cell).rounded(.up))), ny = max(1, Int((bounds.height / cell).rounded(.up)))
-        var cells = Cells(nx: nx, ny: ny)
         let keys = hierarchy.entries.values.filter { $0.pointCount > 0 }.map(\.key).sorted()
         var done = 0
         let batch = 64
         while done < keys.count {
             if isCancelled?() == true { throw PointCloudIndexer.Cancelled() }
             let range = done..<min(done + batch, keys.count)
-            // Decoded and placed side by side; tallied one node after another.
-            var placed = [[(Int32, Float, Float, Float)]?](repeating: nil, count: range.count)
+            var placed = [[(Int32, Point3D, Float, Float)]?](repeating: nil, count: range.count)
             var failure: Error?
             let lock = NSLock()
             DispatchQueue.concurrentPerform(iterations: range.count) { i in
                 do {
                     guard let e = hierarchy.entry(keys[range.lowerBound + i]) else { return }
                     let b = file.decode(try file.records(of: e))
-                    var out: [(Int32, Float, Float, Float)] = []
+                    var out: [(Int32, Point3D, Float, Float)] = []
                     out.reserveCapacity(b.count)
                     for j in 0..<b.count {
                         let d = toDrawing(b.point(j, header: h))
                         let gx = (d.x - bounds.minX) / cell, gy = (d.y - bounds.minY) / cell
                         let ix = Int(gx), iy = Int(gy)
                         guard gx >= 0, gy >= 0, ix < nx, iy < ny else { continue }
-                        out.append((Int32(iy * nx + ix), Float(d.z), Float(gx - Double(ix) - 0.5), Float(gy - Double(iy) - 0.5)))
+                        out.append((Int32(iy * nx + ix), d, Float(gx - Double(ix) - 0.5), Float(gy - Double(iy) - 0.5)))
                     }
                     lock.lock(); placed[i] = out; lock.unlock()
                 } catch { lock.lock(); failure = error; lock.unlock() }
             }
             if let f = failure { throw f }
-            for case let list? in placed { for (k, z, fx, fy) in list { cells.add(Int(k), z, fx, fy) } }
+            for case let list? in placed { for (k, d, fx, fy) in list { each(Int(k), d, fx, fy) } }
             done = range.upperBound
             progress?(Double(done) / Double(max(keys.count, 1)))
         }
-        return try model(cells, origin: Point2D(x: bounds.minX, y: bounds.minY), cell: cell, metersPerUnit: metersPerUnit, options: options, isCancelled: isCancelled)
+    }
+
+    /// The model of a cloud: the file read once for the ground and the roofs seen from above, and, when
+    /// buildings are looked for, once more for what stands on that ground (walls, and slabs seen from below).
+    public static func model(file: LasFile, hierarchy: PointCloudHierarchy, toDrawing: @escaping (Point3D) -> Point3D, bounds: Bounds2D, metersPerUnit: Double, options: Options = Options(),
+                             progress: ((Double) -> Void)? = nil, isCancelled: (() -> Bool)? = nil) throws -> Model {
+        let cell = cellSize(bounds: bounds, points: file.header.pointCount, metersPerUnit: metersPerUnit, options: options)
+        let nx = max(1, Int((bounds.width / cell).rounded(.up))), ny = max(1, Int((bounds.height / cell).rounded(.up)))
+        var cells = Cells(nx: nx, ny: ny)
+        let share = options.findBuildings ? 0.6 : 1.0
+        try scan(file: file, hierarchy: hierarchy, toDrawing: toDrawing, bounds: bounds, cell: cell, nx: nx, ny: ny, progress: { progress?($0 * share) }, isCancelled: isCancelled) { k, d, fx, fy in
+            cells.add(k, Float(d.z), fx, fy)
+        }
+        var m = try model(cells, origin: Point2D(x: bounds.minX, y: bounds.minY), cell: cell, metersPerUnit: metersPerUnit, options: options, isCancelled: isCancelled)
+        guard options.findBuildings else { return m }
+        var above = Above(cells: nx * ny)
+        let least = options.lowVegetation
+        try scan(file: file, hierarchy: hierarchy, toDrawing: toDrawing, bounds: bounds, cell: cell, nx: nx, ny: ny, progress: { progress?(share + $0 * (1 - share)) }, isCancelled: isCancelled) { k, d, fx, fy in
+            let height = (d.z - m.groundElevation(at: d.plan)) * metersPerUnit
+            if height > least { above.add(k, z: Float(d.z), height: height, fx, fy) }
+        }
+        m.addStructures(above)
+        return m
     }
 
     /// Both readings: classifies the whole cloud into a new COPC file. `after` is applied to each point's

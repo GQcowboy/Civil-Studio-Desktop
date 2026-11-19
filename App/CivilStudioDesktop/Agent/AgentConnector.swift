@@ -91,6 +91,7 @@ final class AgentConnector: ObservableObject {
         status = .starting
         // The same token from one launch to the next, so a client set up once keeps working.
         token = AgentConnectorInfo.read()?.token ?? AgentConnector.newToken()
+        _ = server    // made here, on the main thread; calls then use it from their own threads
         let wanted = ProcessInfo.processInfo.environment["CIVILSTUDIO_AGENT_PORT"].flatMap { UInt16($0) } ?? AgentConnector.preferredPort
         listen(on: wanted, triesLeft: 8)
     }
@@ -173,23 +174,44 @@ final class AgentConnector: ObservableObject {
         guard request.headers["authorization"] == "Bearer \(token)", !token.isEmpty else { return send("401 Unauthorized", extra: "WWW-Authenticate: Bearer\r\n") }
         guard request.method == "POST" else { return send("405 Method Not Allowed", extra: "Allow: POST\r\n") }
 
-        // Tools work on the document, which lives on the main thread. If the app is stuck behind a dialog, say so instead of hanging.
-        let done = DispatchSemaphore(value: 0)
-        let box = ReplyBox()
-        DispatchQueue.main.async {
-            box.reply = self.server.handle(request.body)
-            box.finished = true
-            done.signal()
+        // Tools work on the document, which lives on the main thread; long work (reading a point cloud's file)
+        // is done here, off it, between two visits to it. Each call has its own thread, so one that is taking
+        // long does not hold up the next (asking how far along it is, for one).
+        let server = self.server
+        DispatchQueue.global(qos: .userInitiated).async {
+            let busy = "Civil Studio Desktop did not answer in three minutes: it is busy, or waiting on a dialog the user has to close."
+            let threads = MCPServer.Threads(patience: AgentConnector.patience, busy: busy) { block in
+                // On the main thread, waiting for it. If the app is stuck, give up, and make sure the block never runs late.
+                let turn = Turn()
+                DispatchQueue.main.async { if turn.take() { block(); turn.finish() } }
+                return turn.wait(180)
+            }
+            if let reply = server.handle(request.body, threads: threads) { send("200 OK", reply) } else { send("202 Accepted") }
         }
-        if done.wait(timeout: .now() + 180) == .timedOut {
-            let id = JSONValue(data: request.body)?["id"] ?? .null
-            let message: JSONValue = ["jsonrpc": "2.0", "id": id, "error": ["code": -32000, "message": "Civil Studio Desktop did not answer in three minutes: it is busy, or waiting on a dialog the user has to close."]]
-            return send("200 OK", message.data)
-        }
-        if let reply = box.reply { send("200 OK", reply) } else { send("202 Accepted") }
     }
 
-    private final class ReplyBox { var reply: Data?; var finished = false }
+    /// How long a call waits for long work before it answers "still working" and leaves the work to finish in
+    /// the background. Short of the minute after which a client gives up on a call.
+    static let patience: TimeInterval = ProcessInfo.processInfo.environment["CIVILSTUDIO_AGENT_PATIENCE"].flatMap { Double($0) } ?? 45
+
+    /// One block's turn on the main thread: either it starts within the wait, and is then waited for to the
+    /// end, or the wait gives up and the block never runs.
+    private final class Turn {
+        private let lock = NSLock()
+        private let done = DispatchSemaphore(value: 0)
+        private var started = false, abandoned = false
+        func take() -> Bool { lock.lock(); defer { lock.unlock() }; if abandoned { return false }; started = true; return true }
+        func finish() { done.signal() }
+        func wait(_ seconds: TimeInterval) -> Bool {
+            if done.wait(timeout: .now() + seconds) == .success { return true }
+            lock.lock()
+            if !started { abandoned = true; lock.unlock(); return false }
+            lock.unlock()
+            done.wait()
+            return true
+        }
+    }
+
 
     // MARK: Activity
 
@@ -267,10 +289,20 @@ final class DocumentAgentHost: AgentHost {
         return b
     }
 
+    /// Runs something an agent asked for so that each change it makes is its own step to undo (see
+    /// `ProjectDocument.isolatesUndo`).
+    private func alone(_ body: () -> Void) {
+        guard let document else { return body() }
+        let was = document.isolatesUndo
+        document.isolatesUndo = true
+        body()
+        document.isolatesUndo = was
+    }
+
     func mutate(_ action: String, _ change: (inout Project) -> Void) {
         guard let document else { return }
         let before = document.project
-        document.mutate(action, change)
+        alone { document.mutate(action, change) }
         let after = document.project
         let vs = document.viewState
         // Show what was made: turn its kind on, and zoom out when the drawing has grown past what was there.
@@ -278,6 +310,11 @@ final class DocumentAgentHost: AgentHost {
         if after.surfaces.count > before.surfaces.count { vs.showContours = true }
         if after.pipeNetworks != before.pipeNetworks { vs.showPipeNetworks = true; document.commands.currentNetworkID = after.pipeNetworks.last?.id }
         if after.sites != before.sites { vs.showFeatureLines = true }
+        // A cloud that now draws from another file (classified) is read afresh; a new one is brought into view.
+        for c in after.pointClouds {
+            guard let was = before.pointCloud(id: c.id) else { vs.zoomExtentsRequested += 1; continue }
+            if was.path != c.path || was.isRelative != c.isRelative { document.pointClouds.reload(c.id) }
+        }
         if after.hardscapes.count > before.hardscapes.count, let h = after.hardscapes.last { vs.selectedRefs = []; vs.selection = .hardscape(h.id) }
         if let now = extents(after) {
             let was = extents(before)
@@ -291,8 +328,11 @@ final class DocumentAgentHost: AgentHost {
         guard let document else { throw AgentToolError(MCPBridge.offline) }
         let engine = document.engine
         let mark = engine.history.last?.id
-        for line in lines {
-            if line.trimmingCharacters(in: .whitespaces).isEmpty { engine.enter() } else { engine.inputText = line; engine.submit() }
+        // As with `mutate`: what each line does is its own step to undo, not one with whatever came before or after.
+        alone {
+            for line in lines {
+                if line.trimmingCharacters(in: .whitespaces).isEmpty { engine.enter() } else { engine.inputText = line; engine.submit() }
+            }
         }
         var printed = engine.history
         if let mark, let at = printed.firstIndex(where: { $0.id == mark }) { printed.removeFirst(at + 1) }

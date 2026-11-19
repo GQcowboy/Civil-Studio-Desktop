@@ -7,29 +7,14 @@ import CivilCore
 // a dialog with a progress bar, a command, and the switch of the cloud to the classified copy of its file.
 
 extension AppCommands {
-    /// Where the classified copy of a cloud's file goes: beside it, `<name>-classified.copc.laz`. A cloud
-    /// that is already a classified copy is classified again from that copy into the next name, since a
-    /// file cannot be read and rewritten at once; nothing of the user's is ever written over.
-    static func classifiedURL(for source: URL) -> URL {
-        let folder = source.deletingLastPathComponent()
-        var base = source.deletingPathExtension().deletingPathExtension().lastPathComponent
-        if let r = base.range(of: #"-classified(-\d+)?$"#, options: .regularExpression) { base.removeSubrange(r) }
-        var n = 1
-        while true {
-            let name = n == 1 ? "\(base)-classified.copc.laz" : "\(base)-classified-\(n).copc.laz"
-            let url = folder.appendingPathComponent(name)
-            if url.standardizedFileURL.path != source.standardizedFileURL.path, !FileManager.default.fileExists(atPath: url.path) { return url }
-            n += 1
-        }
-    }
+    /// Where the classified copy of a cloud's file goes: beside it, `<name>-classified.copc.laz` (see `CloudAutoClassifier.classifiedURL`).
+    static func classifiedURL(for source: URL) -> URL { CloudAutoClassifier.classifiedURL(for: source) }
 
     /// The reading and the writing, on whatever thread it is called from. Manual regions go on top of the
     /// automatic result, so hand work survives.
     static func autoClassify(_ c: PointCloud, file: LasFile, hierarchy: PointCloudHierarchy, unit: LinearUnit, options: CloudAutoClassifier.Options, to out: URL,
                              progress: ((String, Double) -> Void)? = nil, isCancelled: (() -> Bool)? = nil) throws -> CloudAutoClassifier.Result {
-        guard let bounds = c.bounds(drawingUnit: unit) else { throw LasError.corrupt("the cloud has no extent") }
-        return try CloudAutoClassifier.classify(file: file, hierarchy: hierarchy, toDrawing: { c.toDrawing($0, drawingUnit: unit) }, bounds: bounds, metersPerUnit: unit.metersPerUnit, options: options, to: out,
-                                                after: c.hasClassRegions ? { d, k in c.classification(of: d, original: k) } : nil, progress: progress, isCancelled: isCancelled)
+        try CloudAutoClassifier.classify(c, file: file, hierarchy: hierarchy, unit: unit, options: options, to: out, progress: progress, isCancelled: isCancelled)
     }
 
     /// The cloud now draws from its classified copy, coloured by class, as one step to undo.
@@ -133,7 +118,7 @@ struct AutoClassifyPointCloudSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Auto Classify").font(.headline)
-            Text("Reads the whole cloud and gives every point a class: Ground, Low / Medium / High vegetation by height above the ground, Building under roofs, and Noise for stray points below the ground or far above it. Nothing needs setting up first.")
+            Text("Reads the whole cloud and gives every point a class: Ground, Low / Medium / High vegetation by height above the ground, Building (roofs seen from above; walls and overhangs seen from the ground), and Noise for stray points below the ground or far above it. Nothing needs setting up first.")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
             Form {
                 Picker("Point cloud", selection: $cloudID) { ForEach(p.pointClouds) { c in Text("\(c.name) (\(c.pointCount.formatted()) points)").tag(Optional(c.id)) } }
@@ -161,7 +146,7 @@ struct AutoClassifyPointCloudSheet: View {
                 }
             }
             .formStyle(.grouped)
-            Text("It works by rules, not by learning: ground and tall vegetation are dependable; buildings are found by their roofs, so walls on their own, vehicles, wires and water come out as vegetation of their height. Classification regions you have drawn are applied on top. A new COPC file is written next to the cloud's file and the cloud is switched to it; Undo switches back.")
+            Text("It works by rules, not by learning: ground and tall vegetation are dependable; buildings are found by their shape (a roof with nothing seen under it, a wall that is tall and thin, the flat underside of an overhang), so vehicles, low walls and fences, wires and water come out as vegetation of their height, and a cluttered or far-off part of a building may too. Classification regions you have drawn are applied on top. A new COPC file is written next to the cloud's file and the cloud is switched to it; Undo switches back.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if running { ProgressView(value: fraction) { Text(phase.isEmpty ? "Classifying…" : phase + "…") } }
             if let e = error { Text(e).foregroundStyle(.red).font(.caption).fixedSize(horizontal: false, vertical: true) }

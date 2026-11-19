@@ -129,7 +129,7 @@ points, and build the existing ground and the storm network from it."*
 
 ![Agent Connector](docs/screenshots/agent-connector.png)
 
-**What an agent can do** (34 tools, in `CivilCore/Agent`):
+**What an agent can do** (46 tools, in `CivilCore/Agent`):
 
 | | |
 |---|---|
@@ -138,6 +138,7 @@ points, and build the existing ground and the storm network from it."*
 | Pipe networks | `list_catalog` (pipe and structure types, pavement sections, formwork templates), `create_pipe_network`, `add_structures`, `add_pipes`, `get_pipe_network`, `remove_from_network` |
 | Sitework | `create_hardscape` (from breaklines by name or from vertices; a pavement section, courses, or a material and thickness; finish surface, finish grade and subgrade surfaces; `replace` updates), `get_hardscape`, `hardscape_surfaces` (the three levels of one hardscape or all of them as surfaces), `save_sealant_tube` (a Sikaflex tube size and the joint it seals), `save_formwork_template`, `export_ifc` (pipes and hardscapes) |
 | PDF sheets | `pdf_info`, `pdf_render`, `pdf_text`, `pdf_linework`, `pdf_crossings`, `place_pdf`, `import_pdf_linework` |
+| Point clouds | `get_point_cloud`, `attach_point_cloud`, `render_point_cloud` (the scan from above, as a picture), `point_cloud_section` (a cut through it: picture and table), `sample_point_cloud`, `drape_to_point_cloud` (lines to 3D breaklines), `extract_point_cloud_feature` (an edge, followed; a corner; a pipe's centre line), `auto_classify_point_cloud`, `register_point_cloud`, `fit_point_clouds`, `crop_point_cloud`, `set_point_cloud_display` |
 | Reports | `create_report`: volumes, takeoff, trench, corridor, parcel, alignment, hardscape or formwork, as text, and as a PDF or CSV file when asked |
 | The app itself | `run_command` (the whole command line), `render_plan` (a picture of the plan view), `render_3d` (a picture of the 3D model from a compass direction and tilt, of everything or a box of the drawing) |
 
@@ -168,6 +169,70 @@ not guessed from a picture:
   out, a rim off the ground), and `sample_surface` and `render_plan` let the
   agent compare its work with the sheet.
 
+**Working from a point cloud.** The aim is linework: an agent that looks at a
+scan and draws the curbs, edges of pavement, walls and flow lines on it as
+breaklines with the scan's elevations. Nothing is guessed from a screenshot
+of the app; the tools read the cloud's file.
+
+- `get_point_cloud` says what the cloud holds (extents, elevations, point
+  spacing, classes and their shares, crops, registration). `get_drawing`
+  lists the clouds.
+- `render_point_cloud` is the scan from straight above, north up, made from
+  the points: by the scan's own colours, intensity, elevation, class, or
+  plain relief, lit from the north-west with heights stretched three times
+  so curbs, walls and banks show as lines of light and dark. The reply says
+  what a pixel measures and how to turn a pixel into coordinates, so an agent
+  looks at the whole cloud and then asks for a smaller window, down to a few
+  points a pixel. Breaklines are drawn over it in yellow and polylines in
+  light blue, which is how it checks its own lines against the scan.
+- `point_cloud_section` cuts a slab along a line: a picture of the points
+  (distance along the cut across, elevation up, stretched, coloured by class)
+  and a table of the lowest, middle, highest and ground elevation at stations.
+  A cut square across a curb shows its face and reads where along the cut it is.
+- `drape_to_point_cloud` is the Drape to Cloud of the app: lines given as
+  plan vertices (traced from the picture), breaklines by name, or a layer's
+  polylines get a vertex at a spacing, each at the elevation read from the
+  cloud by Ground class, Lowest, Median or Highest. It says how many vertices
+  had no points near and the longest such stretch.
+- `extract_point_cloud_feature` fits planes round a place: an edge where two
+  meet, a corner where three do, the axis of a pipe. With `follow`, an edge
+  is followed both ways a step at a time (`PointCloudExtraction.followEdge`:
+  the planes are fitted afresh round each next place, and the line carries on
+  to where two of them meet as long as that is the same way, within 40°, near
+  where it was heading and at much the same height), so one place on a curb
+  traces the curb.
+- `auto_classify_point_cloud`, `register_point_cloud` (pairs of a cloud point
+  and where it should be), `fit_point_clouds` (cloud to cloud),
+  `crop_point_cloud` (a box, an outline, a slice by elevation) and
+  `set_point_cloud_display` (ground only, chosen classes) are the app's
+  commands as tools. What a cloud shows is what every tool reads, so cropping
+  to the site or showing ground only changes what pictures, sections and
+  draping see.
+
+Reading a cloud's file is too long to do on the thread the drawing lives on,
+so those tools work in three steps (`AgentWork`): what is needed is taken
+from the drawing, the file is read on another thread while the app stays
+usable, and the result is put into the drawing at the end. A call that takes
+more than 45 seconds (Auto Classify on a large scan, indexing a file being
+attached) answers "still working" and carries on; `get_drawing` then lists
+what is running with its progress, and what finished after its caller left,
+with its result. Calls no longer wait in one line behind each other.
+
+On a synthetic 2.1 million point site in the app: Auto Classify 13 s, a
+picture of the whole cloud 4 s, of a 50 by 30 m window 1 s, a section 0.2 s,
+a drape 0.4 s (`docs/scripts/agent-pointcloud-demo.py`). On a synthetic
+street (`AgentPointCloudToolsTests`, 8 tests: pavement falling to a curved
+curb with a 6 cm face, a walk, a bush) one place on the curb is followed for
+more than 24 of its 30 m with every vertex on the face, and a line traced in
+the gutter is draped to within 12 mm. What this has not been tried on is a
+real scan with an agent choosing the places: real curbs seen from above have
+few points on the face, noise, parked cars and gaps, and edge following will
+stop short or wander there where draping a traced line will not. Treat the
+linework as a draft to check against the pictures.
+
+![What the agent sees: the classified scan from above, with the line it draped](docs/screenshots/agent-pointcloud-linework.png)
+![A section through a building, as the agent gets it](docs/screenshots/agent-pointcloud-section.png)
+
 **What to expect.** A vector PDF with real text (most CAD plots) can be read
 exactly: tables, labels, spot elevations, linework. A scan has neither text
 nor lines, and the tools say so; the agent then reads the picture
@@ -183,6 +248,10 @@ keeps the token in a file only you can read
 (`~/Library/Application Support/Civil Studio Desktop/agent-connector.json`),
 which is where the bridge finds it. Every change an agent makes is one step
 in Edit ▸ Undo and is echoed on the command line (`Agent ▸ add_pipes: …`).
+(It used not to be: the undo manager makes one step of everything registered
+between two events of the user's, and an agent's calls come with none in
+between when the user is only watching, so a run of calls undid as one. Each
+change an agent makes is now grouped by itself, `ProjectDocument.isolatesUndo`.)
 A command that would open a dialog waits for you; the agent is told after
 three minutes that the app is waiting.
 
@@ -207,7 +276,9 @@ run writes its port and token (never the app's own file), and
 captures the panel.
 
 `AgentConnectorTests` covers the protocol, every design tool, the pipe
-checks, and the PDF tools on a sheet drawn by the test. Not yet done: a run
+checks, and the PDF tools on a sheet drawn by the test;
+`AgentPointCloudToolsTests` the point cloud tools and long work answered
+late. `CIVILSTUDIO_AGENT_PATIENCE` sets the seconds a call waits for long work. Not yet done: a run
 driven by Claude itself on a real job (the tools were exercised by the demo
 script and by hand, through the same server and bridge Claude would use);
 profiles, alignments and corridors as typed tools (an agent reaches them
@@ -833,6 +904,22 @@ drawing is measured as it stands):
    layer (a roof is a surface, a tree is a volume) and whose tops fit a plane
    with their neighbours', joined into patches of at least 10 m². What stands
    under a roof patch, and in the ring of cells round it, is building too.
+   That is a building seen from the air. A scanner on the ground sees walls,
+   and the undersides of overhangs and canopies with the ground in plain
+   sight beneath them, which the roof rule turns away (it wants nothing seen
+   under a roof). So the file is read once more for what stands above the
+   ground now known, and each cell's points higher than low vegetation are
+   tallied: their spread in plan, their top, and which half-metre levels hold
+   any. A **wall** is tall, has points at half its levels or more (windows
+   leave gaps), and is thin in plan with its neighbours (0.12 m across, and
+   two and a half times as long). A **slab** has its points above 2.5 m in
+   layers no more than two levels thick, and a top on a plane with the slab
+   cells round it. Walls and slabs that join into something of a building's
+   size (10 m², or a wall 4 m long) are building, and so is a clump of tall
+   cells that building mostly closes in (where a wall and a slab share a
+   cell). A tree is thick both ways; the far side of a crown, a thin shell
+   when seen from one side, is lumpy, not flat. Under a slab only the slab is
+   building: a car parked beneath an overhang is not.
 4. Each point then gets its class by its height above the ground: **Ground**
    (2) within 0.15 m; **Low noise** (7) more than half a metre below;
    **Building** (6) under a roof; **High noise** (18) for lone points far
@@ -848,18 +935,26 @@ reports the count per class and how much of the cloud has ground under it.
 The heights and sizes are in the dialog under *Heights and sizes*.
 
 It works by rules, not by a trained model. Ground and tall vegetation are
-dependable. Buildings are found by their roofs, so a roof under trees, walls
-standing alone, vehicles, wires and water come out as vegetation of their
-height, and anything larger across than the limit (30 m by default) stays on
-the ground. On a synthetic 2.1 million point site (rolling ground, 39 trees,
+dependable. Buildings are found by their shape, so a roof under trees,
+vehicles, low walls and fences (under 2.5 m), wires and water come out as
+vegetation of their height, as may a part of a building that is cluttered or
+thinly scanned; and anything larger across than the limit (30 m by default)
+stays on the ground. On a real scan of a building taken from the ground
+(2.2 million points) the first version called the walls and overhangs high
+vegetation and found 1.7 % of the points to be building; with the wall and
+slab rules it is 20.5 %, the two trees stay trees, and it takes 2.6 s. On a synthetic 2.1 million point site (rolling ground, 39 trees,
 six buildings two of them gabled, 45 stray points) it classed 99 % of the
 roof points Building, all the ground Ground and every high stray High noise,
 in 14 s (`docs/scripts/pointcloud-auto-classify-demo.txt`,
 `docs/screenshots/pointcloud-auto-classify.png`, `-dialog.png`).
 `civilstudio pointcloud-classify <file>` does the same on a file by itself
-and prints the counts. `CloudAutoClassifierTests` (9): terrain with trees, a
+and prints the counts, and `civilstudio pointcloud-picture <file> -o out.png
+--color class` draws the result from above (the picture `render_point_cloud`
+gives an agent). `CloudAutoClassifierTests` (10): terrain with trees, a
 pitched roof and strays; the same in feet; a metre cloud placed in a foot
-drawing; a 1 in 3 bank; kept classes; hand regions on top.
+drawing; a 1 in 3 bank; kept classes; hand regions on top; a building
+scanned from the ground (a wall with windows, an overhang with a car under
+it, a tree seen from one side).
 
 ### Registration: moving a cloud into place
 
