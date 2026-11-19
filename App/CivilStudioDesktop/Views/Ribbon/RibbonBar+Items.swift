@@ -232,6 +232,8 @@ extension RibbonBar {
             )
         case "ctl.view.model-viewports.shaded-surfaces": return AnyView(Toggle("Shaded surfaces", isOn: $viewState.shadeSurfaces3D).toggleStyle(.checkbox).font(.caption))
         case "ctl.view.model-viewports.wireframe": return AnyView(Toggle("Wireframe", isOn: $viewState.wireframe3D).toggleStyle(.checkbox).font(.caption))
+        case "ctl.view.model-viewports.orthographic": return AnyView(Toggle("Orthographic 3D", isOn: $viewState.orthographic3D).toggleStyle(.checkbox).font(.caption)
+            .help("Draw the 3D view without perspective: everything the size it is, parallel lines parallel (PERSPECTIVE 0)"))
         case "ctl.view.model-viewports.x":
             return AnyView(
                 VStack(alignment: .leading) {

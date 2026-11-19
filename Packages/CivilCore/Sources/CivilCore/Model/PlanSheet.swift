@@ -128,9 +128,20 @@ public struct SheetCamera: Codable, Hashable, Sendable {
     public var fieldOfView: Double
     /// The window's width ÷ height.
     public var aspect: Double
+    /// A parallel (orthographic) view: the height of the window in the scene's own units, the eye a point
+    /// of the plane it is seen from. Nothing for a perspective view, where `fieldOfView` says how wide.
+    public var parallelHeight: Double?
 
-    public init(eye: Point3D, target: Point3D, fieldOfView: Double, aspect: Double) {
-        self.eye = eye; self.target = target; self.fieldOfView = fieldOfView; self.aspect = aspect
+    public init(eye: Point3D, target: Point3D, fieldOfView: Double, aspect: Double, parallelHeight: Double? = nil) {
+        self.eye = eye; self.target = target; self.fieldOfView = fieldOfView; self.aspect = aspect; self.parallelHeight = parallelHeight
+    }
+
+    /// The height a parallel view shows in a frame of another shape so that all of the window is in it:
+    /// unchanged in a frame at least as wide, more in a narrower one.
+    public func parallelHeight(fittingAspect frameAspect: Double) -> Double? {
+        guard let h = parallelHeight else { return nil }
+        guard frameAspect > 1e-9, aspect > 1e-9, frameAspect < aspect else { return h }
+        return h * aspect / frameAspect
     }
 
     /// The vertical field of view (degrees) at which a frame of another shape
@@ -197,6 +208,8 @@ public struct SheetView: Identifiable, Codable, Hashable, Sendable {
     public var yaw: Double
     public var pitch: Double
     public var camera: SheetCamera?
+    /// The whole model drawn as a parallel (orthographic) view instead of in perspective.
+    public var parallel = false
 
     // Image, notes.
     public var imageID: UUID?
@@ -261,6 +274,7 @@ public struct SheetView: Identifiable, Codable, Hashable, Sendable {
         yaw = try c.decodeIfPresent(Double.self, forKey: .yaw) ?? .pi / 4
         pitch = try c.decodeIfPresent(Double.self, forKey: .pitch) ?? 0.55
         camera = try c.decodeIfPresent(SheetCamera.self, forKey: .camera)
+        parallel = try c.decodeIfPresent(Bool.self, forKey: .parallel) ?? false
         imageID = try c.decodeIfPresent(UUID.self, forKey: .imageID)
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
         textSize = try c.decodeIfPresent(Double.self, forKey: .textSize) ?? 10

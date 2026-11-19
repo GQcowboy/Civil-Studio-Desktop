@@ -604,6 +604,30 @@ final class OrthoCommand: CadCommand {
     }
 }
 
+/// AutoCAD's PERSPECTIVE: 1 draws the 3D view in perspective, 0 as a parallel (orthographic) view.
+final class PerspectiveCommand: CadCommand {
+    static let names = ["PERSPECTIVE", "PARALLEL", "ORTHOGRAPHIC"]
+    static let title = "Perspective"
+    static let help = "Draws the 3D view in perspective (1) or as an orthographic view, with no vanishing point (0)"
+    static let isTransparent = true
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        .prompt(Prompt(message: "Enter new value for PERSPECTIVE (1 perspective, 0 orthographic)", kind: .integer, options: [PromptOption("Perspective", "Perspective"), PromptOption("Orthographic", "Orthographic")], defaultValue: ctx.document.viewState.orthographic3D ? "0" : "1"))
+    }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        let vs = ctx.document.viewState
+        switch input {
+        case .number(let v):
+            guard v == 0 || v == 1 else { ctx.log("PERSPECTIVE is 1 (perspective) or 0 (orthographic)."); return begin(ctx) }
+            vs.orthographic3D = v == 0
+        case .keyword(let k): vs.orthographic3D = k == "Orthographic"
+        default: break
+        }
+        if vs.modelLayout == .plan { ctx.log("The 3D view is \(vs.orthographic3D ? "orthographic" : "in perspective") (it is not showing: View ▸ Plan + 3D).") }
+        else { ctx.log("The 3D view is \(vs.orthographic3D ? "orthographic" : "in perspective").") }
+        return .done
+    }
+}
+
 final class HelpCommand: CadCommand {
     static let names = ["HELP", "?", "COMMANDS"]
     static let title = "Help"

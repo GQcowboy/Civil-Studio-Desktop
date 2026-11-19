@@ -147,3 +147,150 @@ final class OrbitCameraTests: XCTestCase {
         XCTAssertEqual(Measure3D.total([Point3D(x: 0, y: 0, z: 0), Point3D(x: 3, y: 4, z: 0), Point3D(x: 3, y: 4, z: 12)]), 17, accuracy: 1e-12)
     }
 }
+
+/// The parallel (orthographic) view's arithmetic, and the edges and corners a solid snaps at.
+final class ParallelViewTests: XCTestCase {
+    func testParallelViewPutsAPointBySidewaysDistanceNotDepth() {
+        let cam = OrbitCamera(target: SIMD3(10, 5, -20), distance: 300, yaw: 0.7, pitch: 0.4)
+        let p = SIMD3<Double>(14, 9, -31)
+        let a = cam.parallel(p), b = cam.parallel(p + cam.forward * 250)
+        XCTAssertEqual(a.x, b.x, accuracy: 1e-9)
+        XCTAssertEqual(a.y, b.y, accuracy: 1e-9)
+        XCTAssertEqual(b.depth - a.depth, 250, accuracy: 1e-9)
+        // The line of sight through where it shows runs straight ahead and passes through it.
+        let o = cam.parallelOrigin(x: a.x, y: a.y)
+        XCTAssertEqual(simd_length(o + cam.forward * a.depth - p), 0, accuracy: 1e-9)
+    }
+
+    func testParallelZoomKeepsWhatIsUnderTheCursor() {
+        var cam = OrbitCamera(target: SIMD3(0, 0, 0), distance: 500, yaw: -1.1, pitch: 0.9)
+        let p = SIMD3<Double>(23, -4, 61)
+        let before = cam.parallel(p)
+        // The view shows 80 units from middle to top, then 20: four times the size.
+        cam.scaleParallel(aboutX: before.x, y: before.y, from: 80, to: 20)
+        let after = cam.parallel(p)
+        // On screen the point is the same share of the view from the middle.
+        XCTAssertEqual(after.x / 20, before.x / 80, accuracy: 1e-12)
+        XCTAssertEqual(after.y / 20, before.y / 80, accuracy: 1e-12)
+        XCTAssertEqual(after.depth, before.depth, accuracy: 1e-9)
+        // And back out again to where it started.
+        cam.scaleParallel(aboutX: after.x, y: after.y, from: 20, to: 80)
+        XCTAssertEqual(cam.parallel(p).x, before.x, accuracy: 1e-9)
+        XCTAssertEqual(cam.parallel(p).y, before.y, accuracy: 1e-9)
+    }
+
+    func testSeatingTheEyePlaneChangesNothingShown() {
+        var cam = OrbitCamera(target: SIMD3(0, 0, 0), distance: 40, yaw: 0.3, pitch: 0.6)
+        let p = SIMD3<Double>(7, 2, -9), centre = SIMD3<Double>(100, 0, 50)
+        let before = cam.parallel(p)
+        let shift = cam.seatParallel(centre, atDepth: 900)
+        XCTAssertEqual(cam.depth(of: centre), 900, accuracy: 1e-9)
+        XCTAssertEqual(cam.parallel(p).x, before.x, accuracy: 1e-9)
+        XCTAssertEqual(cam.parallel(p).y, before.y, accuracy: 1e-9)
+        XCTAssertEqual(cam.parallel(p).depth, before.depth - shift, accuracy: 1e-9)
+    }
+
+    func testOrbitKeepsThePivotInAParallelViewToo() {
+        var cam = OrbitCamera(target: SIMD3(0, 0, 0), distance: 300, yaw: 0.2, pitch: 0.5)
+        let pivot = SIMD3<Double>(30, 4, -12)
+        let before = cam.parallel(pivot)
+        cam.orbit(about: pivot, yawBy: 0.9, pitchBy: -0.3)
+        let after = cam.parallel(pivot)
+        XCTAssertEqual(after.x, before.x, accuracy: 1e-9)
+        XCTAssertEqual(after.y, before.y, accuracy: 1e-9)
+    }
+
+    func testChangingProjectionKeepsTheSizeOfWhatIsLookedAt() {
+        let t = tan(25 * Double.pi / 180)
+        let half = OrbitCamera.parallelHalfHeight(depth: 120, tanHalfFov: t)
+        // In perspective a thing 120 away fills the view when it is this tall; the parallel view shows as much.
+        XCTAssertEqual(half, 120 * t, accuracy: 1e-12)
+        XCTAssertEqual(OrbitCamera.perspectiveDepth(halfHeight: half, tanHalfFov: t), 120, accuracy: 1e-9)
+    }
+
+    func testCreasesOfASlabAreItsRimAndItsSidesNotTheDiagonals() {
+        // A flat 10 by 6 slab, 0.5 thick: each face two triangles.
+        let top = [Point3D(x: 0, y: 0, z: 1), Point3D(x: 10, y: 0, z: 1), Point3D(x: 10, y: 6, z: 1), Point3D(x: 0, y: 6, z: 1)]
+        let bottom = top.map { Point3D(x: $0.x, y: $0.y, z: 0.5) }
+        var tris = [TinTriangle(0, 1, 2), TinTriangle(0, 2, 3), TinTriangle(4, 6, 5), TinTriangle(4, 7, 6)]
+        for i in 0..<4 { let j = (i + 1) % 4; tris += [TinTriangle(i + 4, j + 4, j), TinTriangle(i + 4, j, i)] }
+        let mesh = HardscapeBuilder.Mesh(vertices: top + bottom, triangles: tris)
+        XCTAssertEqual(mesh.volume, 30, accuracy: 1e-9)
+        let c = mesh.creases()
+        XCTAssertEqual(c.corners.count, 8)
+        XCTAssertEqual(c.edges.count, 12, "four round the top, four round the bottom, four up the sides")
+        // No diagonal of a face is among them.
+        for (a, b) in c.edges {
+            let p = mesh.vertices[a], q = mesh.vertices[b]
+            let moved = [abs(p.x - q.x) > 1e-9, abs(p.y - q.y) > 1e-9, abs(p.z - q.z) > 1e-9].filter { $0 }.count
+            XCTAssertEqual(moved, 1, "an edge of a box runs along one axis")
+        }
+    }
+
+    func testCreasesKeepAGradeBreakAndWeldRepeatedCorners() {
+        // A roof-shaped top: a ridge along the middle, 2 % each way, with every triangle carrying its own
+        // copy of its corners.
+        let pts = [Point3D(x: 0, y: 0, z: 0), Point3D(x: 10, y: 0, z: 0), Point3D(x: 10, y: 5, z: 0.1), Point3D(x: 0, y: 5, z: 0.1), Point3D(x: 10, y: 10, z: 0), Point3D(x: 0, y: 10, z: 0)]
+        let faces = [(0, 1, 2), (0, 2, 3), (3, 2, 4), (3, 4, 5)]
+        var v: [Point3D] = [], t: [TinTriangle] = []
+        for (a, b, c) in faces { t.append(TinTriangle(v.count, v.count + 1, v.count + 2)); v += [pts[a], pts[b], pts[c]] }
+        let c = HardscapeBuilder.Mesh(vertices: v, triangles: t).creases()
+        XCTAssertEqual(c.corners.count, 6, "six places, however many times each is repeated")
+        // The outline (six edges) and the ridge; the two diagonals are flat and are left out.
+        XCTAssertEqual(c.edges.count, 7)
+        let ridge = c.edges.contains { a, b in
+            let p = v[a], q = v[b]
+            return abs(p.y - 5) < 1e-9 && abs(q.y - 5) < 1e-9
+        }
+        XCTAssertTrue(ridge)
+        // A grade break too slight to count as a turn is not an edge.
+        XCTAssertEqual(HardscapeBuilder.Mesh(vertices: v, triangles: t).creases(sharperThan: 5).edges.count, 6)
+    }
+
+    func testHardscapeSolidsAndCurbsHaveCreasesToSnapTo() throws {
+        var p = Project(name: "t", linearUnit: .foot)
+        var site = Site(name: "S")
+        let ring = [Point3D(x: 0, y: 0, z: 100), Point3D(x: 40, y: 0, z: 100), Point3D(x: 40, y: 20, z: 100.4), Point3D(x: 0, y: 20, z: 100.4)]
+        let line = FeatureLine(name: "edge", points: ring, closed: true)
+        site.featureLines.append(line)
+        p.sites.append(site)
+        var h = Hardscape(name: "Walk", perimeter: SuperlineRef(site: site.id, line: line.id), section: PavementSection.stock(metric: false)[0])
+        h.edges = [HardscapeEdge(section: CurbSection.stock(metric: false)[0])]
+        let m = HardscapeBuilder.build(h, project: p)
+        XCTAssertTrue(m.isValid)
+        let q = try XCTUnwrap(m.layers.first { $0.layer.thickness > 0 })
+        let solid = m.solid(of: q)
+        let c = solid.creases()
+        let n = solid.vertices.count / 2
+        // The four corners at the top and the four under them, at least; every top corner is at finish grade.
+        XCTAssertGreaterThanOrEqual(c.corners.filter { $0 < n }.count, 4)
+        XCTAssertGreaterThanOrEqual(c.corners.filter { $0 >= n }.count, 4)
+        for r in ring { XCTAssertTrue(c.corners.contains { i in i < n && solid.vertices[i].plan.distance(to: r.plan) < 1e-9 && abs(solid.vertices[i].z - r.z) < 1e-9 }) }
+        for r in ring { XCTAssertTrue(c.corners.contains { i in i >= n && solid.vertices[i].plan.distance(to: r.plan) < 1e-9 && abs(solid.vertices[i].z - (r.z - q.bottom)) < 1e-9 }) }
+        let curb = try XCTUnwrap(m.curbs.first?.mesh)
+        let cc = curb.creases()
+        XCTAssertFalse(cc.edges.isEmpty)
+        // The top of the curb stands above the pavement and is a corner to snap to.
+        let high = try XCTUnwrap(m.curbs.first?.profile.map(\.z).max())
+        XCTAssertGreaterThan(high, 0)
+        XCTAssertTrue(cc.corners.contains { abs(curb.vertices[$0].z - (100 + high)) < 1e-6 })
+    }
+
+    func testSheetCameraCarriesAParallelWindow() throws {
+        let cam = SheetCamera(eye: Point3D(x: 0, y: 0, z: 50), target: Point3D(x: 10, y: 10, z: 0), fieldOfView: 20, aspect: 2, parallelHeight: 30)
+        // A frame as wide shows the window as it is; a narrower one shows more height so the sides fit.
+        XCTAssertEqual(cam.parallelHeight(fittingAspect: 2), 30)
+        XCTAssertEqual(cam.parallelHeight(fittingAspect: 3), 30)
+        XCTAssertEqual(try XCTUnwrap(cam.parallelHeight(fittingAspect: 1)), 60, accuracy: 1e-12)
+        XCTAssertNil(SheetCamera(eye: cam.eye, target: cam.target, fieldOfView: 20, aspect: 2).parallelHeight(fittingAspect: 1))
+        let back = try JSONDecoder().decode(SheetCamera.self, from: JSONEncoder().encode(cam))
+        XCTAssertEqual(back, cam)
+        // A drawing saved before there were parallel views reads as perspective.
+        let old = try JSONDecoder().decode(SheetCamera.self, from: Data(#"{"eye":{"x":0,"y":0,"z":5},"target":{"x":1,"y":1,"z":0},"fieldOfView":30,"aspect":1.5}"#.utf8))
+        XCTAssertNil(old.parallelHeight)
+        var view = SheetView(kind: .model3D, frame: SheetRect(x: 1, y: 1, width: 8, height: 5))
+        XCTAssertFalse(view.parallel)
+        view.parallel = true
+        XCTAssertTrue(try JSONDecoder().decode(SheetView.self, from: JSONEncoder().encode(view)).parallel)
+    }
+}

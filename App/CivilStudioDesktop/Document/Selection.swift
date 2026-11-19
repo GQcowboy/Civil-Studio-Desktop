@@ -182,6 +182,15 @@ final class ViewState: ObservableObject {
     @Published var modelLayout: ModelLayout = .plan
     @Published var shadeSurfaces3D = true
     @Published var wireframe3D = false
+    /// The 3D view drawn as a parallel (orthographic) view instead of in perspective. Kept from one
+    /// session to the next; a headless run starts in perspective and saves nothing.
+    @Published var orthographic3D: Bool = ViewState.keepsProjection && UserDefaults.standard.bool(forKey: "modelOrthographic") {
+        didSet { if ViewState.keepsProjection, orthographic3D != oldValue { UserDefaults.standard.set(orthographic3D, forKey: "modelOrthographic") } }
+    }
+    private static let keepsProjection: Bool = {
+        let env = ProcessInfo.processInfo.environment
+        return env["CIVILSTUDIO_SNAPSHOT"] == nil && env["CIVILSTUDIO_AGENT"] != "1"
+    }()
     @Published var exaggeration3D: Double = 1
     /// Where the crosshair is in the drawing. Its own object, so that moving the mouse refreshes the
     /// coordinate readout and nothing else: the panels and the plan view do not follow every mouse move.

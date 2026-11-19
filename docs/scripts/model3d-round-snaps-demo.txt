@@ -1,0 +1,49 @@
+# Snapping to round parts in the 3D view (feet; run on a drawing with a ground surface around 0..500, 0..600,
+# with CIVILSTUDIO_SNAPSHOT_LAYOUT=model). A pipe run with a catch basin at each end and a manhole in the
+# middle. With Measure running the cursor finds, on the manhole: the centre of every joint between its parts
+# (Center), the pipe where it passes through the outside face (invert, centre and top), with the Quadrant
+# snap the four points round the cover and round the base, and with Nearest any spot round a rim; on a catch
+# basin, its corners and the middles of its edges. The capture shows a measurement from the foot of the cone
+# out to a quadrant of the base. "snap:words" is the first place on the snap list with those words in its
+# name and "circle:words" a spot on a circle so named. docs/scripts/catalog-libraries-demo.txt draws fittings,
+# a valve and a hydrant to try the same on: the open ends of a bend ("Fitting end"), where its centre lines
+# meet ("Fitting, intersection"), the faces of a hydrant's nozzles.
+PIPERUN
+120,150
+300,180
+460,330
+
+STRUCTURE
+120,150
+460,330
+T
+2
+300,180
+
+@wait
+@deselect
+@zoom
+@wait
+@wheel3d 4,rim3
+@wheel3d 4,rim3
+@wheel3d 4,rim3
+@wheel3d 4,rim3
+MEASUREGEOM
+D
+@hover3d snap:frame and cover centre
+@hover3d snap:bottom of 24
+@hover3d snap:eccentric cone centre
+@hover3d snap:riser centre
+@hover3d snap:base centre
+@hover3d snap:pipe invert at wall
+@hover3d snap:top of pipe at wall
+@osnap3d QUA
+@hover3d snap:frame and cover quadrant
+@hover3d snap:base quadrant
+@osnap3d NEA
+@hover3d circle:eccentric cone
+@hover3d circle:top of 24
+@osnap3d off
+@click3d snap:eccentric cone centre
+@osnap3d QUA
+@hover3d snap:base quadrant

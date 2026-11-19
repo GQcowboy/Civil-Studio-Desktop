@@ -9,7 +9,7 @@ import CivilCore
 
 /// A place an object snap can land, built with the scene.
 struct SnapCandidate3D {
-    enum Mode: UInt8 { case endpoint, midpoint, center, node }
+    enum Mode: UInt8 { case endpoint, midpoint, center, node, quadrant, intersection }
     var scene: SIMD3<Float>
     var world: Point3D
     var mode: Mode
@@ -23,8 +23,28 @@ struct SnapCandidate3D {
         case .midpoint: return .midpoint
         case .center: return .center
         case .node: return .node
+        case .quadrant: return .quadrant
+        case .intersection: return .intersection
         }
     }
+}
+
+/// A circle of a round part (the rim of a barrel, the face of a nozzle): what the Nearest snap slides
+/// round. The points `centre + cos t · u + sin t · v`, in scene coordinates.
+struct SnapCircle3D {
+    var centre: SIMD3<Double>
+    var u: SIMD3<Double>
+    var v: SIMD3<Double>
+    var label: String
+    func point(at t: Double) -> SIMD3<Double> { centre + u * cos(t) + v * sin(t) }
+}
+
+/// An edge of a solid (the rim of a slab, the top of a curb, the side of a catch basin): what the Nearest
+/// snap slides along.
+struct SnapEdge3D {
+    var a: SIMD3<Double>
+    var b: SIMD3<Double>
+    var label: String
 }
 
 /// The point the next click gives: an object snap (with its mode) or the spot of the object under the cursor.
@@ -59,17 +79,22 @@ extension ModelSCNView {
             guard eng.osnapEnabled, !eng.osnapSuppressedOnce else { return nil }
             modes = eng.osnapModes
         }
-        var allowed = [Bool](repeating: false, count: 4)
+        var allowed = [Bool](repeating: false, count: 6)
         allowed[Int(SnapCandidate3D.Mode.endpoint.rawValue)] = modes.contains(.endpoint)
         allowed[Int(SnapCandidate3D.Mode.midpoint.rawValue)] = modes.contains(.midpoint)
         allowed[Int(SnapCandidate3D.Mode.center.rawValue)] = modes.contains(.center)
         allowed[Int(SnapCandidate3D.Mode.node.rawValue)] = modes.contains(.node)
+        allowed[Int(SnapCandidate3D.Mode.quadrant.rawValue)] = modes.contains(.quadrant)
+        allowed[Int(SnapCandidate3D.Mode.intersection.rawValue)] = modes.contains(.intersection)
         let proj = projector, px = Double(p.x), py = Double(p.y)
         var limit = Double.infinity
         // Pipes and structures hide nothing: the inverts and pipe ends worth snapping to are inside them.
         if let h = hit, h.kind == .surface, !h.translucent {
             let depth = cam.depth(of: h.point)
-            limit = depth * 1.01 + 2 * tol * OrbitCamera.unitsPerPoint(depth: depth, tanHalfFov: tanHalfFov, viewHeight: Double(bounds.height))
+            // A parallel view's depths run from a plane well behind the model, so a share of the depth is
+            // no measure of nearness there: a few apertures' worth instead, which a surface seen on the
+            // slant needs.
+            limit = isOrthographic ? depth + 6 * tol * parallelUnitsPerPoint : depth * 1.01 + 2 * tol * unitsPerPoint(atDepth: depth)
         }
         var best: (score: Double, depth: Double, index: Int)?
         for (i, c) in snapCandidates.enumerated() where allowed[Int(c.mode.rawValue)] {
@@ -85,9 +110,62 @@ extension ModelSCNView {
             let c = snapCandidates[b.index]
             return Snap3D(world: c.world, scene: SIMD3(Double(c.scene.x), Double(c.scene.y), Double(c.scene.z)), mode: c.osnap, label: c.label)
         }
-        // Nearest: the spot on the line under the cursor.
-        if modes.contains(.nearest), let h = hit, h.kind == .line { return Snap3D(world: unmap(h.point), scene: h.point, mode: .nearest, label: "Nearest") }
+        // Nearest: the spot on the line under the cursor, else on the edge of a solid within the aperture.
+        if modes.contains(.nearest) {
+            if let h = hit, h.kind == .line { return Snap3D(world: unmap(h.point), scene: h.point, mode: .nearest, label: "Nearest") }
+            if let e = nearestEdge(at: p, within: tol, nearerThan: limit) { return Snap3D(world: unmap(e.point), scene: e.point, mode: .nearest, label: "Nearest, " + e.label.prefix(1).lowercased() + e.label.dropFirst()) }
+        }
         return nil
+    }
+
+    /// The spot on an edge of a solid that shows closest to a view point, within `tol` view points of it.
+    /// Of two edges as close, the one nearer the eye.
+    func nearestEdge(at p: CGPoint, within tol: Double, nearerThan limit: Double = .infinity) -> (point: SIMD3<Double>, label: String)? {
+        let proj = projector, px = Double(p.x), py = Double(p.y)
+        let near = max(Double(cameraNode.camera?.zNear ?? 1e-3), 1e-9)
+        var best: (off: Double, depth: Double, point: SIMD3<Double>, label: String)?
+        func offer(_ off: Double, _ at: SIMD3<Double>, _ label: String) {
+            let depth = cam.depth(of: at)
+            guard depth <= limit else { return }
+            if best == nil || off < best!.off - 0.5 || (abs(off - best!.off) <= 0.5 && depth < best!.depth) { best = (off, depth, at, label) }
+        }
+        // Circles: walked round in steps, the closest step then narrowed to the spot on the circle itself.
+        let steps = 48
+        for c in snapCircles {
+            guard let q0 = proj.project(c.centre, near: near) else { continue }
+            // Not worth walking a circle whose whole extent is nowhere near the cursor.
+            let reach = (simd_length(c.u) + simd_length(c.v)) * (proj.parallel ? proj.k : proj.k / q0.depth)
+            guard abs(q0.x - px) <= reach + tol, abs(q0.y - py) <= reach + tol else { continue }
+            var closest: (off: Double, t: Double)?
+            var last: (x: Double, y: Double, depth: Double)? = proj.project(c.point(at: 0), near: near)
+            for i in 1...steps {
+                let t1 = Double(i) * 2 * .pi / Double(steps)
+                let here = proj.project(c.point(at: t1), near: near)
+                defer { last = here }
+                guard let a = last, let b = here else { continue }
+                let dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy
+                let s = len2 > 1e-9 ? max(0, min(1, ((px - a.x) * dx + (py - a.y) * dy) / len2)) : 0
+                let off = hypot(a.x + dx * s - px, a.y + dy * s - py)
+                if off <= tol, closest == nil || off < closest!.off { closest = (off, t1 - (1 - s) * 2 * .pi / Double(steps)) }
+            }
+            if let hit = closest { offer(hit.off, c.point(at: hit.t), c.label) }
+        }
+        for e in snapEdges {
+            var u = e.a, w = e.b
+            let da = cam.depth(of: u), db = cam.depth(of: w)
+            guard da > near || db > near else { continue }
+            // An edge that runs behind the eye is cut at the near plane first.
+            if da <= near { u = e.a + (e.b - e.a) * ((near * 1.0001 - da) / (db - da)) } else if db <= near { w = e.a + (e.b - e.a) * ((near * 1.0001 - da) / (db - da)) }
+            guard let qa = proj.project(u, near: near * 0.5), let qb = proj.project(w, near: near * 0.5) else { continue }
+            guard min(qa.x, qb.x) - tol <= px, max(qa.x, qb.x) + tol >= px, min(qa.y, qb.y) - tol <= py, max(qa.y, qb.y) + tol >= py else { continue }
+            let dx = qb.x - qa.x, dy = qb.y - qa.y
+            let len2 = dx * dx + dy * dy
+            let t = len2 > 1e-9 ? max(0, min(1, ((px - qa.x) * dx + (py - qa.y) * dy) / len2)) : 0
+            let off = hypot(qa.x + dx * t - px, qa.y + dy * t - py)
+            guard off <= tol else { continue }
+            offer(off, u + (w - u) * proj.along(t, qa.depth, qb.depth), e.label)
+        }
+        return best.map { ($0.point, $0.label) }
     }
 
     /// The point a click at `p` gives a command: an object snap when one is within the aperture, else the
@@ -100,7 +178,7 @@ extension ModelSCNView {
             let label: String
             switch h.kind {
             case .solid:
-                if case .structure = h.target { label = "On structure" } else if case .pipe = h.target { label = "On pipe" } else { label = "On object" }
+                if case .structure = h.target { label = "On structure" } else if case .pipe = h.target { label = "On pipe" } else if case .hardscape = h.target { label = "On hardscape" } else { label = "On object" }
             case .surface: label = "On surface"
             case .line: label = "On line"
             case .point: label = "Point"
@@ -112,7 +190,7 @@ extension ModelSCNView {
             let hidden = doc.hiddenRefs
             var best: (SIMD3<Double>, Double)?
             for (c, _) in doc.pointClouds.visible() where !hidden.contains(.pointCloud(c.id)) {
-                if let q = cloudPoint(under: p, cloud: c) { let d = simd_length(q - cam.eye); if best == nil || d < best!.1 { best = (q, d) } }
+                if let q = cloudPoint(under: p, cloud: c) { let d = range(of: q); if best == nil || d < best!.1 { best = (q, d) } }
             }
             if let b = best { return Snap3D(world: unmap(b.0), scene: b.0, mode: doc.engine.osnapEnabled && doc.engine.osnapModes.contains(.node) ? .node : nil, label: "Cloud point") }
         }
@@ -243,6 +321,8 @@ extension ModelSCNView {
                 case .node?:
                     ctx.strokeEllipse(in: CGRect(x: v.x - r, y: v.y - r, width: 2 * r, height: 2 * r))
                     ctx.move(to: CGPoint(x: v.x - r, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y + r)); ctx.move(to: CGPoint(x: v.x - r, y: v.y + r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y - r)); ctx.strokePath()
+                case .quadrant?: ctx.move(to: CGPoint(x: v.x, y: v.y + r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y)); ctx.addLine(to: CGPoint(x: v.x, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x - r, y: v.y)); ctx.closePath(); ctx.strokePath()
+                case .intersection?: ctx.move(to: CGPoint(x: v.x - r, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y + r)); ctx.move(to: CGPoint(x: v.x - r, y: v.y + r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y - r)); ctx.strokePath()
                 case .nearest?: ctx.move(to: CGPoint(x: v.x - r, y: v.y + r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x - r, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y + r)); ctx.closePath(); ctx.strokePath()
                 default:
                     // Not a snap: a small cross on the object.

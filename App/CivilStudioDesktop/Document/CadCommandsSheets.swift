@@ -562,7 +562,9 @@ extension AppCommands {
             }
         case .model3D:
             view = SheetView(kind: .model3D, frame: stub, showNorthArrow: false, yaw: vs.modelCamera?.yaw ?? .pi / 4, pitch: vs.modelCamera?.pitch ?? 0.55, camera: camera)
-            what_ = camera == nil ? "3D view" : "window of the 3D view"
+            // The whole model goes onto the sheet in the projection the 3D view is in; a window carries its own.
+            view.parallel = camera == nil && vs.orthographic3D
+            what_ = (camera == nil ? "3D view" : "window of the 3D view") + ((camera?.parallelHeight != nil || view.parallel) ? " (orthographic)" : "")
         }
         var sheet: PlanSheet
         let isNew: Bool

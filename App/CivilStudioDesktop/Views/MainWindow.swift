@@ -108,6 +108,12 @@ struct ModelPane: View {
                 Button { document.engine.runMeasure("D") } label: { Image(systemName: "ruler") }.buttonStyle(.borderless)
                     .help("Measure between points in 3D: the cursor snaps to ends, middles, inverts, rims and points")
                 AddToSheetMenu(document: document, grab: .model3D).font(.caption).controlSize(.small)
+                Picker("", selection: $viewState.orthographic3D) {
+                    Text("Perspective").tag(false)
+                    Text("Orthographic").tag(true)
+                }
+                .labelsHidden().pickerStyle(.menu).controlSize(.small).font(.caption).fixedSize()
+                .help("Perspective: things farther away look smaller. Orthographic: no vanishing point, so everything is the size it is and parallel lines stay parallel (PERSPECTIVE 1 or 0)")
                 Toggle("Shaded", isOn: $viewState.shadeSurfaces3D).toggleStyle(.checkbox).font(.caption).fixedSize()
                 Toggle("Wire", isOn: $viewState.wireframe3D).toggleStyle(.checkbox).font(.caption).fixedSize()
                 Button { viewState.zoomExtentsRequested += 1 } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }.buttonStyle(.borderless).help("Frame all")

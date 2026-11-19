@@ -27,7 +27,7 @@ extension ModelSCNView: SCNSceneRendererDelegate {
         guard !specs.isEmpty, px.x > 0, px.y > 0, let pov = r.pointOfView, let cam = pov.camera,
               let device = r.device ?? MTLCreateSystemDefaultDevice(), let renderer = PointCloudRenderer.renderer(for: device), let doc = document else { return }
         let world = simd_double4x4(pov.simdWorldTransform)
-        let eye = SIMD3<Double>(world.columns.3.x, world.columns.3.y, world.columns.3.z)
+        var eye = SIMD3<Double>(world.columns.3.x, world.columns.3.y, world.columns.3.z)
         let cx = simd_normalize(SIMD3<Double>(world.columns.0.x, world.columns.0.y, world.columns.0.z))
         let cy = simd_normalize(SIMD3<Double>(world.columns.1.x, world.columns.1.y, world.columns.1.z))
         let cz = simd_normalize(SIMD3<Double>(world.columns.2.x, world.columns.2.y, world.columns.2.z))
@@ -37,11 +37,27 @@ extension ModelSCNView: SCNSceneRendererDelegate {
         // buffer (1 at the near plane, 0 at the far one), and the points must land in it at the same depths
         // as the CAD geometry they sit among.
         var proj = simd_double4x4(simd_float4x4(cam.projectionTransform(withViewportSize: CGSize(width: px.x, height: px.y))))
-        let n = cam.zNear, f = max(cam.zFar, cam.zNear * 2)
-        proj[2][2] = n / (f - n); proj[3][2] = n * f / (f - n)
-        proj[2][3] = -1; proj[3][3] = 0
+        var n = cam.zNear, f = max(cam.zFar, cam.zNear * 2)
+        let parallel = cam.usesOrthographicProjection
+        if parallel {
+            // SceneKit's camera sits in among the model in a parallel view, with a near plane behind it.
+            // The points are drawn from that near plane instead (the same picture, the same depths), so
+            // that every point is in front of the eye they are measured from.
+            let back = 0.5 - n
+            eye += cz * back
+            n += back; f += back
+        }
+        if parallel {
+            // A parallel view: depth runs evenly from 1 at the near plane to 0 at the far one.
+            proj[2][2] = 1 / (f - n); proj[3][2] = f / (f - n)
+            proj[2][3] = 0; proj[3][3] = 1
+        } else {
+            proj[2][2] = n / (f - n); proj[3][2] = n * f / (f - n)
+            proj[2][3] = -1; proj[3][3] = 0
+        }
+        // Pixels to a unit at distance 1 in perspective; pixels to a unit, at any distance, in a parallel view.
         let projFactor = Double(px.y) / 2 * proj[1][1]
-        let camera = PointCloudCamera(eye: eye, view: view, projection: proj, viewportPixels: px, projFactor: projFactor, isOrthographic: false, reversedDepth: true,
+        let camera = PointCloudCamera(eye: eye, view: view, projection: proj, viewportPixels: px, projFactor: projFactor, isOrthographic: parallel, reversedDepth: true,
                                       toRender: { p in SIMD3(p.x - origin.x, (p.z - origin.z) * ex, -(p.y - origin.y)) },
                                       basis: simd_double3x3(columns: (SIMD3(1, 0, 0), SIMD3(0, 0, -1), SIMD3(0, ex, 0))))
         guard let cb = (r.commandQueue ?? renderer.queue).makeCommandBuffer() else { return }

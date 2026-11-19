@@ -24,6 +24,7 @@ struct ModelView3D: NSViewRepresentable {
         let v = ModelSCNView(frame: .zero, options: nil)
         v.document = document
         v.rebuildIfNeeded()
+        v.setParallel(viewState.orthographic3D)
         return v
     }
 
@@ -31,6 +32,7 @@ struct ModelView3D: NSViewRepresentable {
         nsView.document = document
         nsView.rebuildIfNeeded()
         nsView.refreshCloudSelectionIfNeeded()
+        nsView.setParallel(viewState.orthographic3D)
         nsView.regionOverlay.needsDisplay = true
         if nsView.lastZoomRequest != viewState.zoomExtentsRequested {
             nsView.lastZoomRequest = viewState.zoomExtentsRequested
@@ -74,6 +76,11 @@ final class ModelSCNView: SCNView {
     /// sheet windows go by.
     var focusDepth: Double = 200
     var distance: Double { focusDepth }
+    /// A parallel (orthographic) view instead of perspective: no vanishing point, so things are the size
+    /// they are wherever they stand and parallel lines stay parallel. The view is then the eye's plane and
+    /// how much it shows (`orthoHalfHeight`, scene units from the middle of the view to its top).
+    var isOrthographic = false
+    var orthoHalfHeight: Double = 100
     private var dragLast: CGPoint?
     private var downPoint: CGPoint?
     private var dragMoved = false
@@ -93,6 +100,9 @@ final class ModelSCNView: SCNView {
     private var cloudSelectionHash = 0
     /// Where object snaps can land, built with the scene.
     var snapCandidates: [SnapCandidate3D] = []
+    /// The edges of solids and the circles of round parts, for the Nearest snap.
+    var snapEdges: [SnapEdge3D] = []
+    var snapCircles: [SnapCircle3D] = []
     /// The point the next click gives a command (a snap, or the spot of the object under the cursor).
     var hoverSnap: Snap3D?
     var orbitPivot: SIMD3<Double>?
@@ -172,9 +182,11 @@ final class ModelSCNView: SCNView {
     /// The pyramid from the eye through a screen polygon (view points, origin
     /// bottom-left), in drawing space: what the window or lasso sees.
     func regionVolume(screen pts: [CGPoint], subtract: Bool) -> PointCloudVolume {
-        let apex = unmap(cam.eye)
-        let far = Double(cameraNode.camera?.zFar ?? 100_000)
-        let base = pts.map { unmap(cam.eye + rayDirection(at: $0) * far) }
+        let far = sightReach
+        let base = pts.map { unmap(ray(at: $0).point(at: far)) }
+        // A parallel view sees a prism, not a pyramid: the same shape with its point so far behind the eye
+        // that the sides are parallel to within a hair.
+        let apex = isOrthographic ? unmap(ray(at: CGPoint(x: bounds.midX, y: bounds.midY)).point(at: -far * 1e6)) : unmap(cam.eye)
         return PointCloudVolume.pyramid(apex: apex, base: base, near: 0, subtract: subtract)
     }
 
@@ -207,7 +219,9 @@ final class ModelSCNView: SCNView {
     /// any size, with strays miles from the site, zooms as tight as a small one.
     var minimumDistance: Double {
         let focus = cam.eye + cam.forward * focusDepth
-        return max(1e-3, max(simd_length(cam.eye), simd_length(focus)) * 1.2e-5)
+        // A parallel view's eye plane stands well back from the model whatever is being looked at, and how
+        // far back changes nothing it shows: only where the thing looked at is counts.
+        return max(1e-3, (isOrthographic ? simd_length(focus) : max(simd_length(cam.eye), simd_length(focus))) * 1.2e-5)
     }
 
     /// Where the scene's origin has been moved to, to keep its numbers fine where the view is close (nil:
@@ -227,8 +241,8 @@ final class ModelSCNView: SCNView {
     func rebaseIfNeeded() {
         guard !isPlotting, fingerprint != 0, document != nil, bounds.height > 0 else { return }
         let focus = cam.eye + cam.forward * focusDepth
-        let coarse = max(simd_length(cam.eye), simd_length(focus)) * 1.2e-7
-        guard coarse > OrbitCamera.unitsPerPoint(depth: focusDepth, tanHalfFov: tanHalfFov, viewHeight: Double(bounds.height)) * 0.25 else { return }
+        let coarse = (isOrthographic ? simd_length(focus) : max(simd_length(cam.eye), simd_length(focus))) * 1.2e-7
+        guard coarse > unitsPerPoint(atDepth: focusDepth) * 0.25 else { return }
         let at = unmap(focus)
         let memo = zoomMemo.map { ($0, unmap($0.anchor.point)) }
         originOverride = Point3D(x: at.x.rounded(), y: at.y.rounded(), z: at.z.rounded())
@@ -240,8 +254,9 @@ final class ModelSCNView: SCNView {
 
     /// Sets the view up for a sheet's 3D view: the scene built, everything
     /// framed, the camera turned to the view's angles, on white paper.
-    func configureForPlot(yaw y: Double, pitch p: Double, camera window: SheetCamera? = nil) {
+    func configureForPlot(yaw y: Double, pitch p: Double, camera window: SheetCamera? = nil, parallel: Bool = false) {
         isPlotting = true
+        isOrthographic = window.map { $0.parallelHeight != nil } ?? parallel
         // A window of the model is drawn with the scene's origin at what it looks at, so a close-up far from
         // the middle of the drawing is as sharp on the sheet as on screen.
         if let w = window { originOverride = w.target }
@@ -259,7 +274,8 @@ final class ModelSCNView: SCNView {
                 cam = OrbitCamera(target: vec(t), distance: len, yaw: atan2(Double(d.x), Double(d.z)), pitch: asin(max(-1, min(1, Double(d.y) / len))))
                 focusDepth = len
                 let aspect = bounds.height > 0 ? Double(bounds.width / bounds.height) : 1
-                cameraNode.camera?.fieldOfView = CGFloat(max(0.5, w.fieldOfView(fittingAspect: aspect)))
+                if let h = w.parallelHeight(fittingAspect: aspect) { orthoHalfHeight = max(h / 2, 1e-6) }
+                else { cameraNode.camera?.fieldOfView = CGFloat(max(0.5, w.fieldOfView(fittingAspect: aspect))) }
                 applyCamera()
                 return
             }
@@ -269,6 +285,7 @@ final class ModelSCNView: SCNView {
         let aspect = bounds.height > 0 ? Double(bounds.width / bounds.height) : 1
         let hfov = 2 * atan(tan(vfov / 2) * aspect)
         focusDepth = max(extent, 10) * 0.78 / sin(min(vfov, hfov) / 2)
+        orthoHalfHeight = max(extent, 10) * 0.78 / min(1, aspect)
         cam = OrbitCamera(target: sceneCentre, distance: focusDepth, yaw: y, pitch: p)
         applyCamera()
     }
@@ -277,6 +294,13 @@ final class ModelSCNView: SCNView {
     /// aimed through the middle of the window, as far from its aim point as the view is from its own.
     func windowCamera(_ r: CGRect) -> SheetCamera? {
         guard r.width >= 3, r.height >= 3 else { return nil }
+        if isOrthographic {
+            // A parallel view's window: seen from the eye's plane straight ahead, as high as the window is.
+            let per = parallelUnitsPerPoint
+            let middle = self.ray(at: CGPoint(x: r.midX, y: r.midY))
+            let depth = max(focusDepth, 1e-6), high = Double(r.height) * per
+            return SheetCamera(eye: unmap(middle.origin), target: unmap(middle.point(at: depth)), fieldOfView: 2 * atan(high / 2 / depth) * 180 / .pi, aspect: Double(r.width / r.height), parallelHeight: high)
+        }
         let eye = cam.eye
         func ray(_ x: CGFloat, _ y: CGFloat) -> SIMD3<Double> { rayDirection(at: CGPoint(x: x, y: y)) }
         func angle(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double { acos(max(-1, min(1, simd_dot(a, b)))) }
@@ -455,6 +479,12 @@ final class ModelSCNView: SCNView {
         }
         add("Add This View to a Sheet", "MODELTOSHEET")
         add("Add a Window to a Sheet…", "MODELWINDOWTOSHEET")
+        menu.addItem(.separator())
+        for (title, parallel) in [("Perspective", false), ("Orthographic", true)] {
+            let it = menu.addItem(withTitle: title, action: #selector(menuProjection(_:)), keyEquivalent: "")
+            it.target = self; it.tag = parallel ? 1 : 0; it.state = doc.viewState.orthographic3D == parallel ? .on : .off
+        }
+        menu.addItem(.separator())
         let zoomSel = menu.addItem(withTitle: "Zoom to Selection", action: #selector(menuZoomSelection), keyEquivalent: ""); zoomSel.target = self; zoomSel.isEnabled = doc.viewState.selection != nil
         let zoomAll = menu.addItem(withTitle: "Zoom Extents", action: #selector(menuZoomExtents), keyEquivalent: ""); zoomAll.target = self
         let deselect = menu.addItem(withTitle: "Deselect All", action: #selector(menuDeselect), keyEquivalent: ""); deselect.target = self; deselect.isEnabled = !sel.isEmpty || doc.viewState.selection != nil
@@ -463,6 +493,7 @@ final class ModelSCNView: SCNView {
     }
 
     @objc private func menuRun(_ sender: NSMenuItem) { if let n = sender.representedObject as? String { document?.engine.run(n) } }
+    @objc private func menuProjection(_ sender: NSMenuItem) { document?.viewState.orthographic3D = sender.tag == 1 }
     @objc private func menuZoomSelection() { frameAll(resetAngles: false, selection: true) }
     @objc private func menuZoomExtents() { frameAll(selection: false) }
     @objc private func menuDeselect() { document?.viewState.selectedRefs = []; document?.viewState.selection = nil }
@@ -555,15 +586,42 @@ final class ModelSCNView: SCNView {
             cam = OrbitCamera(eye: c, yaw: yaw, pitch: pitch)
             cam.frame(centre: c, radius: r * 1.08, tanHalfFov: tanHalfFov, aspect: viewAspect)
             focusDepth = cam.depth(of: c)
+            orthoHalfHeight = r * 1.08 / min(1, viewAspect)
         } else {
             // Back off until the full extent fits the narrower field of view.
             let vfov = (cameraNode.camera?.fieldOfView ?? 50) * .pi / 180
             let aspect = bounds.height > 0 ? Double(bounds.width / bounds.height) : 1
             let hfov = 2 * atan(tan(Double(vfov) / 2) * aspect)
             focusDepth = max(extent, 10) * 0.6 / tan(min(Double(vfov), hfov) / 2)
+            orthoHalfHeight = max(extent, 10) * 0.6 / min(1, aspect)
             cam = OrbitCamera(target: sceneCentre, distance: focusDepth, yaw: yaw, pitch: pitch)
         }
         zoomMemo = nil
+        applyCamera()
+        rebaseIfNeeded()
+    }
+
+    /// Switches between perspective and a parallel (orthographic) view. Whatever is in the middle of the
+    /// view stays there, turned the same way and the size it was.
+    func setParallel(_ on: Bool) {
+        guard on != isOrthographic else { return }
+        if bounds.width > 0, bounds.height > 0, fingerprint != 0 {
+            let a = anchor(at: CGPoint(x: bounds.midX, y: bounds.midY))
+            let d = cam.depth(of: a.point)
+            if a.what != "open", d > minimumDistance { focusDepth = d }
+        }
+        if on {
+            orthoHalfHeight = max(OrbitCamera.parallelHalfHeight(depth: focusDepth, tanHalfFov: tanHalfFov), 1e-4)
+            isOrthographic = true
+        } else {
+            // The eye comes in (or backs off) along the view to where perspective shows the middle as large.
+            let d = OrbitCamera.perspectiveDepth(halfHeight: orthoHalfHeight, tanHalfFov: tanHalfFov)
+            cam.eye += cam.forward * (focusDepth - d)
+            focusDepth = d
+            isOrthographic = false
+        }
+        zoomMemo = nil
+        clearHover()
         applyCamera()
         rebaseIfNeeded()
     }
@@ -606,7 +664,7 @@ final class ModelSCNView: SCNView {
         fingerprint = fp
         selectionFingerprint = sfp
         picks.removeAll(); baseColors.removeAll(); pointHighlight = nil
-        snapCandidates.removeAll(); clearHover(); zoomMemo = nil
+        snapCandidates.removeAll(); snapEdges.removeAll(); snapCircles.removeAll(); clearHover(); zoomMemo = nil
         root.childNodes.forEach { $0.removeFromParentNode() }
         scene?.background.contents = ThemeStore.shared.canvas.profileBackground
         let project = doc.project
@@ -698,9 +756,9 @@ final class ModelSCNView: SCNView {
         func isHidden(_ s: Selection) -> Bool { EntityRef(s).map { hidden.contains($0) } ?? false }
         var solid: PickHit?, surface: PickHit?, cloud: PickHit?
         let eye = cam.eye
-        for h in rayHits(rayDirection(at: p)) {
+        for h in rayHits(ray(at: p)) {
             guard let item = pickItem(for: h.node), !isHidden(item.target) else { continue }
-            let w = vec(h.worldCoordinates), dist = simd_length(w - eye)
+            let w = vec(h.worldCoordinates), dist = range(of: w)
             guard dist > beyond else { continue }
             let hit = PickHit(target: item.target, point: w, kind: item.kind, translucent: item.translucent, distance: dist)
             switch item.kind {
@@ -721,7 +779,7 @@ final class ModelSCNView: SCNView {
                 guard let v = item.vertices.first.map(vec), let q = proj.project(v, near: near) else { continue }
                 let d = hypot(q.x - px, q.y - py)
                 guard d <= tol, best == nil || d < best!.off else { continue }
-                let dist = simd_length(v - eye)
+                let dist = range(of: v)
                 if dist > beyond { best = (PickHit(target: item.target, point: v, kind: .point, translucent: false, distance: dist), d) }
                 continue
             }
@@ -743,8 +801,8 @@ final class ModelSCNView: SCNView {
                 let d = hypot(qa.x + dx * t - px, qa.y + dy * t - py)
                 guard d <= tol, best == nil || d < best!.off else { continue }
                 // Halfway along the line on screen is not halfway along it in space: the far half looks shorter.
-                let s = (t / qb.depth) / ((1 - t) / qa.depth + t / qb.depth)
-                let at = u + (w - u) * s, dist = simd_length(at - eye)
+                let s = proj.along(t, qa.depth, qb.depth)
+                let at = u + (w - u) * s, dist = range(of: at)
                 if dist > beyond { best = (PickHit(target: item.target, point: at, kind: .line, translucent: false, distance: dist), d) }
             }
         }
@@ -759,12 +817,12 @@ final class ModelSCNView: SCNView {
     /// Where a view ray meets the level plane through what is being looked at (for point prompts over
     /// empty space).
     func groundPoint(at p: CGPoint) -> SIMD3<Double>? {
-        let dir = rayDirection(at: p)
+        let r = ray(at: p)
         let y = (cam.eye + cam.forward * focusDepth).y
-        guard abs(dir.y) > 1e-9 else { return nil }
-        let t = (y - cam.eye.y) / dir.y
+        guard abs(r.direction.y) > 1e-9 else { return nil }
+        let t = (y - r.origin.y) / r.direction.y
         guard t > 0, t < maximumRange * 4 else { return nil }
-        return cam.eye + dir * t
+        return r.point(at: t)
     }
 
     /// A click: feeds the running command's prompt (object selection, pick or
@@ -926,6 +984,19 @@ final class ModelSCNView: SCNView {
                 snap(Point3D(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2), .midpoint, label, weight: 0.3)
             }
         }
+        /// The corners and edges of a solid: every corner an Endpoint, the middle of every edge a Midpoint,
+        /// and the edges themselves for Nearest. `name` says what a corner or an edge is, by the indices of
+        /// the mesh's vertices (nil: leave it out).
+        func snapSolid(_ mesh: HardscapeBuilder.Mesh, weight: Float = 0, corner: (Int) -> String?, edge: (Int, Int) -> String?) {
+            let creases = mesh.creases()
+            for i in creases.corners { if let label = corner(i) { snap(mesh.vertices[i], .endpoint, label, weight: weight) } }
+            for (i, j) in creases.edges {
+                guard let label = edge(i, j) else { continue }
+                let a = mesh.vertices[i], b = mesh.vertices[j]
+                snap(Point3D(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2), .midpoint, label + ", middle", weight: weight + 0.3)
+                snapEdges.append(SnapEdge3D(a: vec(map(a, exaggeration: ex)), b: vec(map(b, exaggeration: ex)), label: label))
+            }
+        }
         let seeThrough = vs.showPipeNetworks && project.pipeNetworks.contains { !project.isHidden($0.id) && (!$0.runs.isEmpty || !$0.structures.isEmpty) }
         for s in project.surfaces where !project.isHidden(s.id) {
             // Ground goes see-through when there are pipes to look at underneath.
@@ -947,6 +1018,12 @@ final class ModelSCNView: SCNView {
                 for g in site.gradingGroups { if let s = doc.cache.gradingModel(for: g, site: site, project: project).surface { derived.append((s, .gradingGroup(site: site.id, group: g.id))) } }
             }
             for (s, target) in derived {
+                // What the design made snaps like the ground does: at the corners of its triangles.
+                if s.vertices.count <= 250_000 {
+                    let label: String
+                    if case .corridor = target { label = s.name.hasSuffix("Datum") ? "Corridor datum" : "Corridor surface" } else { label = "Grading surface" }
+                    for v in s.vertices { snap(v, .endpoint, label, weight: 0.4) }
+                }
                 let color: NSColor = s.name.hasSuffix("Datum") ? NSColor(calibratedRed: 0.55, green: 0.4, blue: 0.25, alpha: 1) : (s.description.hasPrefix("Grading") ? NSColor(calibratedRed: 0.75, green: 0.65, blue: 0.4, alpha: 1) : NSColor(calibratedWhite: 0.45, alpha: 1))
                 if s.name.hasSuffix("Datum") && vs.shadeSurfaces3D { continue }  // hidden under the top surface
                 let n = surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: color)
@@ -1032,6 +1109,7 @@ final class ModelSCNView: SCNView {
                     let n = surfaceNode(s, exaggeration: ex, ramp: (zlo, zhi), shaded: vs.shadeSurfaces3D, wireframe: vs.wireframe3D, solid: tone)
                     pick(n, .surface(s.id), .surface)
                     parent.addChildNode(n)
+                    for v in s.vertices { snap(v, .endpoint, level.label, weight: 0.2) }
                 }
             }
         }
@@ -1053,9 +1131,42 @@ final class ModelSCNView: SCNView {
             for c in m.curbs { if let mesh = c.solid(inflatedBy: hair) { node.addChildNode(solidNode(mesh, color: c.section.kind == .thickenedEdge ? edgeColor : curbColor, exaggeration: ex)) } }
             register(node, reference ?? .hardscape(h.id), .solid)
             parent.addChildNode(node)
-            // The corners under the pavement, for measuring down to subgrade (the top is the superline's).
-            let depth = h.section.totalThickness
-            for v in m.ring { snap(Point3D(x: v.x, y: v.y, z: v.z - depth), .endpoint, "Hardscape subgrade", weight: 0.1) }
+            // The pavement snaps at every corner of every course, top and bottom, each named for the level
+            // it is on (Finish Surface, Finish Grade, Subgrade, or the top of a course between), at the
+            // middle of every edge, and along the edges; so do the curbs and thickened edges. The top is
+            // first in line, then each level down.
+            func level(_ depth: Double) -> String {
+                let tol = project.linearUnit.isMetric ? 1e-5 : 3e-5
+                if depth < tol { return HardscapeLevel.finishSurface.label }
+                if abs(depth - h.section.totalThickness) < tol { return HardscapeLevel.subgrade.label }
+                if h.section.hasBase, abs(depth - h.section.pavingThickness) < tol { return HardscapeLevel.finishGrade.label }
+                return m.layers.first { abs($0.top - depth) < tol }.map { "Top of " + $0.layer.material.label.lowercased() } ?? "Hardscape"
+            }
+            let courses = m.layers.filter { $0.layer.thickness > 0 }
+            for (k, q) in courses.enumerated() {
+                let mesh = m.solid(of: q), n = mesh.vertices.count / 2
+                let top = level(q.top), bottom = level(q.bottom)
+                // A course's top is the bottom of the one above it: counted once.
+                snapSolid(mesh, weight: Float(k) * 0.04 + 0.02,
+                          corner: { $0 < n ? (k == 0 ? top : nil) : bottom },
+                          edge: { i, j in
+                              if i < n, j < n { return k == 0 ? top + " edge" : nil }
+                              if i >= n, j >= n { return bottom + " edge" }
+                              return "Hardscape side"
+                          })
+            }
+            for c in m.curbs {
+                guard let mesh = c.mesh, !c.profile.isEmpty else { continue }
+                let name = c.section.kind.label
+                // The highest corners of a curb's section are the top of the curb; the rest say what they belong to.
+                let stands = c.section.kind == .vertical || c.section.kind == .curbAndGutter
+                let high = c.profile.map(\.z).max() ?? 0, count = c.profile.count
+                func isTop(_ i: Int) -> Bool { stands && c.profile[i % count].z >= high - 1e-9 }
+                // Where a curb's corner is also a corner of the pavement, the pavement's level is what is named.
+                snapSolid(mesh, weight: 0.12,
+                          corner: { isTop($0) ? "Top of curb" : name },
+                          edge: { i, j in isTop(i) && isTop(j) ? "Top of curb" : name + " edge" })
+            }
         }
         if vs.showPipeNetworks {
             for n in project.pipeNetworks where !project.isHidden(n.id) {
@@ -1249,6 +1360,30 @@ final class ModelSCNView: SCNView {
         return SCNNode(geometry: geo)
     }
 
+    /// Puts a part's snap features (drawing coordinates) on the snap lists. Centres come before the corners
+    /// and quadrants round them, and all of them after the rim, sump and inverts that sit at the same places.
+    private func addSnaps(_ f: SolidSnaps, exaggeration ex: Double, weight: Float = 0.2) {
+        for s in f.spots {
+            let mode: SnapCandidate3D.Mode, extra: Float
+            switch s.mode {
+            case .endpoint: mode = .endpoint; extra = 0
+            case .midpoint: mode = .midpoint; extra = 0.25
+            case .center: mode = .center; extra = -0.1
+            case .quadrant: mode = .quadrant; extra = 0.1
+            case .intersection: mode = .intersection; extra = 0
+            }
+            let v = map(s.point, exaggeration: ex)
+            snapCandidates.append(SnapCandidate3D(scene: SIMD3<Float>(Float(v.x), Float(v.y), Float(v.z)), world: s.point, mode: mode, label: s.label, weight: weight + extra))
+        }
+        for e in f.edges { snapEdges.append(SnapEdge3D(a: vec(map(e.a, exaggeration: ex)), b: vec(map(e.b, exaggeration: ex)), label: e.label)) }
+        for c in f.circles {
+            // The mapping to the scene is linear, so a radius maps as the difference of two points.
+            let o = vec(map(c.centre, exaggeration: ex))
+            func arm(_ d: Point3D) -> SIMD3<Double> { vec(map(Point3D(x: c.centre.x + d.x, y: c.centre.y + d.y, z: c.centre.z + d.z), exaggeration: ex)) - o }
+            snapCircles.append(SnapCircle3D(centre: o, u: arm(c.u), v: arm(c.v), label: c.label))
+        }
+    }
+
     private func partColor(_ p: StructurePart) -> NSColor {
         let m = p.material.lowercased()
         if m.contains("iron") || m.contains("steel") { return NSColor(calibratedWhite: 0.3, alpha: 1) }
@@ -1297,6 +1432,21 @@ final class ModelSCNView: SCNView {
             sNode.eulerAngles.y = CGFloat(s.rotation * .pi / 180)
             register(sNode, reference ?? .structure(network: n.id, structure: s.id), .solid)
             node.addChildNode(sNode)
+            // What the structure offers the cursor, worked out from its parts and not from the facets they are
+            // drawn with: the corners and edges of its boxes; for round parts the centre of every joint, the
+            // circle there and, at the top and bottom of the stack and the open ends of a fitting, the four
+            // points round it; where a bend's centre lines meet.
+            addSnaps(project.structureCatalog.snaps(of: t, rim: s.rimElevation, sump: sump).placed(at: s.location, rotation: s.rotation), exaggeration: exaggeration)
+            // And where each pipe passes through its outside face.
+            for x in n.wallCrossings(of: s, catalog: project.structureCatalog) {
+                guard let run = n.runs.first(where: { $0.id == x.runID }), !hidden.contains(.pipeRun(network: n.id, run: run.id)), let pt = project.pipeCatalog.type(id: run.pipeTypeID) else { continue }
+                let centre = pt.insideRise / 2, half = pt.outerHeight / 2
+                var spots = SolidSnaps()
+                spots.spots = [SolidSnaps.Spot(point: x.invert, mode: .endpoint, label: "Pipe invert at wall"),
+                               SolidSnaps.Spot(point: Point3D(x: x.invert.x, y: x.invert.y, z: x.invert.z + centre + half), mode: .endpoint, label: "Top of pipe at wall"),
+                               SolidSnaps.Spot(point: Point3D(x: x.invert.x, y: x.invert.y, z: x.invert.z + centre), mode: .endpoint, label: "Pipe centre at wall")]
+                addSnaps(spots, exaggeration: exaggeration, weight: 0.08)
+            }
         }
         for r in n.runs where r.points.count >= 2 && !hidden.contains(.pipeRun(network: n.id, run: r.id)) {
             guard let t = project.pipeCatalog.type(id: r.pipeTypeID) else { continue }

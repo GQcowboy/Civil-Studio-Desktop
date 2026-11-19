@@ -16,16 +16,34 @@ struct Anchor {
 /// pick or a snap looks through.
 struct ViewProjector {
     var eye: SIMD3<Double>, right: SIMD3<Double>, up: SIMD3<Double>, forward: SIMD3<Double>
-    /// View points per unit of slope from the view direction.
+    /// View points per unit of slope from the view direction; in a parallel view, view points per scene unit.
     var k: Double
     var cx: Double, cy: Double
+    /// A parallel (orthographic) view: depth changes nothing about where a point shows.
+    var parallel = false
 
     @inline(__always) func project(_ p: SIMD3<Double>, near: Double = 1e-9) -> (x: Double, y: Double, depth: Double)? {
         let v = p - eye
         let d = simd_dot(v, forward)
         guard d > near else { return nil }
+        if parallel { return (cx + simd_dot(v, right) * k, cy + simd_dot(v, up) * k, d) }
         return (cx + simd_dot(v, right) / d * k, cy + simd_dot(v, up) / d * k, d)
     }
+
+    /// How far along a segment in space the spot a share `t` of the way along it on screen is, the ends
+    /// being `da` and `db` deep. In perspective halfway on screen is not halfway in space: the far half
+    /// looks shorter.
+    @inline(__always) func along(_ t: Double, _ da: Double, _ db: Double) -> Double {
+        parallel ? t : (t / db) / ((1 - t) / da + t / db)
+    }
+}
+
+/// The line of sight through a spot of the view: from the eye in perspective, from the eye's plane straight
+/// ahead in a parallel view.
+struct ViewRay {
+    var origin: SIMD3<Double>
+    var direction: SIMD3<Double>
+    func point(at t: Double) -> SIMD3<Double> { origin + direction * t }
 }
 
 @inline(__always) func vec(_ v: SCNVector3) -> SIMD3<Double> { SIMD3(Double(v.x), Double(v.y), Double(v.z)) }
@@ -37,14 +55,38 @@ extension ModelSCNView {
     var tanHalfFov: Double { tan(Double(cameraNode.camera?.fieldOfView ?? 50) * .pi / 360) }
     var viewAspect: Double { bounds.height > 0 ? Double(bounds.width / bounds.height) : 1 }
 
-    /// The direction from the eye through a view point (points, origin bottom-left).
+    /// The direction from the eye through a view point (points, origin bottom-left). In a parallel view
+    /// every line of sight runs straight ahead.
     func rayDirection(at p: CGPoint) -> SIMD3<Double> {
+        if isOrthographic { return cam.forward }
         let w = max(Double(bounds.width), 1), h = max(Double(bounds.height), 1)
         return cam.direction(x: 2 * Double(p.x) / w - 1, y: 2 * Double(p.y) / h - 1, tanHalfFov: tanHalfFov, aspect: viewAspect)
     }
 
+    /// The line of sight through a view point.
+    func ray(at p: CGPoint) -> ViewRay {
+        guard isOrthographic else { return ViewRay(origin: cam.eye, direction: rayDirection(at: p)) }
+        let per = parallelUnitsPerPoint
+        return ViewRay(origin: cam.parallelOrigin(x: (Double(p.x) - Double(bounds.width) / 2) * per, y: (Double(p.y) - Double(bounds.height) / 2) * per), direction: cam.forward)
+    }
+
+    /// Scene units to a view point in a parallel view.
+    var parallelUnitsPerPoint: Double { 2 * orthoHalfHeight / max(Double(bounds.height), 1) }
+
+    /// Scene units covered by one view point at a depth in front of the eye (any depth, in a parallel view).
+    func unitsPerPoint(atDepth depth: Double) -> Double {
+        isOrthographic ? parallelUnitsPerPoint : OrbitCamera.unitsPerPoint(depth: depth, tanHalfFov: tanHalfFov, viewHeight: Double(bounds.height))
+    }
+
+    /// How far along its line of sight a point is: from the eye in perspective, from the eye's plane in a
+    /// parallel view. What "nearer" and "behind" go by.
+    func range(of p: SIMD3<Double>) -> Double { isOrthographic ? cam.depth(of: p) : simd_length(p - cam.eye) }
+
     var projector: ViewProjector {
-        ViewProjector(eye: cam.eye, right: cam.right, up: cam.up, forward: cam.forward, k: Double(bounds.height) / (2 * tanHalfFov), cx: Double(bounds.width) / 2, cy: Double(bounds.height) / 2)
+        if isOrthographic {
+            return ViewProjector(eye: cam.eye, right: cam.right, up: cam.up, forward: cam.forward, k: 1 / max(parallelUnitsPerPoint, 1e-300), cx: Double(bounds.width) / 2, cy: Double(bounds.height) / 2, parallel: true)
+        }
+        return ViewProjector(eye: cam.eye, right: cam.right, up: cam.up, forward: cam.forward, k: Double(bounds.height) / (2 * tanHalfFov), cx: Double(bounds.width) / 2, cy: Double(bounds.height) / 2)
     }
 
     /// Where a scene point shows in the view; nil behind the eye.
@@ -52,13 +94,13 @@ extension ModelSCNView {
         projector.project(p, near: 1e-9).map { CGPoint(x: $0.x, y: $0.y) }
     }
 
-    /// What a ray from the eye hits, nearest first: solids, surfaces and the cloud boxes (lines and points
+    /// What a line of sight hits, nearest first: solids, surfaces and the cloud boxes (lines and points
     /// are not triangles; the pick registry finds those). Cast from the eye itself, so something nearer
     /// than the near clip plane still counts.
-    func rayHits(_ dir: SIMD3<Double>) -> [SCNHitTestResult] {
-        let far = Double(cameraNode.camera?.zFar ?? 100_000)
-        let eye = cam.eye
-        let hits = root.hitTestWithSegment(from: scn(eye), to: scn(eye + dir * far), options: [
+    func rayHits(_ ray: ViewRay) -> [SCNHitTestResult] {
+        let far = sightReach
+        let eye = ray.origin
+        let hits = root.hitTestWithSegment(from: scn(eye), to: scn(ray.point(at: far)), options: [
             SCNHitTestOption.searchMode.rawValue: SCNHitTestSearchMode.all.rawValue,
             SCNHitTestOption.ignoreHiddenNodes.rawValue: true,
             SCNHitTestOption.backFaceCulling.rawValue: false,
@@ -75,18 +117,17 @@ extension ModelSCNView {
     /// there and an actual point of each visible point cloud. A cloud's unseen extent box never counts.
     /// Nil over empty space.
     func objectAnchor(at p: CGPoint, beyond: Double = 0) -> Anchor? {
-        let eye = cam.eye
         var best: (SIMD3<Double>, Double, String)?
         func offer(_ v: SIMD3<Double>, _ what: String) {
-            let d = simd_length(v - eye)
+            let d = range(of: v)
             if d > beyond, best == nil || d < best!.1 { best = (v, d, what) }
         }
         if let h = pickDetail(at: p, beyond: beyond), h.kind != .cloud {
             // The ground drawn see-through over pipes: a pipe or structure close by the cursor is what is
             // being looked at, so the move goes to its depth, not to the ground above it.
             if h.kind == .surface, h.translucent, let d = solidDepth(near: p, beyond: beyond) {
-                let dir = rayDirection(at: p)
-                offer(cam.eye + dir * (d / max(simd_dot(dir, cam.forward), 1e-6)), "object")
+                let r = ray(at: p)
+                offer(r.point(at: d / max(simd_dot(r.direction, cam.forward), 1e-6)), "object")
             } else { offer(h.point, "object") }
         }
         if let doc = document {
@@ -105,10 +146,10 @@ extension ModelSCNView {
         for r in [10.0, 22.0] {
             for i in 0..<8 {
                 let a = Double(i) * .pi / 4
-                for hit in rayHits(rayDirection(at: CGPoint(x: Double(p.x) + r * cos(a), y: Double(p.y) + r * sin(a)))) {
+                for hit in rayHits(ray(at: CGPoint(x: Double(p.x) + r * cos(a), y: Double(p.y) + r * sin(a)))) {
                     guard let item = pickItem(for: hit.node), item.kind == .solid, !(EntityRef(item.target).map { hidden.contains($0) } ?? false) else { continue }
                     let w = vec(hit.worldCoordinates)
-                    guard simd_length(w - cam.eye) > beyond else { continue }
+                    guard range(of: w) > beyond else { continue }
                     let d = cam.depth(of: w)
                     if d > 0, nearest == nil || d < nearest! { nearest = d }
                     break
@@ -122,10 +163,12 @@ extension ModelSCNView {
     /// The nearest visible point of a cloud within the pick aperture around the cursor, in scene coordinates.
     func cloudPoint(under p: CGPoint, cloud c: PointCloud) -> SIMD3<Double>? {
         guard let doc = document else { return nil }
-        let dir = rayDirection(at: p)
+        let r = ray(at: p)
         let tanPerPixel = 2 * tanHalfFov / Double(max(bounds.height, 1))
         let ex = doc.viewState.exaggeration3D, o = origin
-        guard let d = doc.pointClouds.nearestLoadedPoint(in: c, eye: cam.eye, direction: dir, tanTolerance: Double(Self.pickTolerance) * tanPerPixel,
+        // The aperture is a cone from the eye in perspective, a tube straight ahead in a parallel view.
+        guard let d = doc.pointClouds.nearestLoadedPoint(in: c, eye: r.origin, direction: r.direction, tanTolerance: isOrthographic ? 0 : Double(Self.pickTolerance) * tanPerPixel,
+                                                         radius: isOrthographic ? Double(Self.pickTolerance) * parallelUnitsPerPoint : 0,
                                                          toScene: { SIMD3($0.x - o.x, ($0.z - o.z) * ex, -($0.y - o.y)) }) else { return nil }
         return vec(map(d, exaggeration: ex))
     }
@@ -136,14 +179,13 @@ extension ModelSCNView {
     func neighbour(around p: CGPoint, beyond: Double = 0) -> SIMD3<Double>? {
         let proj = projector, px = Double(p.x), py = Double(p.y)
         let w = Double(bounds.width), h = Double(bounds.height)
-        let eye = cam.eye
         var vertex: (off: Double, point: SIMD3<Double>)?
         for item in picks where item.kind == .line || item.kind == .point {
             for v in item.vertices {
                 let s = vec(v)
                 guard let q = proj.project(s), q.x >= 0, q.x <= w, q.y >= 0, q.y <= h else { continue }
                 let d = hypot(q.x - px, q.y - py)
-                if vertex == nil || d < vertex!.off, simd_length(s - eye) > beyond { vertex = (d, s) }
+                if vertex == nil || d < vertex!.off, range(of: s) > beyond { vertex = (d, s) }
             }
         }
         for r in [16.0, 40, 90, 180, 360, 720] {
@@ -154,11 +196,11 @@ extension ModelSCNView {
                 let q = CGPoint(x: px + r * cos(a), y: py + r * sin(a))
                 guard bounds.contains(q) else { continue }
                 // Only what is drawn and can be picked: not the reference grid, nor a cloud's unseen box.
-                guard let hit = rayHits(rayDirection(at: q)).first(where: { h in
+                guard let hit = rayHits(ray(at: q)).first(where: { h in
                     guard let item = pickItem(for: h.node), item.kind != .cloud else { return false }
-                    return simd_length(vec(h.worldCoordinates) - eye) > beyond
+                    return range(of: vec(h.worldCoordinates)) > beyond
                 }) else { continue }
-                let s = vec(hit.worldCoordinates), d = simd_length(s - eye)
+                let s = vec(hit.worldCoordinates), d = range(of: s)
                 if nearest == nil || d < nearest!.0 { nearest = (d, s) }
             }
             if let n = nearest { return n.1 }
@@ -197,6 +239,7 @@ extension ModelSCNView {
     /// first one found.
     func zoom(by factor: Double, at p: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard factor > 0, factor != 1, factor.isFinite else { return }
+        if isOrthographic { zoomParallel(by: factor, at: p, time: time); return }
         let reach = minimumDistance * 1.5
         func within(_ a: Anchor) -> Bool { simd_length(a.point - cam.eye) <= reach }
         var found: Anchor?
@@ -240,10 +283,38 @@ extension ModelSCNView {
         rebaseIfNeeded()
     }
 
+    /// The least and the most a parallel view shows, as half its height: as close as a perspective view
+    /// gets to something, and as far out as one goes.
+    var parallelLimits: ClosedRange<Double> {
+        let lo = max(minimumDistance * tanHalfFov, 1e-4)
+        return lo...max(maximumRange * tanHalfFov, lo * 2)
+    }
+
+    /// A parallel view's zoom: what it shows grows or shrinks about the cursor, which stays over the same
+    /// point of the model. Nothing moves toward or away from anything, so there is nothing to run into; the
+    /// view stops at the tightest and the widest it goes.
+    func zoomParallel(by factor: Double, at p: CGPoint, time: TimeInterval) {
+        let limits = parallelLimits
+        let next = max(limits.lowerBound, min(limits.upperBound, orthoHalfHeight / factor))
+        guard abs(next - orthoHalfHeight) > orthoHalfHeight * 1e-12 else { lastZoomAnchor = factor > 1 ? "closest" : "farthest"; return }
+        // What the cursor is on, for the log and for what a later pan, orbit or change of projection goes by.
+        let a: Anchor
+        if let m = zoomMemo, hypot(m.at.x - p.x, m.at.y - p.y) < 1.5, time - m.time < 0.4 { a = m.anchor } else { a = anchor(at: p) }
+        let per = parallelUnitsPerPoint
+        cam.scaleParallel(aboutX: (Double(p.x) - Double(bounds.width) / 2) * per, y: (Double(p.y) - Double(bounds.height) / 2) * per, from: orthoHalfHeight, to: next)
+        orthoHalfHeight = next
+        lastZoomAnchor = a.what
+        let d = cam.depth(of: a.point)
+        if d > 0 { focusDepth = d }
+        zoomMemo = (p, time, a)
+        applyCamera()
+        rebaseIfNeeded()
+    }
+
     /// Slides the view by a number of view points, at the depth given (what was grabbed), so that what was
     /// under the cursor stays under it.
     func pan(dx: CGFloat, dy: CGFloat, depth: Double? = nil) {
-        let per = OrbitCamera.unitsPerPoint(depth: depth ?? focusDepth, tanHalfFov: tanHalfFov, viewHeight: Double(bounds.height))
+        let per = unitsPerPoint(atDepth: depth ?? focusDepth)
         cam.pan(right: -Double(dx) * per, up: -Double(dy) * per)
         zoomMemo = nil
         applyCamera()
@@ -281,19 +352,47 @@ extension ModelSCNView {
 
     /// Puts the camera node where `cam` says and sets the clip planes for where the eye now is.
     func applyCamera() {
-        let f = cam.forward, r = cam.right, u = cam.up, e = cam.eye
+        if isOrthographic {
+            // The eye's plane sits outside the whole model, so nothing is ever behind it. Where along the
+            // view direction it sits changes nothing the view shows.
+            let shift = cam.seatParallel(sceneCentre, atDepth: parallelSeat)
+            focusDepth -= shift
+        }
+        // In a parallel view SceneKit's own camera sits at what is being looked at, with the model in front
+        // of it and behind it alike (a parallel view has no eye to be behind): its single-precision numbers
+        // are then small where the view is tight, and what it draws stays under the snap marker to a
+        // fraction of a point however far in the view goes.
+        let ahead = isOrthographic ? focusDepth : 0
+        let f = cam.forward, r = cam.right, u = cam.up, e = cam.eye + cam.forward * ahead
         cameraNode.simdTransform = simd_float4x4(columns: (
             SIMD4(Float(r.x), Float(r.y), Float(r.z), 0),
             SIMD4(Float(u.x), Float(u.y), Float(u.z), 0),
             SIMD4(Float(-f.x), Float(-f.y), Float(-f.z), 0),
             SIMD4(Float(e.x), Float(e.y), Float(e.z), 1)))
-        let clip = cam.clipPlanes(sceneCentre: sceneCentre, sceneRadius: sceneRadius, closest: minimumDistance)
-        cameraNode.camera?.zNear = clip.near
-        cameraNode.camera?.zFar = clip.far
+        if let camera = cameraNode.camera {
+            if camera.usesOrthographicProjection != isOrthographic { camera.usesOrthographicProjection = isOrthographic }
+            if isOrthographic {
+                camera.orthographicScale = orthoHalfHeight
+                camera.zNear = 0.5 - ahead
+                camera.zFar = parallelSeat * 2 - ahead
+            } else {
+                let clip = cam.clipPlanes(sceneCentre: sceneCentre, sceneRadius: sceneRadius, closest: minimumDistance)
+                camera.zNear = clip.near
+                camera.zFar = clip.far
+            }
+        }
         // The on-screen view tells the sheets how it is turned, so "3D View to Sheet" matches what is shown.
         if !isPlotting { document?.viewState.modelCamera = (cam.yaw, cam.pitch) }
         regionOverlay.needsDisplay = true
     }
+
+    /// How far in front of a parallel view's eye plane the middle of the model is kept: the model's reach
+    /// and a little more.
+    var parallelSeat: Double { sceneRadius * 1.05 + 2 }
+
+    /// How far a line of sight is followed: to the far clip plane in perspective, through the whole model
+    /// from the eye's plane in a parallel view.
+    var sightReach: Double { isOrthographic ? parallelSeat * 2 : Double(cameraNode.camera?.zFar ?? 100_000) }
 
     /// The sphere around what is selected, in scene coordinates; nil with nothing selected (or nothing of
     /// it drawn). `networkOnly` counts only a pipe network, run or structure picked in the Prospector.
@@ -342,12 +441,27 @@ extension ModelSCNView {
         if hold, orbits { dragAnchor = nil; orbitPivot = a.point; regionOverlay.needsDisplay = true } else { endDrag() }
         let w = unmap(a.point)
         func xy(_ q: CGPoint?) -> String { q.map { String(format: "%.1f,%.1f", $0.x, $0.y) } ?? "off screen" }
-        return String(format: "%@ about %@ at %.3f,%.3f,%.3f, %.3f from the eye: on screen %@ → %@", orbits ? "orbit" : "pan", a.what, w.x, w.y, w.z, simd_length(a.point - cam.eye), xy(before), xy(after))
+        return String(format: "%@ about %@ at %.3f,%.3f,%.3f, %.3f from the eye: on screen %@ → %@", orbits ? "orbit" : "pan", a.what, w.x, w.y, w.z, range(of: a.point), xy(before), xy(after))
+    }
+
+    /// Where SceneKit itself draws the point of the model that the view's own arithmetic puts at `p`, at
+    /// the depth of what is being looked at. For the headless check that the two agree.
+    func sceneKitPoint(at p: CGPoint) -> CGPoint? {
+        let r = ray(at: p)
+        let t = focusDepth / max(simd_dot(r.direction, cam.forward), 1e-6)
+        SCNTransaction.flush()   // SceneKit projects with the camera it last drew with until told otherwise
+        let q = projectPoint(scn(r.point(at: t)))
+        guard q.x.isFinite, q.y.isFinite else { return nil }
+        return CGPoint(x: q.x, y: q.y)
     }
 
     /// The camera in drawing terms, for the headless log.
     var cameraSummary: String {
         let e = unmap(cam.eye)
+        if isOrthographic {
+            return String(format: "parallel, %.4g high, eye plane through %.3f,%.3f,%.3f yaw %.2f° pitch %.2f° focus %.4g near %.4g far %.6g, origin %.0f,%.0f (moved %d×)", orthoHalfHeight * 2, e.x, e.y, e.z, cam.yaw * 180 / .pi, cam.pitch * 180 / .pi, focusDepth,
+                          Double(cameraNode.camera?.zNear ?? 0), Double(cameraNode.camera?.zFar ?? 0), origin.x, origin.y, rebaseCount)
+        }
         return String(format: "eye %.3f,%.3f,%.3f yaw %.2f° pitch %.2f° focus %.4g near %.4g far %.6g, origin %.0f,%.0f (moved %d×), closest %.4g", e.x, e.y, e.z, cam.yaw * 180 / .pi, cam.pitch * 180 / .pi, focusDepth,
                       Double(cameraNode.camera?.zNear ?? 0), Double(cameraNode.camera?.zFar ?? 0), origin.x, origin.y, rebaseCount, minimumDistance)
     }

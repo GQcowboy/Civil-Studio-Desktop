@@ -229,6 +229,7 @@ extension RibbonCatalog {
         c("ctl.view.model-viewports.map", "View Layout (Plan / Plan + 3D / 3D)", 3),
         c("ctl.view.model-viewports.shaded-surfaces", "Shaded surfaces", 1),
         c("ctl.view.model-viewports.wireframe", "Wireframe", 1),
+        c("ctl.view.model-viewports.orthographic", "Orthographic 3D", 1),
         c("ctl.view.model-viewports.x", "3D Exaggeration", 2),
         c("ctl.view.navigation.trackpad-scroll", "Trackpad Scroll", 2),
         c("ctl.view.background-map.map", "Background Map and Opacity", 2),
@@ -601,6 +602,7 @@ extension RibbonCatalog {
             i("ctl.view.model-viewports.map", brk: true),
             i("ctl.view.model-viewports.shaded-surfaces", brk: true),
             i("ctl.view.model-viewports.wireframe"),
+            i("ctl.view.model-viewports.orthographic"),
             i("ctl.view.model-viewports.x", brk: true),
         ]))
         p.append(panel("view.navigation", "Navigation", [

@@ -155,3 +155,40 @@ public struct Measure3D: Equatable, Sendable {
         zip(points, points.dropFirst()).reduce(0) { $0 + Measure3D(from: $1.0, to: $1.1).distance }
     }
 }
+
+// A parallel (orthographic) view: the eye is a plane, not a point. Everything the same distance to the side
+// of the view direction shows at the same place whatever its depth, so sizes can be compared across the
+// model and parallel lines stay parallel. The view is then the eye's plane and the half height it shows.
+extension OrbitCamera {
+    /// Where a point shows in a parallel view: scene units right and up of the middle, and how deep.
+    public func parallel(_ p: SIMD3<Double>) -> (x: Double, y: Double, depth: Double) {
+        let v = p - eye
+        return (simd_dot(v, right), simd_dot(v, up), simd_dot(v, forward))
+    }
+
+    /// The point of the eye's plane that shows at a spot of a parallel view (scene units right and up of the
+    /// middle): where the ray through that spot starts. Its direction is `forward`.
+    public func parallelOrigin(x: Double, y: Double) -> SIMD3<Double> { eye + right * x + up * y }
+
+    /// A parallel view's zoom: the half height shown goes from `from` to `to`, and the eye slides in its
+    /// plane so that whatever shows at (x, y) (scene units from the middle, before the zoom) stays there.
+    public mutating func scaleParallel(aboutX x: Double, y: Double, from: Double, to: Double) {
+        guard from > 0, to > 0 else { return }
+        let k = 1 - to / from
+        eye += right * (x * k) + up * (y * k)
+    }
+
+    /// Moves the eye along the view direction, which changes nothing a parallel view shows, until a point
+    /// is `depth` in front of it. Returns how far forward the eye went.
+    @discardableResult
+    public mutating func seatParallel(_ p: SIMD3<Double>, atDepth depth: Double) -> Double {
+        let shift = self.depth(of: p) - depth
+        eye += forward * shift
+        return shift
+    }
+
+    /// The half height of the parallel view that shows a thing as large as this perspective view does at
+    /// `depth`, and the other way about.
+    public static func parallelHalfHeight(depth: Double, tanHalfFov: Double) -> Double { depth * tanHalfFov }
+    public static func perspectiveDepth(halfHeight: Double, tanHalfFov: Double) -> Double { halfHeight / max(tanHalfFov, 1e-9) }
+}

@@ -73,6 +73,9 @@ under the cursor, whether that is a surface, a pipe, a line or a single COGO
 point, right down to a thousandth of a unit; a drag orbits about what was
 grabbed, ⌥-drag and middle-drag pan holding what was grabbed, and the cursor
 snaps and measures in space (see Moving around, snapping and measuring in 3D).
+The 3D view is drawn in perspective or as an orthographic view (the picker in
+its header, right-click, View ▸ Model Viewports ▸ Orthographic 3D, or
+`PERSPECTIVE` 1 / 0).
 **Selection works in
 3D for every object**: a click picks pipes, structures, surfaces (ground,
 corridor, grading and trench surfaces), lines, polylines, alignments,
@@ -1130,9 +1133,10 @@ section: move or regrade a superline and the hardscape, its surfaces and its qua
 **Where it shows.** Prospector ▸ Hardscapes lists them with an eye each (Edit, Hide, Quantities, Formwork,
 Delete); Properties shows the area, perimeter, thickness, slope and courses. The plan view fills the
 area in the surface material's colour with the name, material and thickness, on sheets too. The 3D
-view draws each course as a solid in its material's colour, selectable, with snaps at the subgrade
-corners for measuring down through the pavement (`docs/screenshots/hardscape-plan-3d.png`,
-`hardscape-3d-courses.png`).
+view draws each course as a solid in its material's colour, selectable, with snaps at every corner and
+along every edge of every course and curb, each named for its level (Finish Surface, Finish Grade,
+Subgrade, Top of curb), for measuring down through the pavement (`docs/screenshots/hardscape-plan-3d.png`,
+`hardscape-3d-courses.png`, `model3d-solid-snaps.png`; see Moving around, snapping and measuring in 3D).
 
 **IFC.** Output ▸ Export to IFC (the dialog is no longer only for pipe networks) has a Hardscapes checkbox.
 Each course goes out as an `IfcSlab` (the surface course `.PAVING.`, the courses under it user-defined
@@ -1466,7 +1470,51 @@ before, the closest approach there was about 58 ft (a hundred-thousandth of the 
 corridor lines and daylight lines; Center; Node on COGO points, AutoCAD points and the rim and sump of a
 structure; on a pipe, each vertex gives its invert, the top and bottom of the pipe outside and the
 centre, and each length its middle at the invert and the top; surface vertices come last in line; Nearest
-gives the spot on a line. The marker is AutoCAD's AutoSnap glyph with what it is and its elevation
+gives the spot on a line or on the edge of a solid. The solids the program builds snap as solids do in a
+modeller, at their corners and edges (`HardscapeBuilder.Mesh.creases`: the edges where two faces meet at an
+angle, not the diagonals that only split a flat face into triangles):
+
+- **Hardscapes.** Every corner of every course is an Endpoint named for the level it is on: Finish
+  Surface (the top of the hardscape, where the perimeter superline's own Endpoint also is and comes first),
+  Finish Grade (the top of the base), Subgrade (the bottom of the base), or "Top of <material>" for a
+  course between. Corners where a grade break or an island meets the pavement count. The middle of every
+  edge is a Midpoint ("Subgrade edge, middle", "Hardscape side, middle" halfway down a vertical corner),
+  and Nearest slides along any edge.
+- **Curbs and thickened edges.** Every corner of the section at every vertex of the line it follows: the
+  top of a curb is "Top of curb", the rest carry the section's kind (Vertical curb, Curb and gutter, Flush
+  band, Thickened edge); middles and Nearest along the edges, the gutter's flow line included. Where a
+  curb's corner is also a corner of the pavement, the pavement's level is what is named.
+- **Structures.** A box, slab or grate of a structure (a catch basin, a vault) snaps at its eight corners
+  and at the middle of its top and bottom edges, where it sits and turned as it is; Nearest along its edges.
+  Rim and sump are Nodes as before.
+- **Round parts** (a cover, a cone, a riser, a base, a valve box, a cleanout) have no corners, and the
+  corners of the facets they are drawn with mean nothing, so they snap to what defines them, worked out
+  from the part's own sizes (`StructureCatalog.snaps`): the **Center** of the circle at every joint between
+  parts, named for the part ("Bottom of 48\" eccentric cone, centre"); with the **Quadrant** snap, the four
+  points round the cover and round the base, on the structure's front, left, back and right; and with
+  **Nearest**, any spot round a rim. Quadrants are offered at the top and bottom of the stack only: at
+  every joint of a tall manhole they would crowd the centre.
+- **Fittings, valves and hydrants** (a catalog part's own shape, `CatalogSolid`): the Center of every end
+  of every round piece; at the open ends (the face of a bell, of a nozzle, of a cap; not the joints hidden
+  inside the part) the Quadrants too, which on a level barrel are the crown, the invert and the two spring
+  lines, and the circle for Nearest; a bend's **Intersection**, where the centre lines either side of it
+  meet (the point it is set out from); corners and edges of its box-shaped pieces. An upright piece has a
+  "top" and a "bottom", any other an "end".
+- **Pipes at a structure's wall.** Where each pipe passes through the outside face of a structure that
+  stands on the ground (`PipeNetwork.wallCrossings`): the invert, the centre and the top of the pipe there,
+  on the pipe's own line ("Pipe invert at wall").
+
+Center and Intersection are among the running snaps as the program starts; Quadrant and Nearest are not
+(as in AutoCAD): tick them in Drafting Settings (`OSNAP`), or pick one for the next point from the plan
+view's Shift+right-click menu. `docs/screenshots/model3d-round-snaps.png` is a measurement from the foot of
+a manhole's cone out to a quadrant of its base (`docs/scripts/model3d-round-snaps-demo.txt`).
+- **Surfaces the design makes.** Corridor top and datum surfaces, grading surfaces and a hardscape's
+  listed surfaces (shown when the hardscape itself is switched off) snap at the corners of their triangles,
+  as the ground does.
+
+With no snap in the aperture a click on a hardscape still takes the spot under the cursor ("On hardscape").
+`docs/screenshots/model3d-solid-snaps.png` is a measurement from the top corner of a slab to Subgrade
+under it (1.000 ft straight down). The marker is AutoCAD's AutoSnap glyph with what it is and its elevation
 ("Pipe invert  Z 104.923"). With no snap in the aperture the click takes the spot of the object under
 the cursor (on the surface, pipe or structure, or a point of a cloud), marked with a small cross. An
 opaque surface hides the snaps behind it; the ground drawn see-through over pipes, and the pipes and
@@ -1491,8 +1539,51 @@ Timing on the 20,000-point benchmark drawing (optimised build): finding the snap
 through an orbit, a pan moves what was grabbed by the pixels dragged, framing, clip planes, and the 3D
 measure).
 
+**Perspective or orthographic.** The picker in the 3D view's header (also right-click in the view, View ▸
+Model Viewports ▸ Orthographic 3D, and AutoCAD's `PERSPECTIVE` set to 1 or 0, which can be run inside
+another command as `'PERSPECTIVE`) switches between the two. Perspective has a vanishing point: what is
+farther away looks smaller. The orthographic view has none: everything is the size it is wherever it
+stands and parallel lines stay parallel, so two things can be compared by eye and a view straight along a
+curb or a pipe shows its section true. The choice is kept from one session to the next.
+
+- Switching keeps what is in the middle of the view where it is, turned the same way and the same size
+  (the orthographic view shows as much as the perspective one did at the depth of what was being looked
+  at, and the other way about).
+- **Zoom** makes what the view shows larger or smaller about the cursor, which stays over the same point
+  of the model. Nothing moves toward anything, so there is nothing to run into or pass through; the view
+  stops at the tightest and widest a perspective view would go. **Orbit** turns about what was grabbed,
+  **pan** holds it, Zoom Extents and Zoom to Selection frame as before.
+- Picking, snapping, measuring, the rubber band, point cloud points under the cursor, a window or lasso
+  of cloud points (a prism through the model instead of a pyramid from the eye) and the snap list are the
+  same in both: every line of sight is `ModelSCNView.ray(at:)`, from the eye in perspective, straight
+  ahead from the eye's plane in the orthographic view, and `ViewProjector` projects either way.
+- Point clouds are drawn with the matching projection and depths, so points and CAD geometry still hide
+  each other correctly.
+- **Sheets.** To Sheet puts the 3D view on a sheet in the projection it is in, and a window dragged in an
+  orthographic view stays orthographic (`SheetView.parallel`, `SheetCamera.parallelHeight`); views already
+  on sheets are unchanged.
+- Underneath, the orthographic view's eye is a plane kept outside the whole model, so nothing is ever
+  behind it, while SceneKit's own camera is seated at what is being looked at with a near plane behind
+  it: its single-precision numbers stay small where the view is tight, and what it draws stays under the
+  snap marker however far in the view goes.
+
+Checked headless (`docs/scripts/model3d-snaps-orthographic-demo.txt`, `docs/screenshots/model3d-orthographic.png`):
+`@check3d` puts a corner of the model through the view's own arithmetic and through SceneKit, and the two
+land 0.000 pt apart in both projections, after zooms, orbits and pans, and at a view 0.003 ft tall on a
+drawing 2.1 million feet from the origin; a cloud laid through a slab is hidden by it the same in both;
+half of a framed cloud's window selects half its points; a sheet with the whole model and a window of it,
+both orthographic, exports to PDF. `ParallelViewTests` covers the arithmetic (a point shows by its
+sideways distance whatever its depth, a zoom holds what is under the cursor, an orbit holds its pivot,
+moving the eye's plane changes nothing shown, the two projections show the thing looked at the same size)
+and the creases of a slab, a grade break and a curb.
+
 Not done: snaps to intersections, perpendiculars and tangents in space; snapping to the nearest point
-on a pipe's or structure's surface as a named snap (the click takes that spot, but unnamed); measured
+on a pipe's or structure's surface as a named snap (the click takes that spot, but unnamed); a part's
+ports as its catalog gives them are not snaps (the pipes that are actually there are); the outside of a
+structure is taken as its widest part when finding where a pipe crosses it; expansion and
+control joints are not drawn in 3D, so there is nothing of theirs to snap to; standard views (top, front,
+side) and a view straight down (the orbit stops just short of it); the agent's `render_3d` is always in
+perspective; measured
 legs are not drawn in the plan view; an orbit has no roll and stops just short of straight up and down;
 the origin move rebuilds the whole scene, which on a very large drawing is a pause of a moment, once.
 
@@ -2062,7 +2153,7 @@ document path; it renders the window (compositing the SceneKit view) to the
 PNG and quits. `CIVILSTUDIO_SNAPSHOT_SCRIPT=file` feeds a command-line script
 first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@zoom` zooms to the drawing's extents with nothing selected; `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
-`@wheel3d` does the same in the 3D model view (`@wheel3d n,fx,fy` or `@wheel3d n,point` dollies about that spot or object and logs what it anchored on, as in `docs/scripts/zoom3d-demo.txt` and `zoom3d-cloud-demo.txt`); `@orbit3d spot,dx,dy[,hold]` and `@pan3d spot,dx,dy` drag the 3D view from a spot (`fx,fy` or an object: `pipe`, `structure`, `surface`, `point`, `entity`, `alignment`, `superline`, `cloud`, and the places snaps land, `rim`, `rim2`, `rim3`, `sump`, `invert`, `top`, `vertex`) and log what was held and where it sat on screen before and after, `@hover3d spot` logs the object snap a click there would take, `@cam3d` logs the camera, `@frame3d [selection]` zooms to extents or to the selection, and `@bench3d` times the snap and zoom lookups (`docs/scripts/nav3d-demo.txt`); `@surface name` creates a surface from the
+`@wheel3d` does the same in the 3D model view (`@wheel3d n,fx,fy` or `@wheel3d n,point` dollies about that spot or object and logs what it anchored on, as in `docs/scripts/zoom3d-demo.txt` and `zoom3d-cloud-demo.txt`); `@orbit3d spot,dx,dy[,hold]` and `@pan3d spot,dx,dy` drag the 3D view from a spot (`fx,fy` or an object: `pipe`, `structure`, `surface`, `point`, `entity`, `alignment`, `superline`, `cloud`, and the places snaps land, `rim`, `rim2`, `rim3`, `sump`, `invert`, `top`, `vertex`) and log what was held and where it sat on screen before and after, `@hover3d spot` logs the object snap a click there would take (more spots on the first hardscape: `hstop`, `hsgrade`, `hssub`, `hsmid`, `hsside`, `hsnear`, `curbtop`, `curbnear`, `boxcorner` on a structure, `snap:words` for the first place on the snap list with those words in its name, and `circle:words` for a spot on a round part's circle so named), `@osnap3d NEA|END|…|off` sets a one-shot object snap for what follows, `@projection3d orthographic|perspective` switches the projection, `@check3d [spot]` logs where the view's own arithmetic and SceneKit put the same point of the model (they must agree), `@cam3d` logs the camera, `@frame3d [selection]` zooms to extents or to the selection, and `@bench3d` times the snap and zoom lookups (`docs/scripts/nav3d-demo.txt`); `@surface name` creates a surface from the
 selection; `@cs CODE` ties the drawing to a catalog coordinate system (e.g. `CO83-C`), `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
 (`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`, `exportPointCloud`, `classifyPointCloud`; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud, `CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=tolerance` then classifies the cloud's ground against it, and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment; `@hardscape [n][,finish][,subgrade]` builds a hardscape on the first closed superline without one (section n of the list, the surfaces named), `@select hardscape` selects the first and `@deselect` clears the selection; sheets `hardscape`, `hardscapeReport`, `formwork`; `@stakeout interval,offset[,vertical[,NSEW]]` stakes the selection (the letters are the structure offset directions) and `@trench [interval]` saves the stock trench template on the first network and builds its surfaces; `@click3d fx,fy[,shift]` clicks the 3D view at a fraction of its size and `@click3d pipe|structure|surface|point|entity|alignment|superline[,shift]` clicks where that object projects, logging what was picked; `@pcselect x1,y1,x2,y2[,remove]` adds a plan window to the point cloud selection (`CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClasses` opens the floating classes panel, which the capture draws over the window) and `@pcselect3d fx1,fy1,fx2,fy2[,remove]` a window of the 3D view, logging the loaded points inside); `@bench [frames]` times redraws of the plan view pass by pass and `@benchmove [moves]` times mouse moves across it (see Drawing speed with many points); `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a

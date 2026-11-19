@@ -417,7 +417,7 @@ final class PointCloudCache: ObservableObject {
     /// from drawing coordinates through `toScene`), the nearest one along it.
     /// Nodes are pruned by bounding sphere first, so clouds off the ray cost
     /// almost nothing. Nil when no point is under the cursor.
-    func nearestLoadedPoint(in c: PointCloud, eye: SIMD3<Double>, direction: SIMD3<Double>, tanTolerance: Double, toScene: (Point3D) -> SIMD3<Double>) -> Point3D? {
+    func nearestLoadedPoint(in c: PointCloud, eye: SIMD3<Double>, direction: SIMD3<Double>, tanTolerance: Double, radius within: Double = 0, toScene: (Point3D) -> SIMD3<Double>) -> Point3D? {
         guard let l = loaded(c) else { return nil }
         let unit = document.project.linearUnit
         let h = l.file.header
@@ -434,14 +434,14 @@ final class PointCloudCache: ObservableObject {
             let t = simd_dot(rel, direction)
             guard t + radius > 0 else { continue }                                   // wholly behind the eye
             if let best, t - radius >= best.depth { continue }                      // wholly beyond the best point
-            guard simd_length(rel - direction * t) <= radius + tanTolerance * (t + radius) else { continue }
+            guard simd_length(rel - direction * t) <= radius + within + tanTolerance * (t + radius) else { continue }
             for i in 0..<n.count {
                 let fp = h.coordinate(x: n.positions[3 * i], y: n.positions[3 * i + 1], z: n.positions[3 * i + 2])
                 let d = c.toDrawing(fp, drawingUnit: unit)
                 let r = toScene(d) - eye
                 let depth = simd_dot(r, direction)
                 guard depth > 0, best == nil || depth < best!.depth else { continue }
-                guard simd_length(r - direction * depth) <= tanTolerance * depth, c.shows(d, class: Int(n.attributes[8 * i + 6])) else { continue }
+                guard simd_length(r - direction * depth) <= within + tanTolerance * depth, c.shows(d, class: Int(n.attributes[8 * i + 6])) else { continue }
                 best = (depth, d)
             }
         }

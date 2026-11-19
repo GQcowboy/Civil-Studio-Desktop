@@ -521,7 +521,7 @@ enum PlanSheetRenderer {
         let raster = max(1, min(options.rasterScale, 4000 / max(r.width, r.height, 1)))
         let model = ModelSCNView(frame: NSRect(x: 0, y: 0, width: (r.width * raster).rounded(), height: (r.height * raster).rounded()))
         model.document = document
-        model.configureForPlot(yaw: view.yaw, pitch: view.pitch, camera: view.camera)
+        model.configureForPlot(yaw: view.yaw, pitch: view.pitch, camera: view.camera, parallel: view.parallel)
         var image = model.offscreenSnapshot()
         if options.settle, !document.project.pointClouds.isEmpty {
             // Point cloud nodes stream in: redraw until none are pending.

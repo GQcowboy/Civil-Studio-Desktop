@@ -229,7 +229,47 @@ enum SnapshotSupport {
                         case "entity": if let e = pr.entities.first, let q = e.polylinePoints(chordTolerance: 0.1).first { at = Point3D(x: q.x, y: q.y, z: e.elevation) }
                         case "alignment": if let a = pr.alignments.first, let g = document.geometry(for: a.id), let (q, _) = g.point(at: (g.startingStation + g.endStation) / 2) { at = Point3D(x: q.x, y: q.y, z: (document.elevation(at: q)?.0 ?? 0) + 0.1) }
                         case "superline": if let s = pr.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first, let q = fl.points.first { at = q }
-                        default: break
+                        case "hstop", "hsgrade", "hssub", "hsmid", "hsside", "hsnear", "curbtop", "curbnear":
+                            // The first hardscape: a corner at its Finish Surface, Finish Grade or Subgrade, the middle of
+                            // its first top edge, the middle of the side under that corner, a spot a third of the way
+                            // along its first bottom edge, and the top of its first curb at a corner and between corners.
+                            if let h = pr.hardscapes.first {
+                                let m = document.cache.hardscapeModel(for: h, project: pr)
+                                if m.ring.count >= 2 {
+                                    let a = m.ring[0], b = m.ring[1], total = h.section.totalThickness
+                                    switch spec {
+                                    case "hstop": at = a
+                                    case "hsgrade": at = Point3D(x: a.x, y: a.y, z: a.z - h.section.pavingThickness)
+                                    case "hssub": at = Point3D(x: a.x, y: a.y, z: a.z - total)
+                                    case "hsmid": at = Point3D(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2)
+                                    case "hsside": at = Point3D(x: a.x, y: a.y, z: a.z - (m.layers.first?.bottom ?? total) / 2)
+                                    case "hsnear": at = Point3D(x: a.x + (b.x - a.x) / 3, y: a.y + (b.y - a.y) / 3, z: a.z + (b.z - a.z) / 3 - total)
+                                    default:
+                                        if let c = m.curbs.first, let mesh = c.mesh, !c.profile.isEmpty {
+                                            let n = c.profile.count, high = c.profile.map(\.z).max() ?? 0
+                                            if let j = c.profile.firstIndex(where: { $0.z >= high - 1e-9 }), mesh.vertices.count >= 2 * n {
+                                                let p0 = mesh.vertices[j], p1 = mesh.vertices[n + j]
+                                                at = spec == "curbtop" ? p0 : Point3D(x: p0.x + (p1.x - p0.x) * 0.3, y: p0.y + (p1.y - p0.y) * 0.3, z: p0.z + (p1.z - p0.z) * 0.3)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        case "boxcorner":
+                            // A top corner of the first structure that is a box (the snap list has it).
+                            if let cnd = c.snapCandidates.first(where: { $0.label == "Structure corner" }) { at = cnd.world }
+                        default:
+                            // "snap:words" is the first place on the snap list whose name has those words in it (commas
+                            // left out: "snap:frame and cover quadrant"), and "circle:words" a spot a tenth of the way
+                            // round the first circle of a round part so named.
+                            func plain(_ t: String) -> String { t.replacingOccurrences(of: ",", with: "").lowercased() }
+                            if spec.hasPrefix("snap:") {
+                                let words = plain(String(spec.dropFirst(5)))
+                                at = c.snapCandidates.first { plain($0.label).contains(words) }?.world
+                            } else if spec.hasPrefix("circle:") {
+                                let words = plain(String(spec.dropFirst(7)))
+                                if let ring = c.snapCircles.first(where: { plain($0.label).contains(words) }) { at = c.unmap(ring.point(at: 0.63)) }
+                            }
                         }
                         return at.flatMap { c.screenPoint(of: $0) }
                     }
@@ -271,22 +311,25 @@ enum SnapshotSupport {
                         if let dy = Double(parts.first ?? ""),
                            let w = NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) }) ?? NSApp.windows.first(where: { $0.isVisible }),
                            let c = view(in: w.contentView) {
-                            let before = c.distance
+                            // What a zoom changes: how far the eye is in perspective, how much shows in a parallel view.
+                            func reach() -> Double { c.isOrthographic ? c.orthoHalfHeight * 2 : c.distance }
+                            let what = c.isOrthographic ? "height shown" : "distance"
+                            let before = reach()
                             var at: CGPoint?
                             if parts.count >= 3, let fx = Double(parts[1]), let fy = Double(parts[2]) { at = CGPoint(x: c.bounds.width * fx, y: c.bounds.height * fy) }
                             else if parts.count == 2, !precise { at = objectPoint3D(parts[1], in: c); if at == nil { document.engine.log("script: @wheel3d \(parts[1]): nothing to zoom at") } }
                             if let at {
                                 c.zoom(by: pow(1.25, dy), at: at)
-                                document.engine.log(String(format: "script: wheel3d %g at %.0f,%.0f: distance %.4g → %.4g (%@)", dy, at.x, at.y, before, c.distance, c.lastZoomAnchor))
+                                document.engine.log(String(format: "script: wheel3d %g at %.0f,%.0f: %@ %.4g → %.4g (%@)", dy, at.x, at.y, what, before, reach(), c.lastZoomAnchor))
                             } else if let cg = CGEvent(scrollWheelEvent2Source: nil, units: precise ? .pixel : .line, wheelCount: 1, wheel1: Int32(dy), wheel2: 0, wheel3: 0),
                                       let ev = NSEvent(cgEvent: cg) {
                                 c.scrollWheel(with: ev)
-                                document.engine.log(String(format: "script: wheel3d %@ %g: distance %.4g → %.4g", precise ? "precise" : "notched", dy, before, c.distance))
+                                document.engine.log(String(format: "script: wheel3d %@ %g: %@ %.4g → %.4g", precise ? "precise" : "notched", dy, what, before, reach()))
                             }
                         }
                         continue
                     }
-                    if line.hasPrefix("@orbit3d ") || line.hasPrefix("@pan3d ") || line.hasPrefix("@hover3d ") || line == "@cam3d" || line.hasPrefix("@frame3d") || line == "@bench3d" {
+                    if line.hasPrefix("@orbit3d ") || line.hasPrefix("@pan3d ") || line.hasPrefix("@hover3d ") || line == "@cam3d" || line.hasPrefix("@frame3d") || line == "@bench3d" || line.hasPrefix("@projection3d ") || line.hasPrefix("@check3d") || line.hasPrefix("@osnap3d ") {
                         // The 3D view's moves, each logged with the camera after it:
                         //   @orbit3d fx,fy,dx,dy   drag from a spot (fractions of the view, origin bottom-left) by dx,dy points
                         //   @orbit3d pipe,dx,dy    the same from where that object shows (pipe|structure|surface|point|…)
@@ -295,6 +338,10 @@ enum SnapshotSupport {
                         //   @cam3d                 log the camera
                         //   @frame3d [selection]   zoom extents (or to the selection, the view kept as turned)
                         //   @bench3d               time what a mouse move and a wheel step look up, over a grid of spots
+                        //   @osnap3d NEA|END|…|off  a one-shot object snap for what follows (off: the running modes)
+                        //   @projection3d orthographic|perspective   switch the projection (what is in the middle stays its size)
+                        //   @check3d [spec]        where the view's own arithmetic and SceneKit put a point (an object's, or
+                        //                          the model's middle), which must agree in either projection
                         func view(in v: NSView?) -> ModelSCNView? {
                             guard let v else { return nil }
                             if let c = v as? ModelSCNView { return c }
@@ -320,6 +367,24 @@ enum SnapshotSupport {
                             for p in spots { kinds[c.anchor(at: p).what, default: 0] += 1 }
                             let anchor = (CFAbsoluteTimeGetCurrent() - t) * 1000 / Double(spots.count)
                             document.engine.log(String(format: "script: bench3d %d spots: snap lookup %.2f ms each (%d snapped, %d places to snap to), zoom anchor %.2f ms each (%@)", spots.count, hover, snaps, c.snapCandidates.count, anchor, kinds.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")))
+                        } else if line.hasPrefix("@osnap3d ") {
+                            // @osnap3d NEA|END|MID|…|off: the one-shot object snap for the next hovers and clicks.
+                            let word = line.dropFirst(9).trimmingCharacters(in: .whitespaces).uppercased()
+                            document.engine.snapOverride = OsnapMode.allCases.first { $0.abbreviation == word }
+                            document.engine.log("script: osnap3d \(document.engine.snapOverride?.rawValue ?? "running modes")")
+                        } else if line.hasPrefix("@projection3d ") {
+                            let on = line.dropFirst(14).trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("o")
+                            document.viewState.orthographic3D = on
+                            c.setParallel(on)
+                            document.engine.log("script: projection3d \(on ? "orthographic" : "perspective"): " + c.cameraSummary)
+                        } else if line.hasPrefix("@check3d") {
+                            // The view finds what is under the cursor with its own arithmetic; SceneKit draws. The two
+                            // have to put a point of the model at the same place on screen.
+                            let spec = line.dropFirst(8).trimmingCharacters(in: .whitespaces)
+                            let mine = spec.isEmpty ? c.viewPoint(of: c.sceneCentre) : objectPoint3D(spec, in: c)
+                            if let mine, let scene = c.sceneKitPoint(at: mine) {
+                                document.engine.log(String(format: "script: check3d %@: view %.2f,%.2f, SceneKit %.2f,%.2f, apart %.3f pt (%@)", spec.isEmpty ? "middle" : spec, mine.x, mine.y, scene.x, scene.y, hypot(mine.x - scene.x, mine.y - scene.y), c.isOrthographic ? "orthographic" : "perspective"))
+                            } else { document.engine.log("script: check3d: nothing to check") }
                         } else if line == "@cam3d" {
                             document.engine.log("script: cam3d " + c.cameraSummary)
                         } else if line.hasPrefix("@frame3d") {
