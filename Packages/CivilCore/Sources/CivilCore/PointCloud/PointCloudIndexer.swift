@@ -39,7 +39,7 @@ public final class PointCloudIndexer {
         public var maximum: Point3D
     }
 
-    public struct Cancelled: Error {}
+    public struct Cancelled: Error { public init() {} }
 
     public typealias Progress = (Phase, Double) -> Void
 

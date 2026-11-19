@@ -32,6 +32,8 @@ struct SetLocationSheet: View {
     @State private var map: MapSource = .esriImagery
     @State private var opacity = 0.8
     @State private var name = ""
+    /// The drawing's location as it was when this dialog loaded it.
+    @State private var opened: GeoLocation??
 
     private var geo: GeoLocation {
         switch mode {
@@ -56,7 +58,7 @@ struct SetLocationSheet: View {
             } else {
                 commands.setLocation(geo, map: map, opacity: opacity)
             }
-        }) {
+        }, stale: StaleCheck(what: "The drawing's location", changed: { if let o = opened { return document.project.geoLocation != o }; return false }, reload: load)) {
             Picker("Coordinate system", selection: $mode) {
                 Text("Catalog: NAD83 state plane or UTM zone").tag(4)
                 Text("Local (pick a point and give its latitude/longitude)").tag(0)
@@ -111,8 +113,12 @@ struct SetLocationSheet: View {
             Text(String(format: "Check: the drawing centre (E %.2f, N %.2f) maps to %.6f, %.6f. %@", c.x, c.y, ll.lat, ll.lon, mode == 4 ? "A catalog zone ties the drawing to the published SPCS83/UTM definition; the Toolspace Settings tab offers the same picker, so a fresh drawing can be tied to its zone before anything is drawn." : mode == 0 ? "Local mode suits a site drawn in local or assumed coordinates: pick the point in Local mode by selecting a drawing point first; the map is fitted at that point and rotated as given." : "Coordinates are taken as the drawing's unit on WGS84/NAD83; false easting/northing in that unit.")).font(.caption).foregroundStyle(.secondary).frame(width: 560, alignment: .leading)
         }
         .frame(width: 640)
-        .onAppear {
+        .onAppear(perform: load)
+    }
+
+    private func load() {
             let p = document.project
+            opened = .some(p.geoLocation)
             map = MapSource(rawValue: p.backgroundMap) ?? .esriImagery
             opacity = p.mapOpacity
             if let g = p.geoLocation {
@@ -130,6 +136,5 @@ struct SetLocationSheet: View {
                 else if let c = p.bounds?.center { anchorX = c.x; anchorY = c.y }
                 zone = GeoLocation.utmZone(longitude: longitude)
             }
-        }
     }
 }

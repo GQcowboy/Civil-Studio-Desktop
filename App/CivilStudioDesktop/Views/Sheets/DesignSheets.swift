@@ -297,7 +297,7 @@ struct CreatePipeNetworkSheet: View {
 struct CorridorVolumesSheet: View {
     let corridorID: UUID
     @ObservedObject var document: ProjectDocument
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     var body: some View {
         let c = document.corridor(corridorID)
@@ -345,7 +345,7 @@ struct CorridorVolumesSheet: View {
 struct ParcelReportSheet: View {
     let parcelID: UUID
     @ObservedObject var document: ProjectDocument
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     var body: some View {
         let parcel = document.project.sites.flatMap(\.parcels).first { $0.id == parcelID }

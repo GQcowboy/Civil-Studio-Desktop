@@ -9,7 +9,7 @@ import CivilCore
 struct PipeCatalogSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var selected: UUID?
     @State private var filter = ""
 
@@ -175,7 +175,7 @@ struct PipeSectionPreview: View {
 struct StructureCatalogSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var tab = 0
     @State private var selectedType: UUID?
     @State private var selectedPart: UUID?
@@ -508,7 +508,7 @@ struct StructurePreview: View {
 /// structures by type with their parts.
 struct TakeoffSheet: View {
     @ObservedObject var document: ProjectDocument
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var networkIDs: Set<UUID> = []
 
     private var report: TakeoffReport { TakeoffReport.build(project: document.project, networkIDs: networkIDs.isEmpty ? nil : networkIDs) }

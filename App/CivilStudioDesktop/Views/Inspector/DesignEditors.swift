@@ -293,6 +293,11 @@ struct FeatureLineEditor: View {
     @State private var delta = 0.0
 
     var body: some View {
+        // The line can go (an undo, an erase) a moment before the palette holding this is rebuilt without it.
+        if document.project.sites.indices.contains(siteIndex), document.project.sites[siteIndex].featureLines.indices.contains(lineIndex) { editor }
+    }
+
+    @ViewBuilder private var editor: some View {
         let fl = document.project.sites[siteIndex].featureLines[lineIndex]
         let grades = fl.grades()
         SectionHeader("Superline")

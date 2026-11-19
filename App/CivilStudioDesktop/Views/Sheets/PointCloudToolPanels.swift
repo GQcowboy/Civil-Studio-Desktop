@@ -20,6 +20,10 @@ struct CloudClassifier: Identifiable {
     let run: (AppCommands, UUID?) -> Void
 
     static let all: [CloudClassifier] = [
+        CloudClassifier(id: "auto", name: "Everything",
+                        summary: "The whole cloud: Ground, Low / Medium / High vegetation by height, Building under roofs, and Noise. Nothing to set up; written to a new cloud file.",
+                        unavailable: { _ in nil },
+                        run: { commands, cloud in commands.present(.autoClassifyPointCloud(cloud)) }),
         CloudClassifier(id: "ground-surface", name: "Ground, from a Surface",
                         summary: "Points within a tolerance of a ground surface become Ground; the result is written to a new cloud file.",
                         unavailable: { $0.surfaces.isEmpty ? "Needs a ground surface: make one with Create Surface from Point Cloud." : nil },
@@ -60,6 +64,9 @@ struct PointCloudClassifyView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let c = cloud {
                 Picker("Cloud", selection: Binding(get: { c.id }, set: { cloudID = $0 })) { ForEach(p.pointClouds) { Text($0.name).tag($0.id) } }
+                Button { commands.present(.autoClassifyPointCloud(c.id)) } label: { Label("Auto Classify", systemImage: "wand.and.stars").frame(maxWidth: .infinity) }
+                    .controlSize(.large).buttonStyle(.borderedProminent)
+                    .help("Classify the whole cloud automatically: ground, vegetation by height, buildings and noise")
                 assign(c)
                 automatic(c)
                 regions(c)

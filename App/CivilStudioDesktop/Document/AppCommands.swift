@@ -20,6 +20,9 @@ enum SheetKind: Identifiable {
     case createSurfaceFromPointCloud(UUID?)
     case exportPointCloud(UUID?)
     case classifyPointCloud(UUID?)
+    case autoClassifyPointCloud(UUID?)
+    case fitPointClouds(UUID?)
+    case drapeToCloud
     case stakeout([EntityRef]), stakeoutReport
     case trenchTemplate(UUID?), trenchMaterials(UUID?)
     case exportIFC, exportPoints, pointDisplay, floorFlatness
@@ -73,6 +76,9 @@ enum SheetKind: Identifiable {
         case .createSurfaceFromPointCloud(let id): return "createSurfaceFromPointCloud:\(id?.uuidString ?? "")"
         case .exportPointCloud(let id): return "exportPointCloud:\(id?.uuidString ?? "")"
         case .classifyPointCloud(let id): return "classifyPointCloud:\(id?.uuidString ?? "")"
+        case .autoClassifyPointCloud(let id): return "autoClassifyPointCloud:\(id?.uuidString ?? "")"
+        case .fitPointClouds(let id): return "fitPointClouds:\(id?.uuidString ?? "")"
+        case .drapeToCloud: return "drapeToCloud"
         case .stakeout(let refs): return "stakeout:\(refs.count)"
         case .stakeoutReport: return "stakeoutReport"
         case .trenchTemplate(let id): return "trenchTemplate:\(id?.uuidString ?? "")"
@@ -96,7 +102,9 @@ enum SheetKind: Identifiable {
 /// `AeccCreateCorridor`, `AeccCreateParcelByLayout`, `AeccCreateNetwork`...).
 final class AppCommands: ObservableObject {
     unowned let document: ProjectDocument
-    @Published var sheet: SheetKind?
+    /// The dialogs open over this drawing: each a window of its own that can be moved about, with the
+    /// drawing behind it still in use (see `DialogPanelController`).
+    let dialogs = DialogPanelController()
     /// Defaults for the pipe commands: the network new runs and structures go
     /// into and the catalog entries they use.
     @Published var currentNetworkID: UUID?
@@ -114,7 +122,9 @@ final class AppCommands: ObservableObject {
     private var project: Project { document.project }
     private var vs: ViewState { document.viewState }
 
-    func present(_ kind: SheetKind) { sheet = kind }
+    /// Opens a dialog, or brings it forward when it is already open.
+    func present(_ kind: SheetKind) { dialogs.present(kind) }
+    func dismiss(_ kind: SheetKind) { dialogs.dismiss(kind) }
 
     // MARK: Import / export (Insert > Import, Output > Export)
 
@@ -125,7 +135,7 @@ final class AppCommands: ObservableObject {
         panel.allowsMultipleSelection = false
         panel.message = "Choose a point file: the format is picked in the next step"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        sheet = .importPoints(url)
+        present(.importPoints(url))
     }
 
     func importPoints(from url: URL, format: PointFileFormat, intoNewGroup groupName: String?) {
@@ -286,7 +296,7 @@ final class AppCommands: ObservableObject {
     }
 
     /// Export to IFC: the dialog that asks where the model sits and in what unit.
-    func exportIFC() { sheet = .exportIFC }
+    func exportIFC() { present(.exportIFC) }
 
     /// Writes the pipe networks (all, or those named) and the hardscapes (all, those named, or none for an
     /// empty set) to an IFC file; asks where when no file is given.
@@ -450,7 +460,7 @@ final class AppCommands: ObservableObject {
     }
 
     /// Export Points: the dialog that asks which points and in which format.
-    func exportPoints() { sheet = .exportPoints }
+    func exportPoints() { present(.exportPoints) }
 
     /// Writes points to a file in a point file format; asks where when no file is given.
     func exportPoints(_ points: [CogoPoint], format: PointFileFormat, what: String, to file: URL? = nil) {

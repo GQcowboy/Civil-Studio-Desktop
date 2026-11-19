@@ -129,6 +129,8 @@ final class PlanNSView: NSView {
     private var regionDrag = false
     private var regionPoints: [Point2D] = []
     private var hotGrip: Grip?
+    /// The grip of the crop box being dragged.
+    private var cropGrip: CropBox.Handle?
     /// The multifunctional mode of the hot grip (defaults to the grip's own kind).
     private var hotKind: Grip.Kind = .move
     /// A grip armed from the right-click menu: it follows the cursor until a click.
@@ -478,6 +480,7 @@ final class PlanNSView: NSView {
         drawRubberBand(ctx, doc)
         drawCommandPreview(ctx, doc)
         drawGrips(ctx, doc)
+        drawCropBox(ctx, doc)
         drawSelectionWindow(ctx)
         drawRegionPolygon(ctx)
         drawSnapMarker(ctx)
@@ -675,7 +678,7 @@ final class PlanNSView: NSView {
         if !onScreen.isEmpty, let renderer = PointCloudRenderer.default {
             let share = PointCloudSettings.budget / 2 / max(onScreen.count, 1)
             let highlight = plot != nil || doc.viewState.cloudSelection.isEmpty ? nil : doc.viewState.cloudSelection
-            let specs = onScreen.map { PointCloudDrawSpec(cloud: project.displayed($0.0), loaded: $0.1, drawingUnit: unit, budget: Int(Double(share) * max(0.01, $0.0.style.density)), highlight: highlight) }
+            let specs = onScreen.map { PointCloudDrawSpec(cloud: doc.commands.shown(project.displayed($0.0)), loaded: $0.1, drawingUnit: unit, budget: Int(Double(share) * max(0.01, $0.0.style.density)), highlight: highlight) }
             var zlo = Double.infinity, zhi = -Double.infinity
             for (c, _) in onScreen { let r = c.elevationRange(drawingUnit: unit); zlo = min(zlo, r.lowerBound); zhi = max(zhi, r.upperBound) }
             let backing = plot?.rasterScale ?? window?.backingScaleFactor ?? 2
@@ -2115,7 +2118,8 @@ final class PlanNSView: NSView {
                 cmd.present(.hardscape(HardscapeDraft(id: id)))
                 return
             }
-            // Idle: grips, object selection, window selection.
+            // Idle: the crop box's grips, object grips, object selection, window selection.
+            if let h = cropHandle(at: v, doc) { cropGrip = h; return }
             if let g = grip(at: v, doc) { hotGrip = g; hotKind = g.kind; gripCurrent = g.point; return }
             if let hit = CommandSupport.hit(at: w, tolerance: pickTolerance, doc) {
                 if shift {
@@ -2308,6 +2312,7 @@ final class PlanNSView: NSView {
             return
         }
         if selectionDragStart != nil { selectionDragCurrent = v; needsDisplay = true; return }
+        if let h = cropGrip { dragCropBox(h, to: toWorld(v)); return }
         if hotGrip != nil {
             let w = toWorld(v)
             updateSnap(at: w, base: hotGrip?.point)
@@ -2327,6 +2332,7 @@ final class PlanNSView: NSView {
         guard let doc = document, let eng = engine else { return }
         let v = convert(event.locationInWindow, from: nil)
         if panStart != nil { panStart = nil; return }
+        if cropGrip != nil { cropGrip = nil; if let box = doc.viewState.cropBoxDraft { doc.commands.commitCropBox(box) }; needsDisplay = true; return }
         if gripSticky { return }
         if let g = hotGrip {
             hotGrip = nil
@@ -2476,8 +2482,9 @@ final class PlanNSView: NSView {
         case 36, 76:  // Return / Enter
             eng.enter()
         case 53:  // Escape
-            if hotGrip != nil { hotGrip = nil; gripSticky = false; gripCurrent = nil; currentSnap = nil }
-            else if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.cloudSelection = PointCloudVolume(); doc.viewState.tool = .select; if !doc.viewState.measure3D.isEmpty { doc.viewState.measure3D = [] } }
+            if cropGrip != nil { cropGrip = nil; doc.viewState.cropBoxDraft = nil }   // the drag is dropped: the box is as it was
+            else if hotGrip != nil { hotGrip = nil; gripSticky = false; gripCurrent = nil; currentSnap = nil }
+            else if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.commands.endCropBox(); doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.cloudSelection = PointCloudVolume(); doc.viewState.tool = .select; if !doc.viewState.measure3D.isEmpty { doc.viewState.measure3D = [] } }
         case 51:  // Backspace
             if !eng.inputText.isEmpty { eng.inputText.removeLast() }
             else if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") }
@@ -2554,6 +2561,89 @@ final class PlanNSView: NSView {
     }
 
     /// A plain click at a point of the drawing, pressed and let go as the mouse does it (headless checks).
+    // MARK: Crop box
+
+    /// How far off its side the turn grip stands, in drawing units: a fixed distance on screen.
+    private var cropTurnArm: Double { 26 / max(scale, 1e-12) }
+
+    /// The crop box's grips in plan: its corners, the middles of its sides, its middle, and the turn grip.
+    private static let cropPlanHandles: [CropBox.Handle] = [.corner(0), .corner(1), .corner(2), .corner(3), .side(0), .side(1), .side(2), .side(3), .move, .rotate]
+
+    private func cropHandle(at v: CGPoint, _ doc: ProjectDocument) -> CropBox.Handle? {
+        guard plot == nil, let (_, _, box) = doc.commands.editedCropBox else { return nil }
+        var best: (CropBox.Handle, CGFloat)?
+        for h in Self.cropPlanHandles {
+            let q = toView(box.position(of: h, arm: cropTurnArm).plan)
+            let d = hypot(q.x - v.x, q.y - v.y)
+            if d <= 7, best == nil || d < best!.1 { best = (h, d) }
+        }
+        return best?.0
+    }
+
+    /// A grip of the crop box dragged to a place in the drawing: the cloud shows with the box as it would be.
+    func dragCropBox(_ h: CropBox.Handle, to w: Point2D) {
+        guard let doc = document, let a = doc.viewState.activeCropBox, let c = doc.project.pointCloud(id: a.cloud), let stored = c.crops.first(where: { $0.id == a.crop })?.box else { return }
+        // From the box as it is in the drawing, not from the last step of the drag: a side dragged out and back ends where it began.
+        var target = Point3D(x: w.x, y: w.y, z: stored.center.z)
+        if h == .rotate, engine?.orthoMode == true {
+            // Ortho: the turn goes in quarter turns.
+            let ang = ((target.plan - stored.center.plan).angle / (.pi / 2)).rounded() * (.pi / 2)
+            target = Point3D(x: stored.center.x + cos(ang), y: stored.center.y + sin(ang), z: stored.center.z)
+        }
+        doc.viewState.cropBoxDraft = stored.dragging(h, to: target, minimum: 2 / max(scale, 1e-12))
+        doc.viewState.cursorWorld = w
+        needsDisplay = true
+    }
+
+    /// The same as a drag with the mouse, for the headless script: a grip taken to a point and let go.
+    func scriptedCropDrag(_ h: CropBox.Handle, to w: Point2D) {
+        guard let doc = document else { return }
+        dragCropBox(h, to: w)
+        if let box = doc.viewState.cropBoxDraft { doc.commands.commitCropBox(box) }
+        needsDisplay = true
+    }
+
+    private func drawCropBox(_ ctx: CGContext, _ doc: ProjectDocument) {
+        guard plot == nil, let (_, crop, box) = doc.commands.editedCropBox else { return }
+        let corners = box.corners.map(toView)
+        let color = NSColor.systemOrange
+        ctx.saveGState()
+        ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(1.5)
+        if crop.inverted { ctx.setLineDash(phase: 0, lengths: [7, 4]) }
+        ctx.move(to: corners[0]); for q in corners.dropFirst() { ctx.addLine(to: q) }; ctx.closePath(); ctx.strokePath()
+        ctx.setLineDash(phase: 0, lengths: [])
+        // The turn grip on its stalk.
+        let side = toView(box.position(of: .side(0)).plan), turn = toView(box.position(of: .rotate, arm: cropTurnArm).plan)
+        ctx.setLineWidth(1); ctx.move(to: side); ctx.addLine(to: turn); ctx.strokePath()
+        for h in Self.cropPlanHandles {
+            let q = toView(box.position(of: h, arm: cropTurnArm).plan)
+            let hot = cropGrip == h
+            ctx.setFillColor((hot ? NSColor.systemRed : (h == .move || h == .rotate ? NSColor.white : color)).cgColor)
+            ctx.setStrokeColor(color.cgColor); ctx.setLineWidth(1.5)
+            let r = CGRect(x: q.x - 4.5, y: q.y - 4.5, width: 9, height: 9)
+            switch h {
+            case .rotate: ctx.fillEllipse(in: r); ctx.strokeEllipse(in: r)
+            case .move:
+                ctx.fill(r); ctx.stroke(r)
+                ctx.move(to: CGPoint(x: q.x - 8, y: q.y)); ctx.addLine(to: CGPoint(x: q.x + 8, y: q.y)); ctx.move(to: CGPoint(x: q.x, y: q.y - 8)); ctx.addLine(to: CGPoint(x: q.x, y: q.y + 8)); ctx.strokePath()
+            default: ctx.fill(r); ctx.stroke(r)
+            }
+        }
+        // While a grip is held: the box's size, where a person is looking.
+        if cropGrip != nil {
+            let u = doc.project.linearUnit.abbreviation
+            let text = String(format: "%.2f × %.2f %@   %.1f°", box.length, box.width, u, box.rotation * 180 / .pi)
+            let at = toView(box.center.plan)
+            let s = NSAttributedString(string: text, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium), .foregroundColor: NSColor.white])
+            let size = s.size()
+            let rect = CGRect(x: at.x - size.width / 2 - 6, y: at.y + 12, width: size.width + 12, height: size.height + 5)
+            ctx.setFillColor(NSColor.black.withAlphaComponent(0.72).cgColor)
+            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil)); ctx.fillPath()
+            s.draw(at: CGPoint(x: rect.minX + 6, y: rect.minY + 2.5))
+        }
+        ctx.restoreGState()
+    }
+
     func scriptedClick(at w: Point2D, count: Int = 1) {
         guard let window else { return }
         let at = convert(toView(w), to: nil)

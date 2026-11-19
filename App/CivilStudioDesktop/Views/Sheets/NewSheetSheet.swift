@@ -10,7 +10,7 @@ struct NewSheetSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
     @ObservedObject var commands: AppCommands
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     enum Area: String, CaseIterable { case extents = "The whole drawing", view = "What the plan view shows now" }
 

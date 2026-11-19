@@ -10,7 +10,7 @@ struct SuperlineElevationEditorSheet: View {
     @ObservedObject var viewState: ViewState
     /// A superline, or a pipe run whose vertices are inverts.
     let target: ElevatedRef
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var selected: Set<Int> = []
     @State private var increment = 1.0
     @State private var raiseAmount = 0.0

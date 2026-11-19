@@ -202,6 +202,7 @@ struct DrawMenu: View {
             item("Extract Edge", "POINTCLOUDEXTRACTEDGE")
             item("Extract Corner", "POINTCLOUDEXTRACTCORNER")
             item("Extract Center Line", "POINTCLOUDEXTRACTCENTERLINE")
+            item("Drape Lines to Cloud…", "POINTCLOUDDRAPE")
             Divider()
             Menu("Show") {
                 item("All Points", "-POINTCLOUDFILTER A"); item("Ground Only", "-POINTCLOUDFILTER G"); item("Non-ground Only", "-POINTCLOUDFILTER N"); item("Filter…", "POINTCLOUDFILTER")
@@ -210,7 +211,11 @@ struct DrawMenu: View {
             item("Quick Profile", "CREATEQUICKPROFILE")
             Divider()
             item("Export…", "POINTCLOUDEXPORT")
-            item("Classify Ground…", "POINTCLOUDCLASSIFYGROUND")
+            item("Crop Box", "POINTCLOUDCROPBOX")
+            item("Register by Points", "POINTCLOUDREGISTER")
+            item("Cloud to Cloud…", "POINTCLOUDFIT")
+            item("Auto Classify…", "POINTCLOUDAUTOCLASSIFY")
+            item("Classify Ground from a Surface…", "POINTCLOUDCLASSIFYGROUND")
             item("Density…", "POINTCLOUDDENSITY")
             item("Reload All", "POINTCLOUDRELOAD")
         }

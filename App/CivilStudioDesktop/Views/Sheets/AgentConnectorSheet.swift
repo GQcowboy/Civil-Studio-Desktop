@@ -5,7 +5,7 @@ import AppKit
 /// at it, and lists what agents have done to the drawing.
 struct AgentConnectorSheet: View {
     @ObservedObject var connector: AgentConnector
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     private var isOn: Bool { connector.status != .off }
     /// The program a client starts as the bridge: this app's own binary (a headless capture shows the installed one).

@@ -1,0 +1,51 @@
+# Register by Points (feet; run on a drawing with a ground surface around 0..500, 0..600, with a small point
+# cloud attached by CIVILSTUDIO_SNAPSHOT_POINTCLOUD, here a 20 by 12 ft pad of points at elevation 109 with
+# its corner at 175,250). POINTCLOUDREGISTER takes pairs: a point of the cloud, then where it should be (a
+# point picked in the 3D view carries its elevation; one picked in plan or typed is asked for it). Two pairs
+# here move the pad 100 east and north, turn it a quarter turn and raise it 1 ft: the log gives the move and
+# how far each pair misses (nothing), and @cloudz shows cloud points now at the targets. Then three pairs on
+# the moved cloud, the third raised half a foot, lean it 5.71 degrees (a 0.5 rise over 5 ft). The capture
+# is taken with a third registration under way: pair 1 done, pair 2's cloud point picked, each numbered.
+#
+# Cloud to Cloud (POINTCLOUDFIT, CIVILSTUDIO_SNAPSHOT_SHEET=fitPointClouds) needs two clouds; headless,
+# CIVILSTUDIO_SNAPSHOT_POINTCLOUD2 attaches the second, "@cloudmove dx,dy,dz[,turn,lean]" knocks the first
+# out of place, "@cloudfit distance[,level]" fits it back and logs the gap before and after and the move,
+# and @cloudgap measures the gap without moving anything.
+@zoom
+@wait
+@wait
+@wait
+POINTCLOUDREGISTER
+180,255
+280,355
+110
+190,255
+280,365
+110
+
+@wait
+@cloudz 280,360
+@cloudz 275,355
+POINTCLOUDREGISTER
+280,355
+280,355
+
+285,355
+285,355
+
+280,360
+280,360
+110.5
+
+@wait
+@cloudz 280,360
+ZOOM
+W
+150,330
+420,400
+@wait
+POINTCLOUDREGISTER
+275,352
+300,352
+110
+282,366

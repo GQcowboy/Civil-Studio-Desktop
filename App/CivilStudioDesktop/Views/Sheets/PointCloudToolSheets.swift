@@ -7,7 +7,7 @@ struct ExportPointCloudSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
     let preselected: UUID?
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var cloudID: UUID?
     @State private var format: PointCloudExport.Format = .copc
     @State private var honourCrops = true
@@ -18,6 +18,8 @@ struct ExportPointCloudSheet: View {
     @State private var error: String?
     private let cancel = AttachPointCloudSheet.CancelFlag()
 
+    /// Write the points where they are in the drawing, not where the file has them.
+    @State private var asPlaced = false
     private var p: Project { document.project }
     private var cloud: PointCloud? { p.pointCloud(id: cloudID) }
 
@@ -30,7 +32,8 @@ struct ExportPointCloudSheet: View {
                 if let c = cloud, !c.crops.isEmpty { Toggle("Only points inside the crops (\(c.crops.count))", isOn: $honourCrops) }
                 if let c = cloud, c.hasClassRegions { Toggle("Bake the classification regions into the classes (\(c.classRegions.count))", isOn: $applyRegions) }
                 if let c = cloud, c.style.classFilter != .all { Toggle("Only the classes shown (\(c.style.classFilter.rawValue.lowercased()))", isOn: $shownClassesOnly) }
-                Text(format == .pnezd ? "Point number, Northing, Easting, Elevation, Description (classification name) in drawing units." : "File coordinates and all attributes are kept; COPC output is indexed and can be attached again.").font(.caption).foregroundStyle(.secondary)
+                if format != .pnezd { Toggle("As it stands in the drawing (unit, placement and registration applied)", isOn: $asPlaced) }
+                Text(format == .pnezd ? "Point number, Northing, Easting, Elevation, Description (classification name) in drawing units." : (asPlaced ? "Written in the drawing's coordinates and unit, so the file needs no placing or registering again; all attributes are kept." : "File coordinates and all attributes are kept; COPC output is indexed and can be attached again.")).font(.caption).foregroundStyle(.secondary)
             }
             .formStyle(.grouped)
             if running { ProgressView(value: fraction) { Text("Exporting…") } }
@@ -42,7 +45,7 @@ struct ExportPointCloudSheet: View {
             }
         }
         .padding(20).frame(width: 480)
-        .onAppear { cloudID = preselected ?? p.pointClouds.first?.id }
+        .onAppear { cloudID = preselected ?? p.pointClouds.first?.id; asPlaced = cloud?.attitude != nil }
     }
 
     private func export() {
@@ -54,7 +57,7 @@ struct ExportPointCloudSheet: View {
         guard panel.runModal() == .OK, let out = panel.url else { return }
         running = true; error = nil; cancel.value = false; fraction = 0
         let unit = p.linearUnit, crops = honourCrops && !c.crops.isEmpty, flag = cancel, fmt = format
-        let regions = applyRegions && c.hasClassRegions, classesOnly = shownClassesOnly && c.style.classFilter != .all
+        let regions = applyRegions && c.hasClassRegions, classesOnly = shownClassesOnly && c.style.classFilter != .all, placed = asPlaced
         let accept: ((Point3D, UInt8) -> Bool)? = (crops || classesOnly) ? { q, k in
             let d = c.toDrawing(q, drawingUnit: unit)
             if crops, !c.passesCrops(d) { return false }
@@ -63,7 +66,7 @@ struct ExportPointCloudSheet: View {
         } : nil
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let n = try PointCloudExport.export(file: l.file, hierarchy: l.hierarchy, format: fmt, to: out, accept: accept, toDrawing: { c.toDrawing($0, drawingUnit: unit) }, classification: regions ? { q, k in UInt8(c.classification(of: c.toDrawing(q, drawingUnit: unit), original: Int(k))) } : nil, progress: { fr in DispatchQueue.main.async { fraction = fr } }, isCancelled: { flag.value })
+                let n = try PointCloudExport.export(file: l.file, hierarchy: l.hierarchy, format: fmt, to: out, accept: accept, toDrawing: { c.toDrawing($0, drawingUnit: unit) }, classification: regions ? { q, k in UInt8(c.classification(of: c.toDrawing(q, drawingUnit: unit), original: Int(k))) } : nil, placed: placed, progress: { fr in DispatchQueue.main.async { fraction = fr } }, isCancelled: { flag.value })
                 DispatchQueue.main.async { document.viewState.log("Exported \(n.formatted()) points to \(out.path)."); dismiss() }
             } catch is PointCloudIndexer.Cancelled {
                 try? FileManager.default.removeItem(at: out)
@@ -80,7 +83,7 @@ struct ClassifyPointCloudSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
     let preselected: UUID?
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var cloudID: UUID?
     @State private var surfaceID: UUID?
     @State private var tolerance = 0.0
@@ -99,7 +102,7 @@ struct ClassifyPointCloudSheet: View {
                 Picker("Point cloud", selection: $cloudID) { ForEach(p.pointClouds) { c in Text("\(c.name) (\(c.pointCount.formatted()) points)").tag(Optional(c.id)) } }
                 Picker("Ground surface", selection: $surfaceID) { ForEach(p.surfaces) { s in Text(s.name).tag(Optional(s.id)) } }
                 NumberField(label: "Tolerance above/below (\(p.linearUnit.abbreviation))", value: $tolerance, format: "%.2f")
-                Text("Points within the tolerance of the surface become Ground (2); ground points farther away become Unclassified (1); other classes are kept, and classification regions are baked in. A new COPC file is written next to the cloud's file and the cloud is switched to it.").font(.caption).foregroundStyle(.secondary)
+                Text("Points within the tolerance of the surface become Ground (2); ground points over the surface but farther from it become Unclassified (1); other classes, and everything beyond the surface's edge, are kept; classification regions are baked in. Auto Classify needs no surface and classifies the whole cloud. A new COPC file is written next to the cloud's file and the cloud is switched to it.").font(.caption).foregroundStyle(.secondary)
             }
             .formStyle(.grouped)
             if running { ProgressView(value: fraction) { Text("Classifying…") } }
@@ -113,7 +116,9 @@ struct ClassifyPointCloudSheet: View {
         .padding(20).frame(width: 500)
         .onAppear {
             cloudID = preselected ?? p.pointClouds.first?.id
-            surfaceID = p.surfaces.last?.id
+            // The surface made from this cloud, when there is one; else the newest.
+            let own = p.pointClouds.first { $0.id == cloudID }.flatMap { c in p.surfaces.last { $0.description.hasPrefix("From point cloud \(c.name):") } }
+            surfaceID = (own ?? p.surfaces.last)?.id
             tolerance = p.linearUnit.isMetric ? 0.15 : 0.5
         }
     }

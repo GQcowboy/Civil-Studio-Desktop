@@ -291,7 +291,11 @@ struct ToolspaceView: View {
                                     Button("Send to Back") { commands.drawOrder([.pointCloud(c.id)], .back) }
                                 }
                                 Button("Create Surface…") { commands.present(.createSurfaceFromPointCloud(c.id)) }
-                                Button("Classify Ground…") { commands.present(.classifyPointCloud(c.id)) }
+                                Button("Crop Box") { viewState.selectedRefs = [.pointCloud(c.id)]; commands.run("POINTCLOUDCROPBOX") }
+                                Button("Register by Points") { viewState.selectedRefs = [.pointCloud(c.id)]; commands.run("POINTCLOUDREGISTER") }
+                                Button("Fit to Another Cloud…") { commands.present(.fitPointClouds(c.id)) }.disabled(document.project.pointClouds.count < 2)
+                                Button("Auto Classify…") { commands.present(.autoClassifyPointCloud(c.id)) }
+                                Button("Classify Ground from a Surface…") { commands.present(.classifyPointCloud(c.id)) }
                                 Button("Export…") { commands.present(.exportPointCloud(c.id)) }
                                 Button(c.isUnloaded ? "Reload" : "Unload") { commands.setPointCloudUnloaded(c.id, !c.isUnloaded) }
                                 Button("Zoom to") { viewState.selection = .pointCloud(c.id); commands.zoomExtents() }

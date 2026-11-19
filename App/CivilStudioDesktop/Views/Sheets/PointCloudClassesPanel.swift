@@ -12,12 +12,14 @@ import CivilCore
 
 final class PointCloudClassesPanelController {
     private var panel: NSPanel?
+    /// The drawing's own window (see `FloatingPanelController.register`).
+    weak var hostWindow: NSWindow?
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
     func show(document: ProjectDocument) {
         if let p = panel, p.isVisible { p.orderFront(nil); return }
-        let parent = NSApp.mainWindow ?? NSApp.keyWindow ?? NSApp.windows.filter { $0.isVisible && $0.contentView != nil && !($0 is NSPanel) }.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height })
+        let parent = hostWindow ?? NSApp.mainWindow ?? NSApp.keyWindow ?? NSApp.windows.filter { $0.isVisible && $0.contentView != nil && !($0 is NSPanel) }.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height })
         let p = panel ?? {
             let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 350, height: 640), styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
             p.title = "Point Cloud Classes"
@@ -252,7 +254,7 @@ struct PointCloudClassesView: View {
         document.engine.inputText = keyword
         document.engine.submit()
         // Hand the keyboard back to the drawing so Delete, Return and Escape reach it.
-        NSApp.windows.first { $0.isVisible && !($0 is NSPanel) && $0.contentView != nil }?.makeKey()
+        FloatingPanelController.focusDrawing()
     }
 
     private var selection: some View {

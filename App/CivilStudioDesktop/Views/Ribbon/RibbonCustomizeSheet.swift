@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// draft: Apply shows them on the ribbon, Done applies and closes, Cancel
 /// drops what was not applied.
 struct RibbonCustomizeSheet: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var draft = RibbonStore.shared.config
     @State private var tabID: String?
     @State private var panelID: String?

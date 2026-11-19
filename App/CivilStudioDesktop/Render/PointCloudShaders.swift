@@ -34,6 +34,7 @@ struct CloudUniforms {
     int      cropZEnabled;
     int      regionCount;   // manual classification regions in the table (0 = none)
     int      volumeOpCount; // volume operations (volume crops, volume regions, selection tint)
+    float3x3 toDrawing3;    // file-space offset (scaled) → drawing-space offset (a tilted cloud mixes plan and elevation)
 };
 
 // A volume operation: pieces [pieceStart, pieceStart + pieceCount); inside when the last
@@ -113,8 +114,9 @@ vertex PointOut pointVertex(PointIn in [[stage_in]],
     PointOut out;
     int3 d = in.position - n.originInt;                 // exact integer offset within the node
     float3 local = float3(d) * u.fileScale;             // file units, small numbers
-    float2 cropUV = (n.originDrawing + u.toDrawing2D * local.xy) / u.cropSize;
-    float zDrawing = n.originZ + local.z * u.unitScale;
+    float3 inDrawing = u.toDrawing3 * local;            // the point's offset from its node's origin, in the drawing
+    float2 cropUV = (n.originDrawing + inDrawing.xy) / u.cropSize;
+    float zDrawing = n.originZ + inDrawing.z;
     // Manual classification regions override the file's class.
     uint cls = in.cls;
     if (u.regionCount > 0 && all(cropUV >= 0.0) && all(cropUV < 1.0)) {
@@ -142,7 +144,7 @@ vertex PointOut pointVertex(PointIn in [[stage_in]],
                 if (inPiece) inside = (pc.subtract == 0);
             }
             if (op.kind == 0) { if (inside == (op.inverted != 0)) volumeHidden = true; }
-            else if (op.kind == 1) { if (inside && (op.fromClass < 0 || op.fromClass == int(in.cls))) cls = uint(op.toClass); }
+            else if (op.kind == 1) { if (inside && (op.fromClass < 0 || op.fromClass == int(cls))) cls = uint(op.toClass); }
             else if (inside) highlighted = true;
         }
     }
@@ -164,7 +166,7 @@ vertex PointOut pointVertex(PointIn in [[stage_in]],
             break;
         }
         case 2: {
-            float z = n.originZ + local.z * u.unitScale;
+            float z = zDrawing;
             float t = (z - u.elevationRange.x) / max(u.elevationRange.y - u.elevationRange.x, 1e-6);
             color = float4(rampColor(t), 1.0);
             break;

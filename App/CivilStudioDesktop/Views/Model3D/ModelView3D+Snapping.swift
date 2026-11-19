@@ -303,6 +303,39 @@ extension ModelSCNView {
             }
         } else if let w = chain.first, let p = view(w) { dot(p) }
 
+        // The crop box being edited: its twelve edges and its grips (a side each way, top, bottom, move, turn).
+        if let (_, crop, box) = doc.commands.editedCropBox {
+            let orange = NSColor.systemOrange
+            let c = box.corners
+            let low = c.map { Point3D(x: $0.x, y: $0.y, z: box.bottom) }, high = c.map { Point3D(x: $0.x, y: $0.y, z: box.top) }
+            ctx.setLineDash(phase: 0, lengths: crop.inverted ? [7, 4] : [])
+            ctx.setStrokeColor(orange.cgColor); ctx.setLineWidth(1.5)
+            for i in 0..<4 {
+                for (a, b) in [(low[i], low[(i + 1) % 4]), (high[i], high[(i + 1) % 4]), (low[i], high[i])] {
+                    if let (p, q) = leg(a, b) { ctx.move(to: p); ctx.addLine(to: q); ctx.strokePath() }
+                }
+            }
+            ctx.setLineDash(phase: 0, lengths: [])
+            let arm = cropTurnArm(box)
+            if let (p, q) = leg(box.position(of: .side(0)), box.position(of: .rotate, arm: arm)) { ctx.setLineWidth(1); ctx.move(to: p); ctx.addLine(to: q); ctx.strokePath() }
+            for h in Self.cropHandles {
+                guard let v = view(box.position(of: h, arm: arm)), inView(v) else { continue }
+                let r = CGRect(x: v.x - 5, y: v.y - 5, width: 10, height: 10)
+                ctx.setFillColor((cropGrip == h ? NSColor.systemRed : (h == .move || h == .rotate ? NSColor.white : orange)).cgColor)
+                ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.7).cgColor); ctx.setLineWidth(1)
+                if h == .rotate { ctx.fillEllipse(in: r); ctx.strokeEllipse(in: r) } else { ctx.fill(r); ctx.stroke(r) }
+            }
+            if cropGrip != nil, let v = view(Point3D(x: box.center.x, y: box.center.y, z: box.top)) {
+                pill(String(format: "%.2f × %.2f × %.2f %@   %.1f°", box.length, box.width, box.height, unit, box.rotation * 180 / .pi), at: CGPoint(x: v.x, y: v.y + 22), color: yellow)
+            }
+        }
+
+        // Register by Points: each cloud point picked, numbered, with a line to where it is to go.
+        for (i, pair) in doc.viewState.registrationPairs.enumerated() {
+            if let to = pair.to, let (p, q) = leg(pair.from, to) { stroke(p, q, dashed: true); dot(q) }
+            if let p = view(pair.from), inView(p) { dot(p); pill("\(i + 1)", at: CGPoint(x: p.x + 12, y: p.y + 12), color: yellow) }
+        }
+
         // The rubber band from the last point given, with the distance so far.
         if wantsPoint, let base = promptBase, let s = hoverSnap, let (p, q) = leg(base, s.world) {
             stroke(p, q, dashed: true)
@@ -347,6 +380,108 @@ extension ModelSCNView {
                 ctx.strokePath()
             }
         }
+    }
+}
+
+// MARK: Crop box grips
+
+extension ModelSCNView {
+    /// The crop box's grips in the 3D view: one on each side, on its top and its bottom, its middle, and the turn grip.
+    static let cropHandles: [CropBox.Handle] = [.side(0), .side(1), .side(2), .side(3), .top, .bottom, .move, .rotate]
+
+    /// How far off its side the turn grip stands: a share of the box, so it is clear of it at any zoom.
+    func cropTurnArm(_ box: CropBox) -> Double { max(box.length, box.width) * 0.12 }
+
+    /// What of the crop box and its draft the clouds are drawn with.
+    static func cropBoxState(_ vs: ViewState) -> Int {
+        var h = Hasher()
+        h.combine(vs.activeCropBox?.cloud); h.combine(vs.activeCropBox?.crop); h.combine(vs.cropBoxDraft)
+        return h.finalize()
+    }
+
+    /// The clouds redrawn with the box as it is under the cursor, without building the scene again.
+    func refreshCropBoxIfNeeded() {
+        guard let doc = document else { return }
+        let state = Self.cropBoxState(doc.viewState)
+        guard state != cropBoxHash else { return }
+        cropBoxHash = state
+        let project = doc.project
+        cloudLock.lock()
+        for i in cloudSpecs.indices { if let c = project.pointCloud(id: cloudSpecs[i].cloud.id) { cloudSpecs[i].cloud = doc.commands.shown(project.displayed(c)) } }
+        cloudLock.unlock()
+        needsDisplay = true
+        regionOverlay.needsDisplay = true
+    }
+
+    func cropHandle(at p: CGPoint) -> CropBox.Handle? {
+        guard let doc = document, let (_, _, box) = doc.commands.editedCropBox else { return nil }
+        let ex = doc.viewState.exaggeration3D, proj = projector, arm = cropTurnArm(box)
+        var best: (CropBox.Handle, Double, Double)?
+        for h in Self.cropHandles {
+            guard let q = proj.project(vec(map(box.position(of: h, arm: arm), exaggeration: ex))) else { continue }
+            let d = hypot(q.x - Double(p.x), q.y - Double(p.y))
+            // Of two grips under the cursor, the one nearer the eye.
+            if d <= 8, best == nil || q.depth < best!.2 { best = (h, d, q.depth) }
+        }
+        return best?.0
+    }
+
+    /// The line of sight through a view point, in the drawing's coordinates (the scene's heights are exaggerated).
+    private func drawingRay(at p: CGPoint) -> (origin: Point3D, direction: Vector3D) {
+        let r = ray(at: p)
+        let a = unmap(r.origin), b = unmap(r.point(at: 1))
+        return (a, (b - a).normalized)
+    }
+
+    /// A grip of the crop box dragged to a place in the view. A side, the top or the bottom slides along its
+    /// own direction to where that line comes closest to the line of sight; the middle and the turn grip
+    /// follow the cursor over the level plane through the box's middle.
+    func dragCropBox(_ h: CropBox.Handle, at p: CGPoint) {
+        guard let doc = document, let a = doc.viewState.activeCropBox, let c = doc.project.pointCloud(id: a.cloud), let stored = c.crops.first(where: { $0.id == a.crop })?.box else { return }
+        let sight = drawingRay(at: p)
+        let o = sight.origin, d = sight.direction
+        var target: Point3D?
+        switch h {
+        case .move, .rotate:
+            guard abs(d.dz) > 1e-9 else { return }
+            let t = (stored.center.z - o.z) / d.dz
+            guard t > 0 else { return }
+            target = o + d * t
+        case .side, .top, .bottom:
+            let start = stored.position(of: h)
+            let n: Vector3D
+            switch h {
+            case .side(let i):
+                let ax = stored.axisX, ay = stored.axisY
+                n = [Vector3D(dx: ax.dx, dy: ax.dy, dz: 0), Vector3D(dx: ay.dx, dy: ay.dy, dz: 0), Vector3D(dx: -ax.dx, dy: -ax.dy, dz: 0), Vector3D(dx: -ay.dx, dy: -ay.dy, dz: 0)][((i % 4) + 4) % 4]
+            default: n = Vector3D(dx: 0, dy: 0, dz: 1)
+            }
+            // The point of the line start + n·s nearest the line of sight o + d·t.
+            let w = start - o
+            let nd = n.dot(d), denom = 1 - nd * nd
+            guard denom > 1e-6 else { return }   // looking straight along the way it slides: no telling how far
+            let s = (w.dot(d) * nd - w.dot(n)) / denom
+            target = start + n * s
+        case .corner:
+            return
+        }
+        guard let to = target else { return }
+        let reach = max(stored.length, stored.width, stored.height)
+        doc.viewState.cropBoxDraft = stored.dragging(h, to: to, minimum: reach * 1e-3)
+        refreshCropBoxIfNeeded()
+        regionOverlay.needsDisplay = true
+    }
+
+    /// The same as a drag with the mouse, for the headless script: a grip taken `dx`, `dy` view points from
+    /// where it shows, and let go. Says where it was and what the box is after.
+    func scriptedCropDrag(_ h: CropBox.Handle, dx: CGFloat, dy: CGFloat) -> String {
+        guard let doc = document, let (_, _, box) = doc.commands.editedCropBox, let v = viewPoint(of: vec(map(box.position(of: h, arm: cropTurnArm(box)), exaggeration: doc.viewState.exaggeration3D))) else { return "no crop box in view" }
+        let found = cropHandle(at: v)
+        dragCropBox(h, at: CGPoint(x: v.x + dx, y: v.y + dy))
+        if let b = doc.viewState.cropBoxDraft { doc.commands.commitCropBox(b) }
+        guard let now = doc.commands.editedCropBox?.box else { return "no crop box" }
+        return String(format: "grip at %.0f,%.0f (%@ under the cursor) → box %.3f × %.3f × %.3f, middle %.3f,%.3f,%.3f, bottom %.3f, top %.3f, turn %.2f°", v.x, v.y, found == h ? "that grip" : "another",
+                      now.length, now.width, now.height, now.center.x, now.center.y, now.center.z, now.bottom, now.top, now.rotation * 180 / .pi)
     }
 }
 

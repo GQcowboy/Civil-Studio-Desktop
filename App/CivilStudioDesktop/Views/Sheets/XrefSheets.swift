@@ -78,7 +78,7 @@ struct XrefManagerSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
     @ObservedObject var cache: XrefCache
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var selected: UUID?
 
     init(document: ProjectDocument, commands: AppCommands) {

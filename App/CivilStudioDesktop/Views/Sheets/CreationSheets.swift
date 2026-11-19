@@ -7,8 +7,11 @@ struct SheetFrame<Content: View>: View {
     let primary: String
     let canSubmit: Bool
     let onSubmit: () -> Void
+    /// Set by a dialog that edits a copy: asked at the primary button whether the drawing changed meanwhile.
+    var stale: StaleCheck? = nil
     @ViewBuilder let content: Content
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
+    @State private var conflict = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -17,11 +20,12 @@ struct SheetFrame<Content: View>: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(primary) { onSubmit(); dismiss() }.keyboardShortcut(.defaultAction).disabled(!canSubmit)
+                Button(primary) { if stale?.changed() == true { conflict = true } else { onSubmit(); dismiss() } }.keyboardShortcut(.defaultAction).disabled(!canSubmit)
             }
         }
         .padding(20)
         .frame(minWidth: 420)
+        .changedUnderneath($conflict, what: stale?.what ?? "This", overwrite: { onSubmit(); dismiss() }, reload: { stale?.reload() })
     }
 }
 
@@ -176,7 +180,7 @@ struct VolumesSheet: View {
     @State private var result: VolumeResult?
     /// The surfaces the result on screen was computed from (the pickers may have moved on since).
     @State private var computed: (base: TinSurface, comparison: TinSurface)?
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     private var report: ReportDocument? {
         guard let r = result, let c = computed else { return nil }
@@ -289,7 +293,7 @@ struct ImportPointsSheet: View {
 struct EventViewerSheet: View {
     @ObservedObject var viewState: ViewState
     @ObservedObject var commands: AppCommands
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -310,7 +314,7 @@ struct SurfacePropertiesSheet: View {
     let surfaceID: UUID
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -348,7 +352,7 @@ struct AlignmentPropertiesSheet: View {
     let alignmentID: UUID
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

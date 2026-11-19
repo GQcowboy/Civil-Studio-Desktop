@@ -383,6 +383,41 @@ the pure yellow/cyan are darkened, as AutoCAD does. The choice is remembered
 in user defaults and applied again when the app launches; the theme a
 headless capture forces with `CIVILSTUDIO_SNAPSHOT_THEME` is never saved.
 
+## Dialogs are windows
+
+Every dialog (Hardscape, Layer Properties, the catalogs, Plan Sheets, the reports, all sixty of them) opens
+as a window of its own over the drawing, not as a sheet fixed to the top of it. It is dragged by its title
+bar, the drawing behind it is not dimmed and stays in use, and several can be open at once: the Hardscape
+dialog and a report side by side, or Layer Properties left up while drawing.
+
+- **Keyboard.** A dialog takes the keyboard when it opens or is clicked: Return is its default button,
+  Escape its Cancel (or closes a dialog that has none). A click in the drawing hands the keyboard back, so
+  typing goes to the command line again with the dialog still up.
+- **The same dialog twice.** Opening a dialog that is already open brings it forward with what was typed
+  in it kept. Two of a kind on different objects (the properties of two surfaces) are two windows.
+- **Where it goes.** The middle of the drawing's window the first time, stepped off any dialog already
+  there, then wherever it was last left (for the session). It follows the drawing's window when that
+  moves, and its top left corner stays put when the dialog grows or shrinks.
+- **A drawing changed underneath.** Five dialogs edit a copy and write the whole of it back (Hardscape,
+  the Formwork and Trench templates, Block Attribute Manager, Set Location). With the drawing in use
+  behind them that copy can go stale, so on Save they compare what they loaded with what the drawing now
+  holds and, when it differs, ask: **Overwrite**, **Reload** or Cancel. The others write each change as it
+  is made and always show the drawing as it is.
+- With several drawings open a dialog belongs to the window it was opened from, as do the floating point
+  cloud panels (they used to attach to whichever window was in front).
+
+`DialogPanelController` (`Views/Sheets/DialogPanels.swift`) replaces the one `.sheet(item:)`; the dialogs
+themselves are unchanged apart from `@Environment(\.closeDialog)` in place of SwiftUI's dismiss, which
+does nothing in a hosted panel. A dialog's window is as narrow as its layout allows and as tall as it then
+wants to be, which is what a sheet was (`DialogSizer`). Headless: `CIVILSTUDIO_SNAPSHOT_SHEET=name` still
+captures one dialog alone; `CIVILSTUDIO_SNAPSHOT_DIALOGS=a,b` and the script lines `@dialog name`,
+`@closedialog kind`, `@key kind,return|escape`, `@press kind,Title` (a button of a question) and
+`@dialogs` drive dialogs over a live drawing. Checked that way: two dialogs open while a line is drawn
+from the command line and a hardscape picked in the plan; the Hardscape dialog asked Overwrite / Reload
+after its hardscape was changed underneath, and Reload showed the change; every dialog name opens at the
+size it had as a sheet. Not checkable headless, where no window has the keyboard: that a click in the
+drawing takes the keyboard back, and whether the app's menus stay enabled while a dialog has it.
+
 ## Installer
 
 `scripts/build-installer.sh` builds a Release copy, signs it (ad-hoc unless
@@ -769,10 +804,200 @@ its axis as a superline, reporting the diameter. **Points from Cloud**
 (`POINTCLOUDCREATEPOINT`) makes COGO points at picked cloud points with the
 cloud's elevation. Extracted superlines land in a "Point Cloud Features"
 site. **Export** (`POINTCLOUDEXPORT`) writes a cloud, inside its crops, to
-LAS, COPC or PNEZD text; **Classify Ground** (`POINTCLOUDCLASSIFYGROUND`)
-marks points within a tolerance of a ground surface as class 2 (keeping
-other classes) in a new COPC file the cloud is switched to, so a cloud
-without classification can be coloured and surfaced by class afterwards.
+LAS, COPC or PNEZD text; **Classify Ground from a Surface**
+(`POINTCLOUDCLASSIFYGROUND`) marks points within a tolerance of a ground
+surface as class 2 in a new COPC file the cloud is switched to. It only
+judges points over the surface: beyond the surface's edge every point keeps
+its class. (It used to strike the file's ground off everywhere the surface
+did not reach, so a surface over part of a site left ground "only in a small
+area".)
+
+**Auto Classify** (Point Cloud ▸ Ground ▸ Auto Classify, the button at the
+top of the Classify panel, the cloud's Toolspace menu, `POINTCLOUDAUTOCLASSIFY`;
+`-POINTCLOUDAUTOCLASSIFY` runs it with no dialog) classifies the whole cloud
+with nothing set up first: no surface, no regions. It reads the file twice
+(`CloudAutoClassifier`, in drawing space, so a cloud in metres in a foot
+drawing is measured as it stands):
+
+1. Every point is binned into a grid, about three point spacings to a cell
+   (a third of a metre to two metres), keeping each cell's three lowest
+   points, its highest and its count.
+2. **Ground** is the progressive morphological filter on the lowest point per
+   cell, after single low strays are set aside. Then the ground grows outward
+   from what the filter kept into every cell that can be walked onto without
+   a step (the filter is hard on banks and crests; a wall or a car is a
+   step), and the ground at each cell's centre is fitted through the lowest
+   points round it where they actually are (the lowest point of a cell on a
+   slope is at its downhill edge).
+3. **Buildings** are cells well above the ground whose points lie in a thin
+   layer (a roof is a surface, a tree is a volume) and whose tops fit a plane
+   with their neighbours', joined into patches of at least 10 m². What stands
+   under a roof patch, and in the ring of cells round it, is building too.
+4. Each point then gets its class by its height above the ground: **Ground**
+   (2) within 0.15 m; **Low noise** (7) more than half a metre below;
+   **Building** (6) under a roof; **High noise** (18) for lone points far
+   above; else **Low / Medium / High vegetation** (3 / 4 / 5) up to 0.5 m,
+   2 m and beyond.
+
+Classes ticked in the dialog, and the drawing's own classes (64 and up), are
+left as they are. Classification regions drawn by hand are applied on top of
+the result and become part of the file. The result is a new
+`<name>-classified.copc.laz` beside the cloud's file; the cloud is switched to
+it and coloured by classification as one step to undo, and the command line
+reports the count per class and how much of the cloud has ground under it.
+The heights and sizes are in the dialog under *Heights and sizes*.
+
+It works by rules, not by a trained model. Ground and tall vegetation are
+dependable. Buildings are found by their roofs, so a roof under trees, walls
+standing alone, vehicles, wires and water come out as vegetation of their
+height, and anything larger across than the limit (30 m by default) stays on
+the ground. On a synthetic 2.1 million point site (rolling ground, 39 trees,
+six buildings two of them gabled, 45 stray points) it classed 99 % of the
+roof points Building, all the ground Ground and every high stray High noise,
+in 14 s (`docs/scripts/pointcloud-auto-classify-demo.txt`,
+`docs/screenshots/pointcloud-auto-classify.png`, `-dialog.png`).
+`civilstudio pointcloud-classify <file>` does the same on a file by itself
+and prints the counts. `CloudAutoClassifierTests` (9): terrain with trees, a
+pitched roof and strays; the same in feet; a metre cloud placed in a foot
+drawing; a 1 in 3 bank; kept classes; hand regions on top.
+
+### Registration: moving a cloud into place
+
+A cloud's place in the drawing is its plan placement (insertion point, scale,
+rotation) and, once it has been registered, an **attitude**: a rotation in
+space and a shift, applied in drawing units (`PointCloud.attitude`, a
+`Transform3D`; none for a cloud that was never registered, so old drawings and
+MOVE / ROTATE / SCALE are as they were). Everything that asks where a point
+is goes through it: drawing in plan and 3D (the renderer takes one 3 × 3),
+picking, snapping, sections and quick profiles, crops, Auto Classify, Export.
+A cloud that is moved, by registration or by MOVE and ROTATE, takes its crops
+and classification regions with it (they used to stay behind). **Export** has
+*As it stands in the drawing*, which writes the points where the drawing has
+them (unit, placement and registration applied), on by default for a
+registered cloud. Create Surface reads the file's own columns of points, so
+for a cloud that registration has leaned it asks for that export first.
+
+**Register by Points** (Point Cloud ▸ Register, the Point Cloud menu,
+`POINTCLOUDREGISTER`, `PCREGISTER`): pick a point of the cloud, then where it
+should be, pair after pair, and Return. The cloud point is any point of the
+cloud, picked in the plan view (its elevation is the cloud's there) or the 3D
+view; the target is any point of the model, with object snaps. A target
+picked in the 3D view carries its elevation; one picked in plan or typed asks
+for it (Return: no vertical change from that pair).
+
+- **One pair** shifts the cloud.
+- **Two pairs** shift it, turn it about the vertical and raise or lower it.
+  Two points cannot fix a lean (the cloud could still roll about the line
+  between them), so it stays as level as it was.
+- **Three or more**, not in a line, also lean it: the full rigid fit in space
+  by least squares (Horn's method, `RigidFit`). *Level* in the prompt keeps it
+  to a shift, a turn and a rise whatever the number of pairs.
+
+Each pair is drawn in both views, numbered, with a line from the cloud point
+to its target; the command line gives each pair's miss and the RMS before the
+cloud moves, and what the move was after (so far east, north and up, turned
+and leaned by how much). *Undo* takes back the last pair; the whole
+registration is one step to undo.
+
+**Cloud to Cloud** (Point Cloud ▸ Register, `POINTCLOUDFIT`, `PCFIT`, the
+cloud's Toolspace menu) fits one cloud to another it overlaps with no points
+picked: iterative closest point, each sampled point of the moving cloud
+matched to the plane of the other cloud's points near it (`CloudICP`), the
+worst fifth of the matches left out each round, the reach shrinking as the
+clouds close. The dialog asks which cloud moves, which it is fitted to, how
+far apart they are now, and *Keep level*; **Fit** shows the gap before and
+after (RMS), how many points matched and the move it found, and **Apply**
+makes it (one undo step; it refuses if the cloud has been moved since the
+fit). The clouds have to be roughly together first, by Register by Points or
+MOVE: it says so when too few points match. Only the points each cloud shows
+are used, so with both showing ground only it fits ground to ground.
+
+Checked on two samplings of one 100 × 70 m site (350,000 points each): one
+knocked 0.6 m off, turned 0.5° and leaned 0.3° came back to 0.600 m, 0.5005°
+and 0.3000° in 16 rounds, 9 s. `RegistrationTests` (7): three exact pairs and
+many noisy ones recover a known move; one pair and two; keep level, and pairs
+in a line; the eigen solver behind the fit; cloud to cloud closes a known
+gap, with and without leaning, and is refused when the clouds are apart.
+`CloudPlacementTests` (3): a registered cloud to the drawing and back, and
+crops and regions going with their cloud.
+`docs/scripts/pointcloud-register-demo.txt`,
+`docs/screenshots/pointcloud-register-points.png`,
+`pointcloud-cloud-to-cloud-dialog.png`.
+
+### Crop box
+
+**Crop Box** (Point Cloud ▸ Crop, `POINTCLOUDCROPBOX`, `CROPBOX`) puts a box
+round the cloud, or round a window dragged in plan, and shows its grips in
+the plan view and the 3D view at once. Only what is inside the box draws, and
+only that is exported, surfaced, sectioned, classified or fitted.
+
+- **Plan view**: a grip on each side and each corner resizes it with the
+  opposite side or corner held; the grip in the middle moves it; the round
+  grip off one side turns it about its middle.
+- **3D view**: the same, plus a grip on the top and one on the bottom, each
+  dragged along the direction it faces. The cloud redraws while a grip is
+  dragged; letting go is one step to undo.
+
+The box stands upright (it turns about the vertical, it does not lean). It
+is one of the cloud's crops, so it works with the polygon crops and with
+*Uncrop*. While its grips show, the cloud's Properties has the box's
+length, width, height, middle and turn to type over, with *Invert*, *Fit*,
+*Delete* and *Done*. `CROPBOX` again while the grips show offers *Fit* (back to the whole cloud),
+*Invert* (what is inside is what goes), *Delete* and *eXit*; Escape puts the
+grips away and leaves the box. `CropBoxTests` (4): what a turned box holds,
+each grip's arithmetic, and a box following its cloud and surviving a save. Headless: `@cropgrip plan,grip,x,y`,
+`@cropgrip 3d,grip,dx,dy`, `@cropcount`
+(`docs/scripts/pointcloud-crop-box-demo.txt`,
+`docs/screenshots/pointcloud-crop-box.png`).
+
+### Drape to Cloud: linework at the cloud's elevations
+
+**Drape to Cloud** (Point Cloud ▸ Extract, the Point Cloud menu,
+`POINTCLOUDDRAPE`, `PCDRAPE`) gives lines, arcs, polylines and superlines
+their elevations from a cloud. Each keeps its place in plan and gets a vertex
+at its own vertices and at a spacing between them, each at the elevation read
+from the cloud's points within the search distance of it:
+
+| Read the cloud by | The elevation is | For |
+| --- | --- | --- |
+| **Ground class** | the middle of the points classed Ground | ground under trees, cars and buildings (after Auto Classify) |
+| **Lowest** | the low edge of the points (the 5th in 100 from the bottom, so one stray does not decide it) | ground under grass and brush, a flow line |
+| **Median** | the middle of all the points | a clean hard surface |
+| **Highest** | the high edge of the points | the top of a curb, a wall, a roof edge |
+
+Where there are no points to read (no ground under a building, a gap in the
+scan) the line runs straight between the nearest places that have them, and
+the command line says how many vertices that was and how long the longest
+such stretch is. A weed tolerance drops the vertices the line passes within
+that of anyway, keeping the line's own.
+
+A line, arc or polyline has one elevation, so it is draped as a new
+**superline** in the "Point Cloud Features" site (the original stays, or is
+erased, as ticked); a superline is updated where it is, or copied. The points
+are read from the whole file, not from what happens to be loaded for the
+screen, and only those the cloud shows, so crops and the class filter count.
+A registered (leaned) cloud is read where it stands.
+
+The dialog is a window beside the drawing that works on whatever is selected:
+select a line, press **Drape**, select the next. Its search distance starts
+at 0.5 ft (0.15 m), or one and a half point spacings for a sparser cloud.
+`-POINTCLOUDDRAPE` asks the same four things on the command line. On the
+synthetic site a polyline across a 32 m building came out on the ground
+either side and straight underneath by Ground class (14 vertices with no
+ground near, longest stretch 30 m) and 10.5 m up on the roof by Highest
+(`docs/scripts/pointcloud-drape-demo.txt`,
+`docs/screenshots/pointcloud-drape.png`, `pointcloud-drape-dialog.png`).
+`CloudDrapeTests` (2): each rule on rolling ground with brush and a building;
+bends, a closed line, weeding within its tolerance, a line half off the
+cloud, one nowhere near it.
+
+Two faults this turned up are fixed. The number fields of the Properties
+palette wrote the number they *showed* back into the drawing whenever the
+value changed underneath them, or a field was clicked through: a superline
+whose vertices were replaced had them rounded to the two or three decimals on
+show, as an extra undo step. A field now changes a value only when something
+is typed in it. And undoing the making of a superline while it was selected
+crashed the palette.
 
 **Filtering by class** (Civil 3D filters a cloud by classification): the
 Point Cloud ▸ Display panel's **Show All / Ground Only / Non-ground** buttons,
@@ -807,6 +1032,12 @@ file is never rewritten; later regions win where they overlap, and the
 properties panel lists them with their class, an enable toggle and delete.
 Export and Classify Ground bake the regions into the new file (Classify
 Ground then clears them, since the file now carries the classes).
+Regions apply in the order they were made, each to the class the one before
+left: "only points that are now Unclassified" looks at the class a point has
+at that moment, not at what the file said, so a second region no longer
+undoes the first. On screen up to 32 regions are evaluated in that same order
+(as volumes in the Metal pass); beyond that polygon regions go through the
+index mask, where a texel holds only the last region over it.
 
 **Selecting pieces of a cloud** (`POINTCLOUDSELECT` / `PCSELECT`, Point
 Cloud ▸ Select Points, the right-click Select Points…; ReCap's window and
@@ -2155,9 +2386,15 @@ first (one entry per line, blank line = Return, `@pick x,y` picks an object,
 `@zoom` zooms to the drawing's extents with nothing selected; `@wheel n` rolls the mouse wheel n notches and `@wheel px,precise` swipes a trackpad;
 `@wheel3d` does the same in the 3D model view (`@wheel3d n,fx,fy` or `@wheel3d n,point` dollies about that spot or object and logs what it anchored on, as in `docs/scripts/zoom3d-demo.txt` and `zoom3d-cloud-demo.txt`); `@orbit3d spot,dx,dy[,hold]` and `@pan3d spot,dx,dy` drag the 3D view from a spot (`fx,fy` or an object: `pipe`, `structure`, `surface`, `point`, `entity`, `alignment`, `superline`, `cloud`, and the places snaps land, `rim`, `rim2`, `rim3`, `sump`, `invert`, `top`, `vertex`) and log what was held and where it sat on screen before and after, `@hover3d spot` logs the object snap a click there would take (more spots on the first hardscape: `hstop`, `hsgrade`, `hssub`, `hsmid`, `hsside`, `hsnear`, `curbtop`, `curbnear`, `boxcorner` on a structure, `snap:words` for the first place on the snap list with those words in its name, and `circle:words` for a spot on a round part's circle so named), `@osnap3d NEA|END|…|off` sets a one-shot object snap for what follows, `@projection3d orthographic|perspective` switches the projection, `@check3d [spot]` logs where the view's own arithmetic and SceneKit put the same point of the model (they must agree), `@cam3d` logs the camera, `@frame3d [selection]` zooms to extents or to the selection, and `@bench3d` times the snap and zoom lookups (`docs/scripts/nav3d-demo.txt`); `@surface name` creates a surface from the
 selection; `@cs CODE` ties the drawing to a catalog coordinate system (e.g. `CO83-C`), `@location lat,lon[,rotation]` anchors a local coordinate system at the drawing centre
-(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`, `exportPointCloud`, `classifyPointCloud`; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud, `CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=tolerance` then classifies the cloud's ground against it, and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment; `@hardscape [n][,finish][,subgrade]` builds a hardscape on the first closed superline without one (section n of the list, the surfaces named), `@select hardscape` selects the first and `@deselect` clears the selection; sheets `hardscape`, `hardscapeReport`, `formwork`; `@stakeout interval,offset[,vertical[,NSEW]]` stakes the selection (the letters are the structure offset directions) and `@trench [interval]` saves the stock trench template on the first network and builds its surfaces; `@click3d fx,fy[,shift]` clicks the 3D view at a fraction of its size and `@click3d pipe|structure|surface|point|entity|alignment|superline[,shift]` clicks where that object projects, logging what was picked; `@pcselect x1,y1,x2,y2[,remove]` adds a plan window to the point cloud selection (`CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClasses` opens the floating classes panel, which the capture draws over the window) and `@pcselect3d fx1,fy1,fx2,fy2[,remove]` a window of the 3D view, logging the loaded points inside); `@bench [frames]` times redraws of the plan view pass by pass and `@benchmove [moves]` times mouse moves across it (see Drawing speed with many points); `@wait` lets the UI render before the
+(`CIVILSTUDIO_SNAPSHOT_MAP` names the tile source, `CIVILSTUDIO_SNAPSHOT_DELAY` adds seconds for tiles to load; `CIVILSTUDIO_SNAPSHOT_XREF=path[,overlay][,x,y]` attaches a reference before the script runs and `@select xref` selects it; `CIVILSTUDIO_SNAPSHOT_PDF=path,page,ax,ay,bx,by,wx1,wy1,wx2,wy2` places a PDF sheet by two points and `@select pdf` selects it; `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=file.copc.laz[,x,y]` attaches a point cloud (a plain LAS/LAZ is indexed first) and `@select pointcloud` selects it; sheets `pointCloudManager`, `pointCloudStyle`, `attachPointCloud`, `createSurfaceFromPointCloud`, `exportPointCloud`, `classifyPointCloud`, `autoClassifyPointCloud`, and `@autoclassify` runs Auto Classify on the first cloud there and then; `CIVILSTUDIO_SNAPSHOT_PCSURFACE=spacing[,ground|classified|lowest|nearest]` builds a surface from the first cloud, `CIVILSTUDIO_SNAPSHOT_PCCLASSIFY=tolerance` then classifies the cloud's ground against it, and `@samplelines interval,left,right[,station]` adds a sample line group to the first alignment; `@hardscape [n][,finish][,subgrade]` builds a hardscape on the first closed superline without one (section n of the list, the surfaces named), `@select hardscape` selects the first and `@deselect` clears the selection; sheets `hardscape`, `hardscapeReport`, `formwork`; `@stakeout interval,offset[,vertical[,NSEW]]` stakes the selection (the letters are the structure offset directions) and `@trench [interval]` saves the stock trench template on the first network and builds its surfaces; `@click3d fx,fy[,shift]` clicks the 3D view at a fraction of its size and `@click3d pipe|structure|surface|point|entity|alignment|superline[,shift]` clicks where that object projects, logging what was picked; `@pcselect x1,y1,x2,y2[,remove]` adds a plan window to the point cloud selection (`CIVILSTUDIO_SNAPSHOT_PANEL=pointCloudClasses` opens the floating classes panel, which the capture draws over the window) and `@pcselect3d fx1,fy1,fx2,fy2[,remove]` a window of the 3D view, logging the loaded points inside); `@bench [frames]` times redraws of the plan view pass by pass and `@benchmove [moves]` times mouse moves across it (see Drawing speed with many points); `@wait` lets the UI render before the
 next line, `@field <shown> <typed>` types into the properties-panel field showing a
-value, `@describe` logs the selected object)
+value, `@describe` logs the selected object;
+for point clouds, `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=path[,x,y]` and `…_POINTCLOUD2` attach clouds before the script,
+`@autoclassify` runs Auto Classify, `@cloudmove dx,dy,dz[,turn°[,lean°]]` moves the first cloud as registration does,
+`@cloudz x,y[,tolerance]` logs the cloud point nearest a position, `@cloudfit distance[,level]` and `@cloudgap` fit the
+first cloud to the second and measure the gap, `@cropgrip plan,grip,x,y` / `@cropgrip 3d,grip,dx,dy` drag a crop box
+grip and `@cropcount` counts the points showing, and `@linez [x,y]` logs the selected superlines' vertex counts,
+elevation ranges and the vertex nearest a position)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so
 drawing and editing commands can be verified without a mouse:
 

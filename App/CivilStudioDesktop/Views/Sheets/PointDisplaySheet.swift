@@ -11,7 +11,7 @@ struct PointDisplaySheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
     @ObservedObject var commands: AppCommands
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     enum Tab: String, CaseIterable { case markers = "Markers", labels = "Labels" }
     @State private var tab = Tab.markers

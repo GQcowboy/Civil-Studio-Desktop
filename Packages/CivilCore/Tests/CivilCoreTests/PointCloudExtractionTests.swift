@@ -85,9 +85,9 @@ final class PointCloudExtractionTests: XCTestCase {
         let ch = PointCloudHierarchy(info: cf.copc!, entries: try cf.hierarchy())
         var classes: [UInt8: Int] = [:]
         for e in ch.entries.values { let b = cf.decode(try cf.records(of: e)); for c in b.classification { classes[c, default: 0] += 1 } }
-        XCTAssertEqual(classes[2], ground)
+        XCTAssertGreaterThanOrEqual(classes[2] ?? 0, ground)                  // those, and the file's ground beyond the surface's edge, which is left as it was
         XCTAssertEqual(classes[5], 6000); XCTAssertEqual(classes[6], 6000)   // existing object classes are kept
-        XCTAssertEqual(classes[1], 60_000 - ground)                            // ground points off the surface become unclassified
+        XCTAssertEqual((classes[2] ?? 0) + (classes[1] ?? 0), 60_000)         // ground over the surface but off it becomes unclassified; nothing else changes
         // PNEZD export of a window.
         let txt = scratch.appendingPathComponent("sub.csv")
         let m = try PointCloudExport.export(file: f, hierarchy: hier, format: .pnezd, to: txt, accept: { p, _ in p.x < 10 && p.y < 10 }, toDrawing: { $0 })

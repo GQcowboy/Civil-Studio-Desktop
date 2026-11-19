@@ -15,6 +15,113 @@ import CivilCore
 enum SnapshotSupport {
     static var armed = false
 
+    /// Opens a dialog by the name the captures know it by.
+    static func openDialog(named name: String?, document: ProjectDocument) {
+        let p = document.project
+        switch name {
+        case "elevationEditor":
+            if case .featureLine(let sid, let lid)? = document.viewState.selection { document.commands.present(.elevationEditor(site: sid, line: lid)) }
+            else if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.commands.present(.elevationEditor(site: s.id, line: fl.id)) }
+        case "superlinesFromObjects": document.commands.present(.superlinesFromObjects)
+        case "customizeRibbon": document.commands.present(.customizeRibbon)
+        case "newSheet": document.commands.present(.newSheet)
+        case "planSheets":
+            // CIVILSTUDIO_SNAPSHOT_SHEETS=views|builder opens the manager on its Views tab or in the title block builder.
+            switch ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SHEETS"] {
+            case "views": document.viewState.sheetsOpenOnViews = true
+            case "builder": document.viewState.sheetsOpenInBuilder = true
+            default: break
+            }
+            document.commands.present(.planSheets)
+        case "pipeRunElevations": if let n = p.pipeNetworks.first, let r = n.runs.first { document.commands.present(.pipeRunElevations(network: n.id, run: r.id)) }
+        case "pipeCatalog": document.commands.present(.pipeCatalog)
+        case "structureCatalog": document.commands.present(.structureCatalog)
+        case "catalogLibraries": document.commands.present(.catalogLibraries)
+        case "takeoff": document.commands.present(.takeoff)
+        case "volumes": document.commands.present(.volumes)
+        case "createSurface": document.commands.present(.createSurface)
+        case "createPointGroup": document.commands.present(.createPointGroup)
+        case "descriptionKeys": document.commands.present(.descriptionKeys)
+        case "setLocation": document.commands.present(.setLocation)
+        case "layerProperties": document.commands.present(.layerProperties)
+        case "draftingSettings": document.commands.present(.draftingSettings)
+        case "insertBlock": document.commands.present(.insertBlock)
+        case "editAttributes": if let e = p.entities.first(where: { $0.geometry.isInsert }) { document.commands.present(.editAttributes(e.id)) }
+        case "blockAttributes": if let b = p.namedBlocks.first { document.commands.present(.blockAttributes(b.id)) }
+        case "xrefManager": document.commands.present(.xrefManager)
+        case "placePdf": if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_PDF"]?.split(separator: ",").first { document.commands.present(.placePdf(URL(fileURLWithPath: String(path)), p.pdfUnderlays.first?.id)) }
+        case "attachXref": if let x = p.xrefs.first, let u = document.xrefs.resolved(x).url { document.commands.present(.attachXref(u, .attach)) }
+        case "pointCloudManager": document.commands.present(.pointCloudManager)
+        case "createSurfaceFromPointCloud": document.commands.present(.createSurfaceFromPointCloud(p.pointClouds.first?.id))
+        case "exportPointCloud": document.commands.present(.exportPointCloud(p.pointClouds.first?.id))
+        case "classifyPointCloud": document.commands.present(.classifyPointCloud(p.pointClouds.first?.id))
+        case "autoClassifyPointCloud": document.commands.present(.autoClassifyPointCloud(p.pointClouds.first?.id))
+        case "fitPointClouds": document.commands.present(.fitPointClouds(p.pointClouds.first?.id))
+        case "drapeToCloud": document.commands.present(.drapeToCloud)
+        case "pointCloudStyle": if let c = p.pointClouds.first { document.commands.present(.pointCloudStyle(c.id)) }
+        case "attachPointCloud": if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_POINTCLOUD"]?.split(separator: ",").first { document.commands.present(.attachPointCloud(URL(fileURLWithPath: String(path)))) }
+        case "stakeout":
+            var refs = document.viewState.selectedRefs
+            if refs.isEmpty, let sel = document.viewState.selection, let r = EntityRef(sel) { refs = [r] }
+            document.commands.present(.stakeout(refs))
+        case "stakeoutReport": document.commands.present(.stakeoutReport)
+        case "hardscape":
+            if let h = p.hardscapes.first { document.commands.present(.hardscape(HardscapeDraft(id: h.id))) }
+            else if let edge = document.commands.superlines().first(where: { $0.line.closed }) { document.commands.present(.hardscape(HardscapeDraft(id: nil, perimeter: edge.ref))) }
+        case "hardscapeReport": document.commands.present(.hardscapeReport(nil))
+        case "hardscapeSurfaces": document.commands.present(.hardscapeSurfaces(nil))
+        case "formwork": document.commands.present(.formwork(nil))
+        case "trenchTemplate": document.commands.present(.trenchTemplate(p.pipeNetworks.first?.id))
+        case "trenchMaterials": document.commands.present(.trenchMaterials(p.pipeNetworks.first?.id))
+        case "exportIFC": document.commands.present(.exportIFC)
+        case "exportPoints": document.commands.present(.exportPoints)
+        // CIVILSTUDIO_SNAPSHOT_POINTDISPLAY=labels opens Point Display on its Labels tab.
+        case "pointDisplay": document.commands.present(.pointDisplay)
+        case "floorFlatness": document.commands.present(.floorFlatness)
+        case "agentConnector": document.commands.present(.agentConnector)
+        case "importPoints":
+            // CIVILSTUDIO_SNAPSHOT_POINTS names the point file; CIVILSTUDIO_SNAPSHOT_POINTFORMAT=custom opens the custom format editor.
+            if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_POINTS"] { document.commands.present(.importPoints(URL(fileURLWithPath: path))) }
+        default: break
+        }
+    }
+
+    /// The first thing in a dialog that can be pressed and is called `title` (a button), by way of the
+    /// accessibility tree, which is how a SwiftUI button is reached from outside.
+    static func press(_ title: String, in window: NSWindow) -> Bool {
+        func walk(_ element: Any, depth: Int) -> Bool {
+            guard depth < 40, let e = element as? NSAccessibilityElementProtocol & NSObjectProtocol else { return false }
+            let object = e as AnyObject
+            let label = (object.accessibilityLabel?() ?? nil) ?? (object.accessibilityTitle?() ?? nil) ?? ""
+            let role = (object.accessibilityRole?() ?? nil)
+            if label == title, role == .button, object.responds(to: #selector(NSAccessibilityButton.accessibilityPerformPress)) {
+                return (object as? NSAccessibilityButton)?.accessibilityPerformPress() ?? (object.accessibilityPerformPress?() ?? false)
+            }
+            for child in (object.accessibilityChildren?() ?? nil) ?? [] { if walk(child, depth: depth + 1) { return true } }
+            return false
+        }
+        guard let content = window.contentView else { return false }
+        // A question (an alert) has real buttons; a SwiftUI dialog's are reached through accessibility,
+        // which is only there when something is using it.
+        func button(_ v: NSView) -> NSButton? {
+            if let b = v as? NSButton, b.title == title { return b }
+            for sub in v.subviews { if let b = button(sub) { return b } }
+            return nil
+        }
+        if let b = button(content) { b.performClick(nil); return true }
+        return walk(content, depth: 0)
+    }
+
+    /// Return or Escape given to a dialog as its window would get it: its default button, or its Cancel.
+    static func key(_ name: String, in window: NSWindow) -> Bool {
+        let escape = name.lowercased().hasPrefix("esc")
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                                           characters: escape ? "\u{1b}" : "\r", charactersIgnoringModifiers: escape ? "\u{1b}" : "\r", isARepeat: false, keyCode: escape ? 53 : 36) else { return false }
+        if window.performKeyEquivalent(with: event) { return true }
+        if escape, let panel = window as? DialogPanel { panel.cancelOperation(nil); return true }
+        return false
+    }
+
     static func armIfRequested(document: ProjectDocument) {
         guard !armed, let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT"], !path.isEmpty else { return }
         // An untitled "Drawing1" restored from autosave can appear next to the
@@ -75,7 +182,8 @@ enum SnapshotSupport {
             }
             // CIVILSTUDIO_SNAPSHOT_POINTCLOUD=path[,x,y] attaches a point cloud before the script runs.
             // A LAS/LAZ that is not COPC is indexed first (to <name>.copc.laz next to it, reused when present).
-            if let spec = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_POINTCLOUD"] {
+            // CIVILSTUDIO_SNAPSHOT_POINTCLOUD2 attaches a second one the same way (for Cloud to Cloud).
+            for spec in ["CIVILSTUDIO_SNAPSHOT_POINTCLOUD", "CIVILSTUDIO_SNAPSHOT_POINTCLOUD2"].compactMap({ ProcessInfo.processInfo.environment[$0] }) {
                 let parts = spec.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
                 if let path = parts.first {
                     let nums = parts.dropFirst().compactMap { Double($0) }
@@ -173,7 +281,7 @@ enum SnapshotSupport {
                         if parts.count >= 2, let plan {
                             plan.scriptedClick(at: Point2D(x: parts[0], y: parts[1]), count: parts.count > 2 ? Int(parts[2]) : 1)
                             let sel = document.viewState.selection.map { "\($0)" } ?? "nothing"
-                            document.engine.log("script: clickplan \(parts[0]),\(parts[1]) selected \(sel.prefix(40)), \(document.viewState.selectedRefs.count) ref(s), sheet \(document.commands.sheet.map { "\($0)".prefix(24) } ?? "none")")
+                            document.engine.log("script: clickplan \(parts[0]),\(parts[1]) selected \(sel.prefix(40)), \(document.viewState.selectedRefs.count) ref(s), sheet \(document.commands.dialogs.front.map { "\($0)".prefix(24) } ?? "none")")
                         } else { document.engine.log("script: @clickplan needs x,y and the plan view") }
                         continue
                     }
@@ -726,6 +834,161 @@ enum SnapshotSupport {
                         }
                         continue
                     }
+                    if line.hasPrefix("@dialog ") || line.hasPrefix("@closedialog ") || line == "@dialogs" || line.hasPrefix("@press ") || line.hasPrefix("@key ") || line == "@focusdrawing" {
+                        // Dialogs are windows over the drawing, several at a time, with the drawing still live:
+                        //   @dialog name            open one (the names CIVILSTUDIO_SNAPSHOT_SHEET takes)
+                        //   @closedialog family     close every dialog of a kind ("hardscape")
+                        //   @press family,Title     press a button of the front dialog of that kind ("hardscape,Save")
+                        //   @key family,return|escape   Return (the default button) or Escape (Cancel) in that dialog
+                        //   @focusdrawing           give the keyboard to the drawing, as a click in it does
+                        //   @dialogs                log which are open, and which window has the keyboard
+                        let dialogs = document.commands.dialogs
+                        if line.hasPrefix("@dialog ") { openDialog(named: String(line.dropFirst(8)).trimmingCharacters(in: .whitespaces), document: document) }
+                        else if line.hasPrefix("@closedialog ") { dialogs.dismiss(family: String(line.dropFirst(13)).trimmingCharacters(in: .whitespaces)) }
+                        else if line == "@focusdrawing" { FloatingPanelController.focusDrawing() }
+                        else if line.hasPrefix("@key ") {
+                            let parts = line.dropFirst(5).split(separator: ",", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                            if parts.count == 2, let panel = dialogs.panel(family: parts[0]) {
+                                document.engine.log("script: key \(parts[1]) in \(parts[0]): \(key(parts[1], in: panel.attachedSheet ?? panel) ? "taken" : "not taken")")
+                            } else { document.engine.log("script: @key needs an open dialog and a key: \(line)") }
+                        }
+                        else if line.hasPrefix("@press ") {
+                            let parts = line.dropFirst(7).split(separator: ",", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                            if parts.count == 2, let panel = dialogs.panel(family: parts[0]) {
+                                // A question the dialog is asking (an alert on it) is pressed first.
+                                let target = panel.attachedSheet ?? panel
+                                document.engine.log("script: press \(parts[1]) in \(parts[0]): \(press(parts[1], in: target) ? "pressed" : "no such button")")
+                            } else { document.engine.log("script: @press needs an open dialog and a button: \(line)") }
+                        }
+                        let key = NSApp.keyWindow
+                        let keyName = key.map { $0 is DialogPanel ? "dialog \"\($0.title)\"" : ($0 is NSPanel ? "panel \"\($0.title)\"" : "the drawing") } ?? "nothing"
+                        document.engine.log("script: dialogs open: \(dialogs.open.map(\.family).joined(separator: ", ").isEmpty ? "none" : dialogs.open.map(\.family).joined(separator: ", ")); keyboard: \(keyName); main window is the drawing: \(NSApp.mainWindow.map { !($0 is NSPanel) } ?? false); question showing: \(dialogs.open.contains { dialogs.panel(family: $0.family)?.attachedSheet != nil }); frames: \(dialogs.open.compactMap { k in dialogs.panel(family: k.family).map { String(format: "%@ %.0f,%.0f %.0f×%.0f", k.family, $0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height) } }.joined(separator: "; ")); drawing \(dialogs.hostWindow.map { String(format: "%.0f,%.0f %.0f×%.0f", $0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height) } ?? "?"), screen \(dialogs.hostWindow?.screen.map { String(format: "%.0f×%.0f", $0.visibleFrame.width, $0.visibleFrame.height) } ?? "none")")
+                        continue
+                    }
+                    if line.hasPrefix("@cloudmove ") || line.hasPrefix("@cloudz ") {
+                        // @cloudmove dx,dy,dz[,turn°[,lean°]]: the first cloud moved in space as registration moves one:
+                        //   turned about the vertical and leaned about an east-west line, both through the middle of
+                        //   its extents, then shifted. Logs its extents after.
+                        // @cloudz x,y[,tolerance]: the loaded cloud point nearest a plan position, as a pick finds it.
+                        let nums = line.split(separator: " ", maxSplits: 1).last.map { $0.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) } } ?? []
+                        guard let c = document.project.pointClouds.first else { document.engine.log("script: \(line): no point cloud"); continue }
+                        let unit = document.project.linearUnit
+                        if line.hasPrefix("@cloudmove "), nums.count >= 3, let b = c.bounds(drawingUnit: unit) {
+                            let z = c.elevationRange(drawingUnit: unit)
+                            let mid = Point3D(x: b.center.x, y: b.center.y, z: (z.lowerBound + z.upperBound) / 2)
+                            var move = Transform3D.identity
+                            if nums.count >= 4 { move = move.then(.rotation(angle: nums[3] * .pi / 180, axis: Point3D(x: 0, y: 0, z: 1), through: mid)) }
+                            if nums.count >= 5 { move = move.then(.rotation(angle: nums[4] * .pi / 180, axis: Point3D(x: 1, y: 0, z: 0), through: mid)) }
+                            move = move.then(.translation(Point3D(x: nums[0], y: nums[1], z: nums[2])))
+                            document.commands.movePointCloud(c.id, by: move, named: "Move Point Cloud")
+                            if let now = document.project.pointClouds.first, let nb = now.bounds(drawingUnit: unit) {
+                                let nz = now.elevationRange(drawingUnit: unit)
+                                document.engine.log(String(format: "script: cloudmove: extents X %.3f to %.3f, Y %.3f to %.3f, Z %.3f to %.3f; lean %.3f°, turn %.3f°", nb.minX, nb.maxX, nb.minY, nb.maxY, nz.lowerBound, nz.upperBound, now.attitude?.tilt ?? 0, now.attitude?.heading ?? 0))
+                            }
+                        } else if line.hasPrefix("@cloudz "), nums.count >= 2 {
+                            if let q = document.pointClouds.nearestPoint(to: Point2D(x: nums[0], y: nums[1]), in: c, tolerance: nums.count >= 3 ? nums[2] : 0.5) {
+                                document.engine.log(String(format: "script: cloudz %.3f,%.3f: point %.3f,%.3f,%.3f", nums[0], nums[1], q.x, q.y, q.z))
+                            } else { document.engine.log(String(format: "script: cloudz %.3f,%.3f: no point", nums[0], nums[1])) }
+                        }
+                        continue
+                    }
+                    if line.hasPrefix("@linez") {
+                        // @linez [x,y]: the selected superlines: how many vertices each has and its elevation range and,
+                        //   given a position, the vertex nearest it. For checking a drape.
+                        let nums = line.split(separator: " ", maxSplits: 1).dropFirst().last.map { $0.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) } } ?? []
+                        var any = false
+                        for r in document.viewState.selectedRefs {
+                            guard case .featureLine(let sid, let lid) = r, let fl = document.project.site(id: sid)?.featureLines.first(where: { $0.id == lid }), let z = fl.elevationRange else { continue }
+                            any = true
+                            var said = String(format: "script: linez \"%@\": %d vertices, elevations %.3f to %.3f", fl.name, fl.points.count, z.lowerBound, z.upperBound)
+                            if nums.count >= 2, let v = fl.points.min(by: { $0.plan.distance(to: Point2D(x: nums[0], y: nums[1])) < $1.plan.distance(to: Point2D(x: nums[0], y: nums[1])) }) {
+                                said += String(format: "; nearest %.3f,%.3f is the vertex %.3f,%.3f at %.3f", nums[0], nums[1], v.x, v.y, v.z)
+                            }
+                            document.engine.log(said)
+                        }
+                        if !any { document.engine.log("script: @linez: no superline is selected (\(document.project.sites.map(\.featureLines.count).reduce(0, +)) in the drawing)") }
+                        continue
+                    }
+                    if line.hasPrefix("@cropgrip ") || line == "@cropcount" {
+                        // The crop box's grips, dragged as the mouse drags them:
+                        //   @cropgrip plan,grip,x,y     in the plan view, to a point of the drawing
+                        //   @cropgrip 3d,grip,dx,dy     in the 3D view, by that many view points from where the grip shows
+                        //   grips: move, rotate, side0…side3, corner0…corner3 (plan), top, bottom (3D)
+                        //   @cropcount                  how many of the cloud's points now show (read from its file)
+                        let commands = document.commands
+                        func count() -> String {
+                            guard let e = commands.editedCropBox ?? document.project.pointClouds.first.map({ ($0, PointCloudCrop(vertices: []), CropBox(center: Point3D(x: 0, y: 0, z: 0), length: 0, width: 0, height: 0)) }),
+                                  let c = document.project.pointCloud(id: e.0.id) else { return "no cloud" }
+                            return "\(commands.shownPointCount(c).formatted()) of \(c.pointCount.formatted()) points show"
+                        }
+                        if line == "@cropcount" { document.engine.log("script: cropcount: " + count()); continue }
+                        let parts = line.dropFirst(10).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                        func handle(_ t: String) -> CropBox.Handle? {
+                            switch t {
+                            case "move": return .move
+                            case "rotate": return .rotate
+                            case "top": return .top
+                            case "bottom": return .bottom
+                            default:
+                                if t.hasPrefix("side"), let i = Int(t.dropFirst(4)) { return .side(i) }
+                                if t.hasPrefix("corner"), let i = Int(t.dropFirst(6)) { return .corner(i) }
+                                return nil
+                            }
+                        }
+                        func find<T: NSView>(_ type: T.Type, in v: NSView?) -> T? {
+                            guard let v else { return nil }
+                            if let c = v as? T { return c }
+                            for sub in v.subviews { if let c = find(type, in: sub) { return c } }
+                            return nil
+                        }
+                        let content = (NSApp.windows.first(where: { $0.isVisible && $0.title.contains(title) && !($0 is NSPanel) }) ?? NSApp.windows.first(where: { $0.isVisible && !($0 is NSPanel) }))?.contentView
+                        guard parts.count >= 4, let h = handle(parts[1]), let a = Double(parts[2]), let b = Double(parts[3]) else { document.engine.log("script: @cropgrip needs a view, a grip and two numbers: \(line)"); continue }
+                        if parts[0] == "plan", let plan = find(PlanNSView.self, in: content) {
+                            plan.scriptedCropDrag(h, to: Point2D(x: a, y: b))
+                            if let box = commands.editedCropBox?.box {
+                                document.engine.log(String(format: "script: cropgrip plan %@ → box %.3f × %.3f × %.3f, middle %.3f,%.3f, turn %.2f°; ", parts[1], box.length, box.width, box.height, box.center.x, box.center.y, box.rotation * 180 / .pi) + count())
+                            } else { document.engine.log("script: @cropgrip: no crop box is being edited") }
+                        } else if parts[0] == "3d", let model = find(ModelSCNView.self, in: content) {
+                            document.engine.log("script: cropgrip 3d \(parts[1]): " + model.scriptedCropDrag(h, dx: CGFloat(a), dy: CGFloat(b)) + "; " + count())
+                        } else { document.engine.log("script: @cropgrip: that view is not showing") }
+                        continue
+                    }
+                    if line.hasPrefix("@cloudfit") || line == "@cloudgap" {
+                        // @cloudfit distance[,level]: Cloud to Cloud there and then: the first cloud fitted to the second
+                        //   within that search distance, and moved. Logs the gap before and after and the move.
+                        // @cloudgap: how far the first cloud is from the second now (the same measure, nothing moved).
+                        let parts = line.split(separator: " ", maxSplits: 1).last.map { $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } } ?? []
+                        let clouds = document.project.pointClouds
+                        guard clouds.count >= 2, let lm = document.pointClouds.loaded(clouds[0]), let lr = document.pointClouds.loaded(clouds[1]) else { document.engine.log("script: \(line) needs two loaded point clouds"); continue }
+                        var o = CloudICP.Options(searchDistance: line == "@cloudgap" ? 3 : (Double(parts.first ?? "") ?? 1))
+                        o.level = parts.contains("level")
+                        if line == "@cloudgap" { o.iterations = 1 }
+                        do {
+                            let t0 = CFAbsoluteTimeGetCurrent()
+                            let r = try AppCommands.fit(clouds[0], movingFile: lm.file, movingHierarchy: lm.hierarchy, to: clouds[1], referenceFile: lr.file, referenceHierarchy: lr.hierarchy, unit: document.project.linearUnit, options: o)
+                            if line == "@cloudgap" { document.engine.log(String(format: "script: cloudgap %.4f over %d matched points", r.rmsBefore, r.matches)) }
+                            else {
+                                let said = document.commands.describe(r, of: clouds[0])
+                                document.commands.movePointCloud(clouds[0].id, by: r.transform, named: "Cloud to Cloud")
+                                document.engine.log(String(format: "script: cloudfit in %.1f s, %d rounds: ", CFAbsoluteTimeGetCurrent() - t0, r.iterations) + said)
+                            }
+                        } catch { document.engine.log("script: \(line) failed: \(error.localizedDescription)") }
+                        continue
+                    }
+                    if line.hasPrefix("@autoclassify") {
+                        // @autoclassify: Auto Classify on the first cloud, with the usual settings, there and then (the
+                        // dialog and the command do it in the background); logs what it found.
+                        if let c = document.project.pointClouds.first, let l = document.pointClouds.loaded(c), let url = c.fileURL(hostURL: document.fileURL) {
+                            let out = AppCommands.classifiedURL(for: url)
+                            do {
+                                let t0 = CFAbsoluteTimeGetCurrent()
+                                let r = try AppCommands.autoClassify(c, file: l.file, hierarchy: l.hierarchy, unit: document.project.linearUnit, options: .init(), to: out)
+                                document.commands.finishAutoClassify(c.id, file: out, result: r)
+                                document.engine.log(String(format: "script: autoclassify in %.1f s: cells %.2f, %d × %d, ground cover %.0f %%, %d roof cells", CFAbsoluteTimeGetCurrent() - t0, r.cellSize, r.nx, r.ny, r.groundCover * 100, r.buildingCells))
+                            } catch { document.engine.log("script: autoclassify failed: \(error.localizedDescription)") }
+                        } else { document.engine.log("script: @autoclassify needs a loaded point cloud") }
+                        continue
+                    }
                     if line == "@deselect" {
                         // Nothing selected, as after Escape.
                         document.viewState.selectedRefs = []; document.viewState.selection = nil
@@ -778,70 +1041,10 @@ enum SnapshotSupport {
                 ThemeStore.shared.appearance = a
                 ThemeStore.shared.modelBackground = a == .light ? .light : .dark
             }
-            // CIVILSTUDIO_SNAPSHOT_SHEET presents a sheet, which is then captured instead of the window.
-            switch ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SHEET"] {
-            case "elevationEditor":
-                if case .featureLine(let sid, let lid)? = document.viewState.selection { document.commands.present(.elevationEditor(site: sid, line: lid)) }
-                else if let s = p.sites.first(where: { !$0.featureLines.isEmpty }), let fl = s.featureLines.first { document.commands.present(.elevationEditor(site: s.id, line: fl.id)) }
-            case "superlinesFromObjects": document.commands.present(.superlinesFromObjects)
-            case "customizeRibbon": document.commands.present(.customizeRibbon)
-            case "newSheet": document.commands.present(.newSheet)
-            case "planSheets":
-                // CIVILSTUDIO_SNAPSHOT_SHEETS=views|builder opens the manager on its Views tab or in the title block builder.
-                switch ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SHEETS"] {
-                case "views": document.viewState.sheetsOpenOnViews = true
-                case "builder": document.viewState.sheetsOpenInBuilder = true
-                default: break
-                }
-                document.commands.present(.planSheets)
-            case "pipeRunElevations": if let n = p.pipeNetworks.first, let r = n.runs.first { document.commands.present(.pipeRunElevations(network: n.id, run: r.id)) }
-            case "pipeCatalog": document.commands.present(.pipeCatalog)
-            case "structureCatalog": document.commands.present(.structureCatalog)
-            case "catalogLibraries": document.commands.present(.catalogLibraries)
-            case "takeoff": document.commands.present(.takeoff)
-            case "volumes": document.commands.present(.volumes)
-            case "createSurface": document.commands.present(.createSurface)
-            case "createPointGroup": document.commands.present(.createPointGroup)
-            case "descriptionKeys": document.commands.present(.descriptionKeys)
-            case "setLocation": document.commands.present(.setLocation)
-            case "layerProperties": document.commands.present(.layerProperties)
-            case "draftingSettings": document.commands.present(.draftingSettings)
-            case "insertBlock": document.commands.present(.insertBlock)
-            case "editAttributes": if let e = p.entities.first(where: { $0.geometry.isInsert }) { document.commands.present(.editAttributes(e.id)) }
-            case "blockAttributes": if let b = p.namedBlocks.first { document.commands.present(.blockAttributes(b.id)) }
-            case "xrefManager": document.commands.present(.xrefManager)
-            case "placePdf": if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_PDF"]?.split(separator: ",").first { document.commands.present(.placePdf(URL(fileURLWithPath: String(path)), p.pdfUnderlays.first?.id)) }
-            case "attachXref": if let x = p.xrefs.first, let u = document.xrefs.resolved(x).url { document.commands.present(.attachXref(u, .attach)) }
-            case "pointCloudManager": document.commands.present(.pointCloudManager)
-            case "createSurfaceFromPointCloud": document.commands.present(.createSurfaceFromPointCloud(p.pointClouds.first?.id))
-            case "exportPointCloud": document.commands.present(.exportPointCloud(p.pointClouds.first?.id))
-            case "classifyPointCloud": document.commands.present(.classifyPointCloud(p.pointClouds.first?.id))
-            case "pointCloudStyle": if let c = p.pointClouds.first { document.commands.present(.pointCloudStyle(c.id)) }
-            case "attachPointCloud": if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_POINTCLOUD"]?.split(separator: ",").first { document.commands.present(.attachPointCloud(URL(fileURLWithPath: String(path)))) }
-            case "stakeout":
-                var refs = document.viewState.selectedRefs
-                if refs.isEmpty, let sel = document.viewState.selection, let r = EntityRef(sel) { refs = [r] }
-                document.commands.present(.stakeout(refs))
-            case "stakeoutReport": document.commands.present(.stakeoutReport)
-            case "hardscape":
-                if let h = p.hardscapes.first { document.commands.present(.hardscape(HardscapeDraft(id: h.id))) }
-                else if let edge = document.commands.superlines().first(where: { $0.line.closed }) { document.commands.present(.hardscape(HardscapeDraft(id: nil, perimeter: edge.ref))) }
-            case "hardscapeReport": document.commands.present(.hardscapeReport(nil))
-            case "hardscapeSurfaces": document.commands.present(.hardscapeSurfaces(nil))
-            case "formwork": document.commands.present(.formwork(nil))
-            case "trenchTemplate": document.commands.present(.trenchTemplate(p.pipeNetworks.first?.id))
-            case "trenchMaterials": document.commands.present(.trenchMaterials(p.pipeNetworks.first?.id))
-            case "exportIFC": document.commands.present(.exportIFC)
-            case "exportPoints": document.commands.present(.exportPoints)
-            // CIVILSTUDIO_SNAPSHOT_POINTDISPLAY=labels opens Point Display on its Labels tab.
-            case "pointDisplay": document.commands.present(.pointDisplay)
-            case "floorFlatness": document.commands.present(.floorFlatness)
-            case "agentConnector": document.commands.present(.agentConnector)
-            case "importPoints":
-                // CIVILSTUDIO_SNAPSHOT_POINTS names the point file; CIVILSTUDIO_SNAPSHOT_POINTFORMAT=custom opens the custom format editor.
-                if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_POINTS"] { document.commands.present(.importPoints(URL(fileURLWithPath: path))) }
-            default: break
-            }
+            // CIVILSTUDIO_SNAPSHOT_SHEET opens a dialog, which is then captured instead of the window.
+            // CIVILSTUDIO_SNAPSHOT_DIALOGS=a,b opens dialogs that stay over the drawing in a capture of the window.
+            openDialog(named: ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SHEET"], document: document)
+            for name in (ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_DIALOGS"] ?? "").split(separator: ",") { openDialog(named: String(name), document: document) }
             // CIVILSTUDIO_SNAPSHOT_SIZE=WxH resizes the document window first.
             if let size = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SIZE"] {
                 let parts = size.lowercased().split(separator: "x").compactMap { Double($0) }
@@ -878,7 +1081,8 @@ enum SnapshotSupport {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5 + extra) {
             // The largest visible window is the document window (not a crash-restore alert or panel).
             let candidates = NSApp.windows.filter { $0.isVisible && $0.contentView != nil }
-            let sheet = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SHEET"] != nil ? candidates.first { $0.sheetParent != nil } : nil
+            // A dialog is a panel over the drawing's window; CIVILSTUDIO_SNAPSHOT_SHEET captures it alone.
+            let sheet: NSWindow? = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_SHEET"] != nil ? document.commands.dialogs.frontPanel : nil
             let preferred = sheet ?? candidates.first { $0.title.contains(title) }
             guard let window = preferred ?? candidates.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }), let view = window.contentView else {
                 FileHandle.standardError.write(Data("snapshot: no window\n".utf8)); exit(2)

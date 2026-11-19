@@ -12,7 +12,7 @@ struct TrenchTemplateSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
     var preselected: UUID?
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var networkID: UUID?
     @State private var template = TrenchTemplate.stock(metric: true)
     @State private var beddingCost = 0.0
@@ -22,6 +22,10 @@ struct TrenchTemplateSheet: View {
     @State private var pipeZoneWeight = 0.0
     @State private var backfillWeight = 0.0
     @State private var loaded = false
+    /// The network's template as it was when loaded here, and what to go on with once a clash is settled.
+    @State private var opened: TrenchTemplate??
+    @State private var conflict = false
+    @State private var pending: (() -> Void)?
     @ObservedObject private var weights = MaterialWeightLibrary.shared
 
     private var network: PipeNetwork? { document.pipeNetwork(networkID) }
@@ -75,11 +79,11 @@ struct TrenchTemplateSheet: View {
             }
             HStack {
                 Button("Reset to Stock") { template = .stock(metric: document.project.linearUnit.isMetric); beddingCost = 0; pipeZoneCost = 0; backfillCost = 0; beddingWeight = template.bedding.unitWeight ?? 0; pipeZoneWeight = template.pipeZone.unitWeight ?? 0; backfillWeight = template.backfill.unitWeight ?? 0 }
-                Button("Materials Report…") { save(); let id = networkID; dismiss(); DispatchQueue.main.async { commands.present(.trenchMaterials(id)) } }.disabled(networkID == nil)
+                Button("Materials Report…") { guarded { save(); let id = networkID; dismiss(); DispatchQueue.main.async { commands.present(.trenchMaterials(id)) } } }.disabled(networkID == nil)
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save Template") { save(); dismiss() }.disabled(networkID == nil)
-                Button("Build Surfaces") { save(); if let id = networkID { commands.buildTrenchSurfaces(networkID: id) }; dismiss() }.keyboardShortcut(.defaultAction).disabled(networkID == nil || network?.runs.isEmpty ?? true)
+                Button("Save Template") { guarded { save(); dismiss() } }.disabled(networkID == nil)
+                Button("Build Surfaces") { guarded { save(); if let id = networkID { commands.buildTrenchSurfaces(networkID: id) }; dismiss() } }.keyboardShortcut(.defaultAction).disabled(networkID == nil || network?.runs.isEmpty ?? true)
             }
         }
         .padding(16)
@@ -90,6 +94,12 @@ struct TrenchTemplateSheet: View {
                 load(); loaded = true
             }
         }
+        .changedUnderneath($conflict, what: "This network's trench template", overwrite: { pending?(); pending = nil }, reload: { pending = nil; load() })
+    }
+
+    /// Runs a save, unless the network's template is no longer what was loaded here: then it asks first.
+    private func guarded(_ action: @escaping () -> Void) {
+        if let o = opened, network?.trenchTemplate != o { pending = action; conflict = true } else { action() }
     }
 
     @ViewBuilder private func layerSection<Extra: View>(_ title: String, layer: Binding<TrenchLayer>, cost: Binding<Double>, weight: Binding<Double>, unit: String, q: QuantityUnits, @ViewBuilder extra: () -> Extra) -> some View {
@@ -130,6 +140,7 @@ struct TrenchTemplateSheet: View {
 
     private func load() {
         guard let n = network else { return }
+        opened = .some(n.trenchTemplate)
         template = n.trenchTemplate ?? .stock(metric: document.project.linearUnit.isMetric)
         beddingCost = template.bedding.unitCost ?? 0
         pipeZoneCost = template.pipeZone.unitCost ?? 0
@@ -223,7 +234,7 @@ struct TrenchMaterialsSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
     var preselected: UUID?
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var networkID: UUID?
 
     private var model: TrenchBuilder.Model? { commands.trenchModel(networkID: networkID ?? document.project.pipeNetworks.first?.id) }

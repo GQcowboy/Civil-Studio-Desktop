@@ -203,6 +203,15 @@ final class ViewState: ObservableObject {
     /// The points of the measurement being taken (or last taken) in the 3D view, drawn there leg by leg
     /// with its distances until Escape or the next one.
     @Published var measure3D: [Point3D] = []
+    /// The crop box whose grips are showing in the plan and 3D views, and, while one of them is being
+    /// dragged, the box as it is under the cursor (the drawing is changed when the grip is let go).
+    @Published var activeCropBox: ActiveCropBox?
+    @Published var cropBoxDraft: CropBox?
+    /// The pairs picked so far in Register by Points (a cloud point and where it should be), drawn in the
+    /// plan and 3D views while the command runs.
+    @Published var registrationPairs: [RegistrationPair] = []
+    /// The Drape to Cloud settings last used, kept for the session.
+    var cloudDrape: CloudDrape.Options?
     /// The ribbon tab showing, by its layout id (the layout is `RibbonStore.shared.config`).
     @Published var ribbonTabID = "home"
     @Published var profileExaggeration: Double = 10

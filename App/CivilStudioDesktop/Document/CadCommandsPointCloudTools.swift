@@ -427,7 +427,7 @@ extension AppCommands {
 
     /// Starts picking the area for a floor report set up in the dialog.
     func pickFloorArea(_ pending: PendingFloorReport) {
-        sheet = nil
+        dialogs.dismiss(family: "floorFlatness")
         document.viewState.pendingFloorReport = pending
         run("FLOORAREA")
     }

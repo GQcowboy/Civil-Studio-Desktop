@@ -13,6 +13,7 @@ import CivilCore
 ///   civilstudio mcp [--file drawing.civil]     the Agent Connector for an AI client, over stdin/stdout
 ///   civilstudio pointcloud-index <in.las|laz|e57|ply|xyz|pts> [out.copc.laz]
 ///   civilstudio pointcloud-info <file.las|laz>
+///   civilstudio pointcloud-classify <file.copc.laz|las|laz> [-o out.copc.laz] [--unit m|ft|usft] [--cell metres] [--keep 9,17] [--no-buildings] [--no-noise]
 ///   civilstudio import-dxf <file.dxf> [-o out.civil]
 ///   civilstudio import-dwg <file.dwg> [-o out.civil]     (AutoCAD 2000, 2004, 2010, 2013, 2018)
 ///   civilstudio dwg-info <file.dwg>                      (version, sections, object counts)
@@ -26,7 +27,7 @@ func fail(_ msg: String) -> Never {
 }
 
 var args = Array(CommandLine.arguments.dropFirst())
-guard let command = args.first else { fail("usage: civilstudio import|info|convert|export-landxml|export-dxf|export-dwg|import-dxf|import-ifc|export-ifc|build-catalog|catalog-info|pointcloud-index|pointcloud-info|build-sample …") }
+guard let command = args.first else { fail("usage: civilstudio import|info|convert|export-landxml|export-dxf|export-dwg|import-dxf|import-ifc|export-ifc|build-catalog|catalog-info|pointcloud-index|pointcloud-info|pointcloud-classify|build-sample …") }
 args.removeFirst()
 
 func option(_ name: String) -> String? {
@@ -173,6 +174,68 @@ case "pointcloud-info":
             print("not COPC (\(try f.chunks().count) chunks)")
         }
     } catch { fail("pointcloud-info: \(error.localizedDescription)") }
+case "pointcloud-classify":
+    // pointcloud-classify <file.copc.laz|las|laz> [-o out.copc.laz] [--unit m|ft|usft] [--cell metres] [--keep 9,17] [--no-buildings] [--no-noise]
+    // Auto Classify on a file by itself: ground, vegetation by height, buildings and noise. Prints how many
+    // points went to each class, how much of the site has ground, and how long it took.
+    guard let first = args.first, !first.hasPrefix("-") else { fail("pointcloud-classify: missing file") }
+    var input = URL(fileURLWithPath: first)
+    var output: URL? = nil
+    var unit: LinearUnit? = nil
+    var options = CloudAutoClassifier.Options()
+    var i = 1
+    while i < args.count {
+        switch args[i] {
+        case "-o": i += 1; if i < args.count { output = URL(fileURLWithPath: args[i]) }
+        case "--unit":
+            i += 1
+            if i < args.count { unit = ["m": .meter, "ft": .foot, "usft": .usSurveyFoot][args[i].lowercased()]; if unit == nil { fail("pointcloud-classify: --unit is m, ft or usft") } }
+        case "--cell": i += 1; if i < args.count { options.cellSize = Double(args[i]) }
+        case "--keep": i += 1; if i < args.count { options.keepClasses = Set(args[i].split(separator: ",").compactMap { Int($0) }) }
+        case "--no-buildings": options.findBuildings = false
+        case "--no-noise": options.findNoise = false
+        default: fail("pointcloud-classify: unknown option \(args[i])")
+        }
+        i += 1
+    }
+    var temp: URL? = nil
+    defer { if let t = temp { try? FileManager.default.removeItem(at: t) } }
+    do {
+        let t0 = Date()
+        var f = try LasFile(url: input)
+        let out = output ?? input.deletingLastPathComponent().appendingPathComponent(input.deletingPathExtension().lastPathComponent.replacingOccurrences(of: ".copc", with: "") + "-classified.copc.laz")
+        if !f.isCOPC {
+            // The classifier reads the octree the app streams from: one is built beside the output first.
+            let t = out.deletingLastPathComponent().appendingPathComponent(".classify-\(UUID().uuidString.prefix(6)).copc.laz")
+            temp = t
+            _ = try PointCloudIndexer.build(source: f, to: t)
+            input = t; f = try LasFile(url: t)
+            print(String(format: "indexed in %.1f s", Date().timeIntervalSince(t0)))
+        }
+        guard let info = f.copc else { fail("pointcloud-classify: not a point cloud this can read") }
+        let hier = PointCloudHierarchy(info: info, entries: try f.hierarchy())
+        let h = f.header
+        let u = unit ?? f.crsUnit ?? .meter
+        if unit == nil, f.crsUnit == nil { print("the file does not say its unit: taken as metres (--unit ft to say otherwise)") }
+        let bounds = Bounds2D(minX: h.min.x, minY: h.min.y, maxX: h.max.x, maxY: h.max.y)
+        print(String(format: "%llu points, %.1f × %.1f %@, %d nodes", h.pointCount, bounds.width, bounds.height, u.abbreviation, hier.entries.count))
+        var before = [Int](repeating: 0, count: 256)
+        var phase = ""
+        let t1 = Date()
+        let r = try CloudAutoClassifier.classify(file: f, hierarchy: hier, toDrawing: { $0 }, bounds: bounds, metersPerUnit: u.metersPerUnit, options: options, to: out,
+                                                 after: nil, progress: { ph, _ in if ph != phase { phase = ph; print(String(format: "  %6.1f s  %@…", Date().timeIntervalSince(t1), ph)) } })
+        // What the file said before, from its coarsest level (a sample of the whole).
+        if let root = hier.entry(.root) { let b = f.decode(try f.records(of: root)); for j in 0..<b.count { before[Int(b.classification[j])] += 1 } }
+        let sample = before.reduce(0, +)
+        print(String(format: "classified in %.1f s: cells %.2f %@ (%d × %d), ground found in %.0f %% of the cells with points, %d roof cells", Date().timeIntervalSince(t1), r.cellSize, u.abbreviation, r.nx, r.ny, r.groundCover * 100, r.buildingCells))
+        print("class                          points      share   (before, in a sample of \(sample))")
+        for c in 0..<256 where r.count(c) > 0 || before[c] > 0 {
+            let name = PointCloudStyle.classificationNames[c] ?? "Class \(c)"
+            let was = sample > 0 ? String(format: "%5.1f %%", Double(before[c]) / Double(sample) * 100) : ""
+            print(String(format: "%3d %@ %12d    %5.1f %%   %@", c, name.padding(toLength: 24, withPad: " ", startingAt: 0), r.count(c), Double(r.count(c)) / Double(max(r.points, 1)) * 100, was))
+        }
+        print("wrote \(out.path)")
+    } catch { fail("pointcloud-classify: \(error.localizedDescription)") }
 case "info":
     guard let path = args.first else { fail("info: missing file") }
     var project = Project()

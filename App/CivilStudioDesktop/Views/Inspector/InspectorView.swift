@@ -123,15 +123,21 @@ struct NumberField: View {
                 .onChange(of: value) { _, v in if !focused { text = String(format: format, v) } }
                 // Apply as you type (a valid number differing from the value), so the
                 // edit lands whether you press Return, Tab or click elsewhere.
+                // Only what was typed is an edit. The text the field was given to show is the value rounded
+                // for display: written back, it would round the value itself (and add an undo step) every
+                // time the value changed underneath, or the field was clicked through.
                 .onChange(of: text) { _, t in
-                    if let v = Double(t.replacingOccurrences(of: ",", with: "")), abs(v - value) > 1e-12 { value = v; onCommit() }
+                    if t != shown, let v = Double(t.replacingOccurrences(of: ",", with: "")), abs(v - value) > 1e-12 { value = v; onCommit() }
                 }
         }
     }
 
+    /// The value as the field shows it.
+    private var shown: String { String(format: format, value) }
+
     private func commit() {
-        if let v = Double(text.replacingOccurrences(of: ",", with: "")), v != value { value = v; onCommit() }
-        else { text = String(format: format, value) }
+        if text != shown, let v = Double(text.replacingOccurrences(of: ",", with: "")), v != value { value = v; onCommit() }
+        else { text = shown }
     }
 }
 

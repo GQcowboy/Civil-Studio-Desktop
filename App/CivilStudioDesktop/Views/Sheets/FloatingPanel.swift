@@ -7,6 +7,8 @@ import AppKit
 /// and the command line keep working.
 final class FloatingPanelController {
     private var panel: NSPanel?
+    /// The drawing's own window, given by the window itself; guessed only before it has said.
+    weak var hostWindow: NSWindow?
     let title: String
     let size: NSSize
     /// How far in from the drawing window's right edge the panel first appears, so panels do not stack exactly.
@@ -20,7 +22,7 @@ final class FloatingPanelController {
 
     func show<Content: View>(@ViewBuilder content: () -> Content) {
         if let p = panel, p.isVisible { p.orderFront(nil); return }
-        let parent = NSApp.mainWindow ?? NSApp.keyWindow ?? NSApp.windows.filter { $0.isVisible && $0.contentView != nil && !($0 is NSPanel) }.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height })
+        let parent = hostWindow ?? NSApp.mainWindow ?? NSApp.keyWindow ?? NSApp.windows.filter { $0.isVisible && $0.contentView != nil && !($0 is NSPanel) }.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height })
         let p = panel ?? {
             let p = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
             p.title = title
@@ -46,7 +48,15 @@ final class FloatingPanelController {
     func close() { panel?.close() }
 
     /// Hands the keyboard back to the drawing so Return, Delete and Escape reach it.
+    /// A panel or a dialog is never the main window, so the main window is the drawing it sits over.
     static func focusDrawing() {
-        NSApp.windows.first { $0.isVisible && !($0 is NSPanel) && $0.contentView != nil }?.makeKey()
+        (NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible && !($0 is NSPanel) && $0.contentView != nil })?.makeKey()
+    }
+
+    /// Tells a drawing's floating panels which window is theirs.
+    static func register(_ window: NSWindow, for commands: AppCommands) {
+        commands.cloudClassifyPanel.hostWindow = window
+        commands.cloudFeaturePanel.hostWindow = window
+        commands.cloudClassesPanel.hostWindow = window
     }
 }

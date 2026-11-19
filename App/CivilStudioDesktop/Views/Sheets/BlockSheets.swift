@@ -157,11 +157,14 @@ struct BlockAttributeManagerSheet: View {
     @State var blockID: UUID
     @State private var attributes: [AttributeDefinition] = []
     @State private var selected: UUID?
+    /// The block's attributes as they were when loaded here.
+    @State private var opened: [AttributeDefinition]?
 
     private var p: Project { document.project }
 
     var body: some View {
-        SheetFrame(title: "Block Attribute Manager", primary: "Apply", canSubmit: p.block(id: blockID) != nil, onSubmit: apply) {
+        SheetFrame(title: "Block Attribute Manager", primary: "Apply", canSubmit: p.block(id: blockID) != nil, onSubmit: apply,
+                   stale: StaleCheck(what: "This block's attributes", changed: { opened != nil && p.block(id: blockID)?.attributes != opened }, reload: load)) {
             Picker("Block", selection: Binding(get: { blockID }, set: { blockID = $0; load() })) {
                 ForEach(p.namedBlocks) { Text("\($0.name) (\(p.insertCount(of: $0.id)) references)").tag($0.id) }
             }.frame(width: 360)
@@ -186,7 +189,7 @@ struct BlockAttributeManagerSheet: View {
         .onAppear(perform: load)
     }
 
-    private func load() { attributes = p.block(id: blockID)?.attributes ?? [] }
+    private func load() { attributes = p.block(id: blockID)?.attributes ?? []; opened = p.block(id: blockID)?.attributes }
 
     private func binding(_ a: AttributeDefinition, _ key: WritableKeyPath<AttributeDefinition, String>, normalize: Bool = false) -> Binding<String> {
         Binding(get: { attributes.first { $0.id == a.id }?[keyPath: key] ?? "" }, set: { v in update(a) { $0[keyPath: key] = normalize ? AttributeDefinition.normalized(v) : v } })

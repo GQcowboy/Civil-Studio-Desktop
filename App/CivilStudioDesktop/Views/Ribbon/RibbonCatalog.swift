@@ -153,6 +153,11 @@ extension RibbonCatalog {
         b("cmd.POINTCLOUDEXTRACTCORNER", "Extract Corner", "arrow.up.left.and.arrow.down.right"),
         b("cmd.POINTCLOUDEXTRACTCENTERLINE", "Center Line", "cylinder"),
         b("cmd.CREATESURFACEFROMPOINTCLOUD", "Create Surface", "square.3.layers.3d.down.right"),
+        b("cmd.POINTCLOUDAUTOCLASSIFY", "Auto Classify", "wand.and.stars"),
+        b("cmd.POINTCLOUDCROPBOX", "Crop Box", "cube.transparent"),
+        b("cmd.POINTCLOUDREGISTER", "Register by Points", "point.topleft.down.to.point.bottomright.curvepath"),
+        b("cmd.POINTCLOUDFIT", "Cloud to Cloud", "square.on.square.intersection.dashed"),
+        b("cmd.POINTCLOUDDRAPE", "Drape to Cloud", "point.bottomleft.forward.to.point.topright.scurvepath"),
         b("cmd.POINTCLOUDCLASSIFYGROUND", "Classify Ground", "mountain.2"),
         b("cmd.POINTCLOUDCLASSIFY", "Classify", "lasso"),
         b("cmd.POINTCLOUDEXTRACT", "Feature Extraction", "wand.and.stars"),
@@ -464,6 +469,7 @@ extension RibbonCatalog {
             i("cmd.POINTCLOUDDENSITY"),
         ]))
         p.append(panel("pointCloud.crop", "Crop", [
+            i("cmd.POINTCLOUDCROPBOX", large: true),
             i("cmd.POINTCLOUDCROP", large: true),
             i("cmd.POINTCLOUDUNCROP", large: true),
         ]))
@@ -482,12 +488,18 @@ extension RibbonCatalog {
         ]))
         p.append(panel("pointCloud.extract", "Extract", [
             i("cmd.POINTCLOUDEXTRACT", large: true),
+            i("cmd.POINTCLOUDDRAPE", large: true),
             i("cmd.POINTCLOUDCREATEPOINT", large: true),
             i("cmd.POINTCLOUDEXTRACTEDGE", brk: true),
             i("cmd.POINTCLOUDEXTRACTCORNER"),
             i("cmd.POINTCLOUDEXTRACTCENTERLINE"),
         ]))
+        p.append(panel("pointCloud.register", "Register", [
+            i("cmd.POINTCLOUDREGISTER", large: true),
+            i("cmd.POINTCLOUDFIT", large: true),
+        ]))
         p.append(panel("pointCloud.ground", "Ground", [
+            i("cmd.POINTCLOUDAUTOCLASSIFY", large: true),
             i("cmd.CREATESURFACEFROMPOINTCLOUD", large: true),
             i("cmd.POINTCLOUDCLASSIFYGROUND", brk: true),
             i("cmd.POINTCLOUDCLASSIFY"),

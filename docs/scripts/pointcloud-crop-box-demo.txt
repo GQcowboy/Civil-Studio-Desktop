@@ -1,0 +1,40 @@
+# The crop box (feet; run on a drawing with a ground surface around 0..500, 0..600, with
+# CIVILSTUDIO_SNAPSHOT_LAYOUT=planAndModel and a small point cloud attached by
+# CIVILSTUDIO_SNAPSHOT_POINTCLOUD, here a 20 by 12 ft pad of 4,213 points with a 6 ft post at its corner).
+# POINTCLOUDCROPBOX, Return: a box that just holds the cloud, with its grips showing in both views.
+# @cropgrip drags a grip as the mouse does: in the plan view to a point of the drawing, in the 3D view by a
+# number of view points from where the grip shows; each logs the box after and how many points still show.
+# Here: the east side pulled in 10 ft (half the pad goes), the top pulled down in the 3D view (the post is
+# cut off), the box turned 30 degrees, moved, then inverted (what was inside is what goes). Escape, Done in
+# Properties or "CROPBOX X" puts the grips away; the box stays as one of the cloud's crops.
+@zoom
+@wait
+@wait
+@wait
+@select pointcloud
+POINTCLOUDCROPBOX
+
+@wait
+@cropcount
+@cropgrip plan,side0,185,256
+@wait
+@frame3d selection
+@wait
+@cropgrip 3d,top,0,-60
+@wait
+@cropgrip plan,rotate,200,264.66
+@cropgrip plan,move,182,256
+@wait
+POINTCLOUDCROPBOX
+Invert
+@wait
+@cropcount
+POINTCLOUDCROPBOX
+Invert
+ZOOM
+W
+150,235
+215,280
+@wait
+@wait
+@wait

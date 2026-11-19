@@ -1,0 +1,23 @@
+# Auto Classify (run on a small metric drawing, with a point cloud attached by
+#   CIVILSTUDIO_SNAPSHOT_POINTCLOUD=<cloud.copc.laz>
+# such as a cloud nobody has classified). @autoclassify runs Auto Classify on the first cloud with the usual
+# settings and logs what it found: the cell size, how much of the cloud has ground under it, the roof cells,
+# and the count of points per class. The cloud is switched to <name>-classified.copc.laz beside its file and
+# coloured by classification: ground brown, vegetation green, buildings red. In the app it is Point Cloud ▸
+# Ground ▸ Auto Classify, the button at the top of the Classify panel, or POINTCLOUDAUTOCLASSIFY; the dialog
+# is CIVILSTUDIO_SNAPSHOT_SHEET=autoClassifyPointCloud. The same from a terminal, on a file by itself:
+#   civilstudio pointcloud-classify <cloud.copc.laz|las|laz> [-o out.copc.laz] [--unit m|ft|usft]
+@zoom
+@wait
+@wait
+@wait
+@autoclassify
+@wait
+@wait
+ZOOM
+W
+-20,-15
+320,215
+@wait
+@wait
+@wait

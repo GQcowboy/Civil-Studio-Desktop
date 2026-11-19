@@ -32,6 +32,7 @@ struct ModelView3D: NSViewRepresentable {
         nsView.document = document
         nsView.rebuildIfNeeded()
         nsView.refreshCloudSelectionIfNeeded()
+        nsView.refreshCropBoxIfNeeded()
         nsView.setParallel(viewState.orthographic3D)
         nsView.regionOverlay.needsDisplay = true
         if nsView.lastZoomRequest != viewState.zoomExtentsRequested {
@@ -106,6 +107,9 @@ final class ModelSCNView: SCNView {
     /// The point the next click gives a command (a snap, or the spot of the object under the cursor).
     var hoverSnap: Snap3D?
     var orbitPivot: SIMD3<Double>?
+    /// The grip of the crop box being dragged in this view, and what the clouds were last drawn with.
+    var cropGrip: CropBox.Handle?
+    var cropBoxHash = 0
     /// The ground is drawn see-through (there are pipes under it), so it hides nothing from a snap.
     var groundIsTranslucent = false
 
@@ -381,6 +385,8 @@ final class ModelSCNView: SCNView {
             return
         }
         if wantsWindow { regionDragStart = p; regionOverlay.rect = CGRect(origin: p, size: .zero); return }
+        // A grip of the crop box, before anything else a drag could mean.
+        if !wantsPoint, let h = cropHandle(at: p) { cropGrip = h; regionOverlay.needsDisplay = true; return }
         dragLast = p; downPoint = p; dragMoved = false
     }
     override func otherMouseDown(with event: NSEvent) {
@@ -390,6 +396,12 @@ final class ModelSCNView: SCNView {
         dragLast = p; downPoint = p; dragMoved = false
     }
     override func mouseUp(with event: NSEvent) {
+        if cropGrip != nil {
+            cropGrip = nil
+            if let box = document?.viewState.cropBoxDraft { document?.commands.commitCropBox(box) }
+            regionOverlay.needsDisplay = true
+            return
+        }
         dragLast = nil
         endDrag()
         let p = convert(event.locationInWindow, from: nil)
@@ -418,6 +430,7 @@ final class ModelSCNView: SCNView {
             regionOverlay.rect = CGRect(x: min(s.x, p.x), y: min(s.y, p.y), width: abs(p.x - s.x), height: abs(p.y - s.y))
             return
         }
+        if let h = cropGrip { dragCropBox(h, at: p); return }
         drag(to: p, orbits: !event.modifierFlags.contains(.option))
     }
 
@@ -520,7 +533,8 @@ final class ModelSCNView: SCNView {
         switch event.keyCode {
         case 36, 76: eng.enter()
         case 53:
-            if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.cloudSelection = PointCloudVolume(); if !doc.viewState.measure3D.isEmpty { doc.viewState.measure3D = [] } }
+            if cropGrip != nil { cropGrip = nil; doc.viewState.cropBoxDraft = nil; refreshCropBoxIfNeeded() }   // the drag is dropped
+            else if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.commands.endCropBox(); doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.cloudSelection = PointCloudVolume(); if !doc.viewState.measure3D.isEmpty { doc.viewState.measure3D = [] } }
             clearHover()
         case 51:
             if !eng.inputText.isEmpty { eng.inputText.removeLast() } else if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") } else if !eng.isActive, !doc.viewState.cloudSelection.isEmpty { eng.run("POINTCLOUDDELETEPOINTS") }
@@ -689,7 +703,8 @@ final class ModelSCNView: SCNView {
         let clouds = doc.pointClouds.visible().filter { !hiddenRefs.contains(.pointCloud($0.0.id)) }
         let share = PointCloudSettings.budget / max(clouds.count, 1)
         cloudLock.lock()
-        cloudSpecs = clouds.map { PointCloudDrawSpec(cloud: project.displayed($0.0), loaded: $0.1, drawingUnit: project.linearUnit, budget: Int(Double(share) * max(0.01, $0.0.style.density)), highlight: vs.cloudSelection.isEmpty ? nil : vs.cloudSelection) }
+        cropBoxHash = Self.cropBoxState(vs)
+        cloudSpecs = clouds.map { PointCloudDrawSpec(cloud: doc.commands.shown(project.displayed($0.0)), loaded: $0.1, drawingUnit: project.linearUnit, budget: Int(Double(share) * max(0.01, $0.0.style.density)), highlight: vs.cloudSelection.isEmpty ? nil : vs.cloudSelection) }
         cloudSelectionHash = vs.cloudSelection.hashValue
         cloudOrigin = origin; cloudExaggeration = ex
         cloudLock.unlock()

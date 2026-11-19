@@ -270,8 +270,7 @@ final class PointCloudCache: ObservableObject {
     func nearestPoint(to w: Point2D, in c: PointCloud, tolerance tol: Double) -> Point3D? {
         guard let l = loaded(c) else { return nil }
         let unit = document.project.linearUnit
-        let lo = c.toFile(Point3D(x: w.x - tol, y: w.y - tol, z: 0), drawingUnit: unit), hi = c.toFile(Point3D(x: w.x + tol, y: w.y + tol, z: 0), drawingUnit: unit)
-        let box = (Point3D(x: min(lo.x, hi.x), y: min(lo.y, hi.y), z: -.infinity), Point3D(x: max(lo.x, hi.x), y: max(lo.y, hi.y), z: .infinity))
+        let box = c.fileBox(over: Bounds2D(minX: w.x - tol, minY: w.y - tol, maxX: w.x + tol, maxY: w.y + tol), drawingUnit: unit)
         let h = l.file.header
         var best: (Double, Point3D)? = nil
         for n in l.loadedNodes(intersecting: box.0, box.1) {
@@ -296,8 +295,7 @@ final class PointCloudCache: ObservableObject {
         guard len > 1e-9 else { return [] }
         let dir = (b - a) * (1 / len)
         // File-space box around the slab.
-        let corners = [a, b].flatMap { q in [Point2D(x: q.x - halfWidth, y: q.y - halfWidth), Point2D(x: q.x + halfWidth, y: q.y + halfWidth)] }.map { c.toFile(Point3D(x: $0.x, y: $0.y, z: 0), drawingUnit: unit) }
-        let lo = Point3D(x: corners.map(\.x).min()!, y: corners.map(\.y).min()!, z: -.infinity), hi = Point3D(x: corners.map(\.x).max()!, y: corners.map(\.y).max()!, z: .infinity)
+        let (lo, hi) = c.fileBox(over: Bounds2D(minX: min(a.x, b.x) - halfWidth, minY: min(a.y, b.y) - halfWidth, maxX: max(a.x, b.x) + halfWidth, maxY: max(a.y, b.y) + halfWidth), drawingUnit: unit)
         let hier = l.hierarchy
         var keys: [VoxelKey] = []
         var stack: [VoxelKey] = [.root]
@@ -331,8 +329,7 @@ final class PointCloudCache: ObservableObject {
     func points(near w: Point2D, radius: Double, in c: PointCloud) -> [Point3D] {
         guard let l = loaded(c) else { return [] }
         let unit = document.project.linearUnit
-        let corners = [Point2D(x: w.x - radius, y: w.y - radius), Point2D(x: w.x + radius, y: w.y - radius), Point2D(x: w.x + radius, y: w.y + radius), Point2D(x: w.x - radius, y: w.y + radius)].map { c.toFile(Point3D(x: $0.x, y: $0.y, z: 0), drawingUnit: unit) }
-        let lo = Point3D(x: corners.map(\.x).min()!, y: corners.map(\.y).min()!, z: -.infinity), hi = Point3D(x: corners.map(\.x).max()!, y: corners.map(\.y).max()!, z: .infinity)
+        let (lo, hi) = c.fileBox(over: Bounds2D(minX: w.x - radius, minY: w.y - radius, maxX: w.x + radius, maxY: w.y + radius), drawingUnit: unit)
         let hier = l.hierarchy
         var keys: [VoxelKey] = []
         var stack: [VoxelKey] = [.root]
@@ -364,8 +361,7 @@ final class PointCloudCache: ObservableObject {
     func visitPoints(in c: PointCloud, bounds b: Bounds2D, _ visit: (Point3D) -> Bool) {
         guard let l = loaded(c) else { return }
         let unit = document.project.linearUnit
-        let corners = [Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)].map { c.toFile(Point3D(x: $0.x, y: $0.y, z: 0), drawingUnit: unit) }
-        let lo = Point3D(x: corners.map(\.x).min()!, y: corners.map(\.y).min()!, z: -.infinity), hi = Point3D(x: corners.map(\.x).max()!, y: corners.map(\.y).max()!, z: .infinity)
+        let (lo, hi) = c.fileBox(over: b, drawingUnit: unit)
         let hier = l.hierarchy
         var keys: [VoxelKey] = []
         var stack: [VoxelKey] = [.root]
@@ -456,9 +452,7 @@ final class PointCloudCache: ObservableObject {
         let h = l.file.header
         var lo = Point3D(x: -.infinity, y: -.infinity, z: -.infinity), hi = Point3D(x: .infinity, y: .infinity, z: .infinity)
         if let b = v.bounds {
-            let corners = [Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)].map { c.toFile(Point3D(x: $0.x, y: $0.y, z: 0), drawingUnit: unit) }
-            lo = Point3D(x: corners.map(\.x).min()!, y: corners.map(\.y).min()!, z: -.infinity)
-            hi = Point3D(x: corners.map(\.x).max()!, y: corners.map(\.y).max()!, z: .infinity)
+            (lo, hi) = c.fileBox(over: b, drawingUnit: unit)
         }
         var n = 0
         for node in l.loadedNodes(intersecting: lo, hi) {

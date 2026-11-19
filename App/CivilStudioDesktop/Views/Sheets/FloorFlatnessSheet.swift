@@ -11,7 +11,7 @@ struct FloorFlatnessSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
     @ObservedObject var commands: AppCommands
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     @State private var reportID: UUID?
     @State private var name = ""

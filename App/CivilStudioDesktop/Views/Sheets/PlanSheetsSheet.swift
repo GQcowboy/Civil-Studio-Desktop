@@ -10,7 +10,7 @@ struct PlanSheetsSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
     @ObservedObject var commands: AppCommands
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     enum Mode: String, CaseIterable { case sheets = "Sheets", titleBlocks = "Title Blocks" }
     enum Tab: String, CaseIterable { case sheet = "Sheet", views = "Views" }

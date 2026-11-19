@@ -617,9 +617,11 @@ extension AppCommands {
     }
 
     /// Starts picking part of a view on screen for a sheet: a window of the plan view, a stretch of the
-    /// profile view or a window of the 3D view. Any dialog showing is closed so the views can be reached.
+    /// profile view or a window of the 3D view. The sheet manager steps aside while the pick is made (the
+    /// pick opens it again on the view it added) and the keyboard goes to the drawing.
     func pickForSheet(_ what: SheetGrab, target: SheetGrabTarget) {
-        sheet = nil
+        dialogs.dismiss(family: "planSheets")
+        dialogs.hostWindow?.makeKey()
         document.viewState.sheetGrabTarget = target
         switch what {
         case .plan: run("PLANWINDOWTOSHEET")

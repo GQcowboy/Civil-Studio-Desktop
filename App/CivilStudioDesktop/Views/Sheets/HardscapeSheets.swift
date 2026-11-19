@@ -85,7 +85,7 @@ private struct SealantTubesEditor: View {
     @State var tubes: [SealantTube]
     let unit: String
     let done: ([SealantTube]) -> Void
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -123,7 +123,7 @@ struct HardscapeSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
     let draft: HardscapeDraft
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var hardscapeID = UUID()
     @State private var name = ""
     @State private var perimeter: SuperlineRef?
@@ -140,6 +140,9 @@ struct HardscapeSheet: View {
     @State private var expansionOn = false
     @State private var expansion = ExpansionJointSpec.suggested(thickness: 4.0 / 12, metric: false)
     @State private var editingTubes = false
+    /// The hardscape as it was when the dialog loaded it, to tell at Save whether the drawing changed it since.
+    @State private var opened: Hardscape?
+    @State private var conflict = false
     @State private var reinforcementKind: Reinforcement.Kind?
     @State private var reinforcement = Reinforcement.stock(.mesh, metric: false)
     @State private var edges: [HardscapeEdge] = []
@@ -294,7 +297,7 @@ struct HardscapeSheet: View {
                 if isEditing { Button("Delete", role: .destructive) { commands.deleteHardscape(hardscapeID); dismiss() } }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(isEditing ? "Save" : "Create Hardscape") { if let h = hardscape { commands.saveHardscape(h) }; dismiss() }
+                Button(isEditing ? "Save" : "Create Hardscape") { save() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!(m?.isValid ?? false) || name.trimmingCharacters(in: .whitespaces).isEmpty || section.totalThickness <= 0)
             }
@@ -302,6 +305,7 @@ struct HardscapeSheet: View {
         .padding(18)
         .frame(width: 954)
         .onAppear(perform: load)
+        .changedUnderneath($conflict, what: "This hardscape", overwrite: { save(overwriting: true) }, reload: { loaded = false; load() })
     }
 
     /// "Expansion joints 2, 100.0 ft: 10 lengths of filler, 10 of void cap, 9 tubes of Sikaflex".
@@ -449,10 +453,17 @@ struct HardscapeSheet: View {
         PavementSection(name: s.name, layers: s.layers.map { var l = $0; l.id = UUID(); return l })
     }
 
+    private func save(overwriting: Bool = false) {
+        if !overwriting, let o = opened, p.hardscape(id: o.id) != o { conflict = true; return }
+        if let h = hardscape { commands.saveHardscape(h) }
+        dismiss()
+    }
+
     private func load() {
         guard !loaded else { return }
         loaded = true
-        if let id = draft.id, let h = p.hardscape(id: id) {
+        if let id = draft.id ?? opened?.id, let h = p.hardscape(id: id) {
+            opened = h
             hardscapeID = h.id; name = h.name; perimeter = h.perimeter; breaks = Set(h.gradeBreaks); section = h.section
             finish = h.finishSurface; subgrade = h.subgradeSurface; finishGrade = h.finishGradeSurface; notes = h.notes
             islands = Set(h.islands); edges = h.edges
@@ -538,7 +549,7 @@ struct HardscapeSurfacesSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
     var preselected: UUID?
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var chosen: Set<UUID> = []
     @State private var levels: Set<HardscapeLevel> = []
     /// Off: a level left unticked is left as it is. On: it stops being a surface.
@@ -667,7 +678,7 @@ struct HardscapeReportSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
     var preselected: UUID?
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     /// nil = every hardscape.
     @State private var only: UUID?
     @State private var loaded = false
@@ -713,11 +724,14 @@ struct FormworkSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
     var preselected: UUID?
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var chosen: Set<UUID> = []
     @State private var template = FormworkTemplate.stock(metric: false)[0]
     @State private var loaded = false
     @State private var showCosts = false
+    /// The template as the drawing had it when it was loaded here (nil: not one of the drawing's yet).
+    @State private var opened: FormworkTemplate?
+    @State private var conflict = false
 
     private var p: Project { document.project }
     private var metric: Bool { p.linearUnit.isMetric }
@@ -755,8 +769,8 @@ struct FormworkSheet: View {
                     HStack {
                         Text("Template").font(.subheadline).fontWeight(.semibold)
                         Spacer()
-                        Menu("Templates") { ForEach(p.formworkTemplates) { t in Button(t.name) { template = t } } }.fixedSize()
-                        Button("Save Template") { commands.saveFormworkTemplate(template) }.disabled(template.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Menu("Templates") { ForEach(p.formworkTemplates) { t in Button(t.name) { template = t; opened = t } } }.fixedSize()
+                        Button("Save Template") { saveTemplate() }.disabled(template.name.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                     TextField("Template name", text: $template.name).textFieldStyle(.roundedBorder)
                     Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {
@@ -830,9 +844,18 @@ struct FormworkSheet: View {
             guard !loaded else { return }
             loaded = true
             template = p.formworkTemplates.first ?? FormworkTemplate.stock(metric: metric)[0]
+            opened = p.formworkTemplates.first
             // CIVILSTUDIO_SNAPSHOT_COSTS=1 opens the dialog with Costs expanded (headless captures).
             if ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_COSTS"] == "1" { showCosts = true }
             if let id = preselected, concrete.contains(where: { $0.id == id }) { chosen = [id] } else { chosen = Set(concrete.map(\.id)) }
         }
+        .changedUnderneath($conflict, what: "This formwork template", overwrite: { saveTemplate(overwriting: true) },
+                           reload: { if let o = opened, let now = p.formworkTemplates.first(where: { $0.id == o.id }) { template = now; opened = now } })
+    }
+
+    private func saveTemplate(overwriting: Bool = false) {
+        if !overwriting, let o = opened, let now = p.formworkTemplates.first(where: { $0.id == o.id }), now != o { conflict = true; return }
+        commands.saveFormworkTemplate(template)
+        opened = p.formworkTemplates.first { $0.id == template.id } ?? template
     }
 }

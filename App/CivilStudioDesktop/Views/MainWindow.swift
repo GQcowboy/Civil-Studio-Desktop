@@ -59,9 +59,20 @@ struct MainWindowBody: View {
             Divider()
             StatusBar(document: document, viewState: viewState, commands: commands)
         }
-        .sheet(item: $commands.sheet) { kind in
-            SheetRouter(kind: kind, document: document, viewState: viewState, commands: commands)
-        }
+        // Dialogs are windows of their own over this one (not sheets): this window says which it is and how
+        // to build a dialog's view, and `commands.present` does the rest.
+        .background(WindowReader { window in
+            let dialogs = commands.dialogs
+            if dialogs.content == nil {
+                dialogs.content = { [weak document] kind in
+                    guard let document else { return AnyView(EmptyView()) }
+                    return AnyView(SheetRouter(kind: kind, document: document, viewState: document.viewState, commands: document.commands)
+                        .environmentObject(document)
+                        .focusedSceneObject(document))
+                }
+            }
+            if let window { dialogs.hostWindow = window; FloatingPanelController.register(window, for: commands) }
+        })
     }
 
     @ViewBuilder private var modelSpace: some View {
@@ -262,6 +273,9 @@ struct SheetRouter: View {
         case .createSurfaceFromPointCloud(let id): CreateSurfaceFromPointCloudSheet(document: document, commands: commands, preselected: id)
         case .exportPointCloud(let id): ExportPointCloudSheet(document: document, commands: commands, preselected: id)
         case .classifyPointCloud(let id): ClassifyPointCloudSheet(document: document, commands: commands, preselected: id)
+        case .autoClassifyPointCloud(let id): AutoClassifyPointCloudSheet(document: document, commands: commands, preselected: id)
+        case .fitPointClouds(let id): FitPointCloudsSheet(document: document, commands: commands, preselected: id)
+        case .drapeToCloud: DrapeToCloudSheet(document: document, viewState: viewState, commands: commands)
         case .superlinesFromObjects: CreateSuperlinesFromObjectsSheet(document: document, viewState: viewState, commands: commands)
         case .stakeout(let refs): StakeoutSheet(refs: refs, document: document, viewState: viewState, commands: commands)
         case .stakeoutReport: StakeoutReportSheet(document: document, commands: commands)

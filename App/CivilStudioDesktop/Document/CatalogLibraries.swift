@@ -87,7 +87,7 @@ extension AppCommands {
 struct CatalogLibrarySheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var selected: String?
 
     private func missing(_ lib: CatalogLibrary) -> Int {

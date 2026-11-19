@@ -9,7 +9,7 @@ struct AttachPointCloudSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
     let url: URL
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     struct Info {
         var pointCount: UInt64
@@ -211,7 +211,7 @@ struct PointCloudManagerSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
     @ObservedObject var cache: PointCloudCache
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var selected: UUID?
 
     init(document: ProjectDocument, commands: AppCommands) {
@@ -267,7 +267,7 @@ struct PointCloudStyleSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
     let cloudID: UUID
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     private var p: Project { document.project }
     private var cloud: PointCloud? { p.pointCloud(id: cloudID) }
@@ -420,11 +420,13 @@ struct PointCloudEditor: View {
                     Button("Remove All") { commands.clearPointCloudClassRegions(c.id) }.disabled(c.classRegions.isEmpty)
                 }
             }
+            CropBoxEditor(document: document, viewState: document.viewState, commands: commands)
             Section("Crops (\(c.crops.count))") {
-                if c.crops.isEmpty { Text("No crops — POINTCLOUDCROP adds a rectangular, polygonal or circular boundary.").font(.caption).foregroundStyle(.secondary) }
+                if c.crops.isEmpty { Text("No crops — Crop Box puts a box with grips round the cloud; POINTCLOUDCROP adds a rectangular, polygonal or circular boundary.").font(.caption).foregroundStyle(.secondary) }
                 ForEach(c.crops) { crop in
                     HStack {
-                        Toggle(crop.name + (crop.volume.map { " (selected piece, \($0.pieces.count) shape\($0.pieces.count == 1 ? "" : "s"))" } ?? " (\(crop.vertices.count) vertices)"), isOn: Binding(get: { crop.isEnabled }, set: { v in var n = crop; n.isEnabled = v; commands.updatePointCloudCrop(c.id, n) }))
+                        if crop.box != nil { Button { commands.editCropBox(c.id, crop.id) } label: { Image(systemName: "cube.transparent") }.buttonStyle(.borderless).help("Show this crop box's grips") }
+                        Toggle(crop.name + (crop.box != nil ? "" : crop.volume.map { " (selected piece, \($0.pieces.count) shape\($0.pieces.count == 1 ? "" : "s"))" } ?? " (\(crop.vertices.count) vertices)"), isOn: Binding(get: { crop.isEnabled }, set: { v in var n = crop; n.isEnabled = v; commands.updatePointCloudCrop(c.id, n) }))
                         Toggle("Invert", isOn: Binding(get: { crop.inverted }, set: { v in var n = crop; n.inverted = v; commands.updatePointCloudCrop(c.id, n) }))
                         Button(role: .destructive) { commands.removePointCloudCrop(c.id, crop.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
                     }
@@ -436,6 +438,7 @@ struct PointCloudEditor: View {
                     }
                 }
                 HStack {
+                    Button("Crop Box") { document.viewState.selectedRefs = [.pointCloud(c.id)]; commands.run("POINTCLOUDCROPBOX") }
                     Button("Crop…") { commands.run("POINTCLOUDCROP") }
                     Button("Remove All") { commands.clearPointCloudCrops(c.id) }.disabled(c.crops.isEmpty)
                     Button("Create Surface…") { commands.present(.createSurfaceFromPointCloud(c.id)) }

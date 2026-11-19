@@ -87,6 +87,10 @@ final class PointCloudRenderer {
         var regionCount: Int32 = 0
         /// Volume operations (volume crops, volume classification regions, the selection highlight).
         var volumeOpCount: Int32 = 0
+        /// File-space offset (scaled) → drawing-space offset, all three ways: a cloud that registration has
+        /// tilted has elevations that depend on plan position and the other way about. Last, so the fields
+        /// before it sit where they always have.
+        var toDrawing3 = matrix_identity_float3x3
     }
 
     /// One volume operation on the GPU: a range of pieces, and what being
@@ -336,15 +340,17 @@ final class PointCloudRenderer {
             let c = spec.cloud, l = spec.loaded, unit = spec.drawingUnit
             let h = l.file.header
             let unitScale = c.unitScale(drawingUnit: unit)
-            let t = c.transform(drawingUnit: unit)
-            // File offsets (× fileScale) → drawing offsets → render offsets.
-            let toDrawing = simd_double3x3(columns: (SIMD3(t.a, t.b, 0), SIMD3(t.c, t.d, 0), SIMD3(0, 0, unitScale)))
+            // File offsets (× fileScale) → drawing offsets → render offsets. The file's axes as they stand in
+            // the drawing: its unit, the way registration has set it in space, and its plan placement.
+            let axes = c.axes(drawingUnit: unit)
+            let toDrawing = simd_double3x3(columns: (SIMD3(axes.x.x, axes.x.y, axes.x.z), SIMD3(axes.y.x, axes.y.y, axes.y.z), SIMD3(axes.z.x, axes.z.y, axes.z.z)))
             let toRender = camera.basis * toDrawing
             let placement = c.placement.transform(basePoint: .zero)
             var u = CloudUniforms()
             u.viewProj = vp
             u.toRender = simd_float3x3(toRender)
-            u.toDrawing2D = simd_float2x2(columns: (SIMD2(Float(t.a), Float(t.b)), SIMD2(Float(t.c), Float(t.d))))
+            u.toDrawing2D = simd_float2x2(columns: (SIMD2(Float(axes.x.x), Float(axes.x.y)), SIMD2(Float(axes.y.x), Float(axes.y.y))))
+            u.toDrawing3 = simd_float3x3(toDrawing)
             u.fileScale = SIMD3(Float(h.scale.x), Float(h.scale.y), Float(h.scale.z))
             u.unitScale = Float(unitScale)
             u.projFactor = Float(camera.projFactor)
@@ -367,7 +373,14 @@ final class PointCloudRenderer {
             if let (tex, origin, size) = cropMask(for: c, unit: unit) { maskTex = tex; u.hasCrop = 1; u.cropOrigin = origin; u.cropSize = size }
             var regionTex: MTLTexture? = emptyRegionMask
             var regionTable = [ClassRegionGPU()]
-            if let (tex, table) = regionMask(for: c, unit: unit), let b = maskFrame(for: c, unit: unit) {
+            // Classification regions apply in the order they were made, each to the class the one before left
+            // (as `PointCloud.classification(of:)` does). A handful are evaluated one after another as volumes,
+            // which keeps that order exactly. Many polygon regions go through the index mask instead, where a
+            // texel holds only the last region over it.
+            let usableRegions = c.classRegions.filter(\.isUsable)
+            let regionVolumes: [(PointCloudVolume, PointCloudClassRegion)] = usableRegions.map { r in (r.volume ?? PointCloudVolume.prism(r.vertices, minZ: r.minZ, maxZ: r.maxZ), r) }
+            let regionsInOrder = usableRegions.count <= 32 && regionVolumes.reduce(0) { $0 + $1.0.pieces.count } <= 256
+            if !regionsInOrder, let (tex, table) = regionMask(for: c, unit: unit), let b = maskFrame(for: c, unit: unit) {
                 regionTex = tex; regionTable = table; u.regionCount = Int32(table.count)
                 u.cropOrigin = SIMD2(Float(b.minX), Float(b.minY)); u.cropSize = SIMD2(Float(b.width), Float(b.height))
             }
@@ -375,9 +388,9 @@ final class PointCloudRenderer {
             // selected piece, plus the live selection tint. Planes are moved to
             // the crop origin so single precision holds on state-plane coordinates.
             let volumeCrops = c.crops.filter { $0.isEnabled && $0.volume != nil }
-            let volumeRegions = c.classRegions.filter { $0.isEnabled && $0.volume != nil }
+            let volumeRegions = regionsInOrder ? [] : c.classRegions.filter { $0.isEnabled && $0.volume != nil }
             var ops: [VolumeOpGPU] = [], opPieces: [VolumePieceGPU] = [], opPlanes: [SIMD4<Float>] = []
-            if !volumeCrops.isEmpty || !volumeRegions.isEmpty || spec.highlight != nil, let b = maskFrame(for: c, unit: unit) {
+            if !volumeCrops.isEmpty || !volumeRegions.isEmpty || (regionsInOrder && !regionVolumes.isEmpty) || spec.highlight != nil, let b = maskFrame(for: c, unit: unit) {
                 u.cropOrigin = SIMD2(Float(b.minX), Float(b.minY)); u.cropSize = SIMD2(Float(b.width), Float(b.height))
                 func addOp(_ v: PointCloudVolume, kind: Int32, inverted: Bool = false, fromClass: Int32 = -1, toClass: Int32 = 0) {
                     guard !v.isEmpty else { return }
@@ -393,6 +406,7 @@ final class PointCloudRenderer {
                 }
                 for crop in volumeCrops { addOp(crop.volume!, kind: 0, inverted: crop.inverted) }
                 for r in volumeRegions { addOp(r.volume!, kind: 1, fromClass: Int32(r.fromClass ?? -1), toClass: Int32(r.toClass)) }
+                if regionsInOrder { for (v, r) in regionVolumes { addOp(v, kind: 1, fromClass: Int32(r.fromClass ?? -1), toClass: Int32(r.toClass)) } }
                 if let hl = spec.highlight { addOp(hl, kind: 2) }
             }
             u.volumeOpCount = Int32(ops.count)

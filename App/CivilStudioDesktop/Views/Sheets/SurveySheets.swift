@@ -7,7 +7,7 @@ import CivilCore
 struct CreateSurfaceSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var name = "EG"
     @State private var groups: Set<UUID> = []
     @State private var breaklines: Set<UUID> = []
@@ -129,7 +129,7 @@ struct CreatePointGroupSheet: View {
 struct DescriptionKeysSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var selected: UUID?
 
     private var keys: [DescriptionKey] { document.project.descriptionKeys }

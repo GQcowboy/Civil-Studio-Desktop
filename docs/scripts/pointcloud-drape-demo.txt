@@ -1,0 +1,54 @@
+# Drape to Cloud (run on a small metric drawing, with an unclassified point cloud attached off to one side by
+#   CIVILSTUDIO_SNAPSHOT_POINTCLOUD=<cloud.copc.laz>,600,100   and CIVILSTUDIO_SNAPSHOT_LAYOUT=planAndModel;
+# here a 300 by 200 m site with trees and six buildings, one of them across the line at x 718..750).
+# @autoclassify gives the cloud its classes. A polyline is drawn across the building and round a corner and
+# draped with -POINTCLOUDDRAPE: rule (Ground class / Lowest / Median / Highest), search distance, vertex
+# spacing, weed tolerance. By Ground class the line runs straight under the building (the log says how many
+# vertices had no ground near them and how long the longest such stretch is); a second line in the same
+# place, by Highest, goes up over the roof. A plain polyline has one elevation, so each drape makes a
+# superline in the Point Cloud Features site and leaves the polyline. @linez x,y logs the selected
+# superline's vertex count, elevation range and the vertex nearest a position.
+# In the app it is Point Cloud ▸ Extract ▸ Drape to Cloud, or POINTCLOUDDRAPE (PCDRAPE): a window that stays
+# open beside the drawing and drapes whatever is selected (CIVILSTUDIO_SNAPSHOT_SHEET=drapeToCloud).
+@zoom
+@wait
+@wait
+@wait
+@autoclassify
+@wait
+@wait
+@deselect
+PLINE
+660,169
+840,169
+840,220
+
+@select last
+-POINTCLOUDDRAPE
+G
+0.25
+2
+0
+@wait
+@linez 734,169
+PLINE
+660,169
+840,169
+
+@select last
+-POINTCLOUDDRAPE
+H
+0.25
+2
+0
+@wait
+@linez 734,169
+ZOOM
+W
+640,120
+860,240
+@frame3d selection
+@wait
+@wait
+@wait
+@wait

@@ -6,7 +6,7 @@ import CivilCore
 struct LayerPropertiesSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
     @State private var selected: UUID?
     @State private var newName = ""
 
@@ -115,7 +115,7 @@ struct LayerPropertiesSheet: View {
 /// Drafting Settings: running object snaps, ortho, polar and dynamic input.
 struct DraftingSettingsSheet: View {
     @ObservedObject var engine: CommandEngine
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

@@ -238,8 +238,10 @@ public enum PointCloudExport {
     public enum Format: String, CaseIterable, Sendable { case las = "LAS", copc = "COPC (LAZ)", pnezd = "PNEZD text" }
 
     /// Writes the points the filter accepts (file coordinates in, drawing
-    /// coordinates via `toDrawing` for text) to `output`.
-    public static func export(file: LasFile, hierarchy: PointCloudHierarchy, format: Format, to output: URL, accept: ((Point3D, UInt8) -> Bool)?, toDrawing: (Point3D) -> Point3D, classification: ((Point3D, UInt8) -> UInt8)? = nil, progress: ((Double) -> Void)? = nil, isCancelled: (() -> Bool)? = nil) throws -> UInt64 {
+    /// coordinates via `toDrawing` for text) to `output`. With `placed`, a LAS or COPC file gets drawing
+    /// coordinates too: the cloud as it stands in the drawing, unit, placement and registration applied,
+    /// which is how a registered cloud is written out as a file that needs no setting again.
+    public static func export(file: LasFile, hierarchy: PointCloudHierarchy, format: Format, to output: URL, accept: ((Point3D, UInt8) -> Bool)?, toDrawing: (Point3D) -> Point3D, classification: ((Point3D, UInt8) -> UInt8)? = nil, placed: Bool = false, progress: ((Double) -> Void)? = nil, isCancelled: (() -> Bool)? = nil) throws -> UInt64 {
         let h = file.header
         let keys = hierarchy.entries.values.filter { $0.pointCount > 0 }.map(\.key).sorted()
         var count: UInt64 = 0
@@ -279,7 +281,8 @@ public enum PointCloudExport {
                     var cls = b.classification[j]
                     if let classification { cls = classification(p, cls) }
                     if let accept, !accept(p, cls) { continue }
-                    try writer.add(CloudPoint(x: p.x, y: p.y, z: p.z, intensity: b.intensity[j], rgb: b.rgb.map { ($0[3 * j], $0[3 * j + 1], $0[3 * j + 2]) }, classification: cls))
+                    let w = placed ? toDrawing(p) : p
+                    try writer.add(CloudPoint(x: w.x, y: w.y, z: w.z, intensity: b.intensity[j], rgb: b.rgb.map { ($0[3 * j], $0[3 * j + 1], $0[3 * j + 2]) }, classification: cls))
                     count += 1
                 }
                 progress?(Double(i + 1) / Double(keys.count) * (format == .copc ? 0.5 : 1))
@@ -295,9 +298,10 @@ public enum PointCloudExport {
     }
 }
 
-/// Classify Ground: points within a tolerance of a ground surface become
-/// class 2, the rest class 1, written as a new COPC file. `classification`
-/// is applied first (manual regions are baked into the file).
+/// Classify Ground from a surface: points within a tolerance of the surface become class 2; ground points
+/// over the surface but farther from it than that become class 1; everything else, and everything where
+/// the surface is not, keeps its class. Written as a new COPC file. `classification` is applied first
+/// (manual regions are baked into the file).
 public enum GroundClassifier {
     public static func classify(file: LasFile, hierarchy: PointCloudHierarchy, ground: SurfaceQuery, toDrawing: @escaping (Point3D) -> Point3D, tolerance: Double, to output: URL, classification: ((Point3D, UInt8) -> UInt8)? = nil, progress: ((Double) -> Void)? = nil, isCancelled: (() -> Bool)? = nil) throws -> (points: UInt64, ground: Int) {
         var groundCount = 0
@@ -305,7 +309,9 @@ public enum GroundClassifier {
         let n = try PointCloudExport.export(file: file, hierarchy: hierarchy, format: .copc, to: output, accept: nil, toDrawing: toDrawing, classification: { p, file in
             let old = classification?(p, file) ?? file
             let d = toDrawing(p)
-            guard let z = ground.elevation(at: d.plan) else { return old == 2 ? 1 : old }
+            // Where the surface does not reach there is nothing to judge a point by: it stays what it was. (It
+            // used to be struck off as ground, so a surface over part of a site wiped the ground everywhere else.)
+            guard let z = ground.elevation(at: d.plan) else { return old }
             if abs(d.z - z) <= tolerance { lock.lock(); groundCount += 1; lock.unlock(); return 2 }
             return old == 2 ? 1 : old
         }, progress: progress, isCancelled: isCancelled)

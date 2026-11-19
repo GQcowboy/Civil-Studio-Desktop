@@ -139,26 +139,35 @@ public enum GroundFilter {
 
     /// Ground mask per cell (false for empty cells and removed objects).
     public static func classify(_ g: PointCloudSampler.Grid, options o: Options) -> [Bool] {
-        let nx = g.nx, ny = g.ny, n = nx * ny
-        var z = g.lowest.map(\.z)
+        classify(lowest: g.lowest.map(\.z), nx: g.nx, ny: g.ny, cellSize: g.cellSize, options: o)
+    }
+
+    /// The same on a plain grid of lowest elevations (NaN where a cell is empty), row by row.
+    /// The windows grow 3, 7, 15, … cells and end on the one that spans `maxWindow`, so anything up to that
+    /// size is taken off. (They used to stop at the last doubling short of it, which could be half of it: a
+    /// building 18 m across stayed on the ground with a 30 m limit.) Empty cells are filled from their
+    /// neighbours first, right across (`fillPasses` nil), or for a number of passes with the rest set to the
+    /// grid's lowest value as Create Surface has always done.
+    public static func classify(lowest: [Double], nx: Int, ny: Int, cellSize: Double, options o: Options, fillPasses: Int? = 8) -> [Bool] {
+        let n = nx * ny
+        var z = lowest
         var ground = z.map { !$0.isNaN }
         // Fill empty cells from neighbours so the morphology sees a continuous surface.
-        fillHoles(&z, nx: nx, ny: ny, passes: 8)
+        fillHoles(&z, nx: nx, ny: ny, passes: fillPasses ?? max(nx, ny))
         var w = 1, prevW = 1
         var scratch = [Double](repeating: 0, count: n)
-        while true {
-            w = 2 * w + 1
-            if Double(w) * g.cellSize > o.maxWindow && w > 3 { break }
+        let last = max(3, Int((o.maxWindow / cellSize).rounded(.up)) | 1)
+        while w < last {
+            w = min(2 * w + 1, last)
             let hw = (w - 1) / 2
             var opened = z
             erode(&opened, &scratch, nx: nx, ny: ny, hw: hw)
             dilate(&opened, &scratch, nx: nx, ny: ny, hw: hw)
-            let dh = min(o.maxThreshold, max(o.initialThreshold, o.slope * Double(w - prevW) * g.cellSize + o.initialThreshold))
+            let dh = min(o.maxThreshold, max(o.initialThreshold, o.slope * Double(w - prevW) * cellSize + o.initialThreshold))
             for k in 0..<n where ground[k] {
                 if z[k] - opened[k] > dh { ground[k] = false; z[k] = opened[k] }
             }
             prevW = w
-            if Double(w) * g.cellSize > o.maxWindow { break }
         }
         return ground
     }
@@ -189,29 +198,42 @@ public enum GroundFilter {
 
     /// Separable min filter with a (2hw+1)-cell window.
     static func erode(_ z: inout [Double], _ tmp: inout [Double], nx: Int, ny: Int, hw: Int) {
-        for iy in 0..<ny { for ix in 0..<nx {
-            var m = Double.infinity
-            for dx in max(0, ix - hw)...min(nx - 1, ix + hw) { m = min(m, z[iy * nx + dx]) }
-            tmp[iy * nx + ix] = m
-        } }
-        for iy in 0..<ny { for ix in 0..<nx {
-            var m = Double.infinity
-            for dy in max(0, iy - hw)...min(ny - 1, iy + hw) { m = min(m, tmp[dy * nx + ix]) }
-            z[iy * nx + ix] = m
-        } }
+        slide(z, into: &tmp, count: ny, length: nx, stride: 1, step: nx, hw: hw, least: true)
+        slide(tmp, into: &z, count: nx, length: ny, stride: nx, step: 1, hw: hw, least: true)
     }
 
     static func dilate(_ z: inout [Double], _ tmp: inout [Double], nx: Int, ny: Int, hw: Int) {
-        for iy in 0..<ny { for ix in 0..<nx {
-            var m = -Double.infinity
-            for dx in max(0, ix - hw)...min(nx - 1, ix + hw) { m = max(m, z[iy * nx + dx]) }
-            tmp[iy * nx + ix] = m
-        } }
-        for iy in 0..<ny { for ix in 0..<nx {
-            var m = -Double.infinity
-            for dy in max(0, iy - hw)...min(ny - 1, iy + hw) { m = max(m, tmp[dy * nx + ix]) }
-            z[iy * nx + ix] = m
-        } }
+        slide(z, into: &tmp, count: ny, length: nx, stride: 1, step: nx, hw: hw, least: false)
+        slide(tmp, into: &z, count: nx, length: ny, stride: nx, step: 1, hw: hw, least: false)
+    }
+
+    /// The least (or greatest) value within `hw` cells either side, along each of `count` lines of `length`
+    /// cells (`stride` apart along a line, lines `step` apart). A window that slides keeps its candidates in
+    /// order, so each cell is looked at once however wide the window is.
+    static func slide(_ src: [Double], into dst: inout [Double], count: Int, length: Int, stride: Int, step: Int, hw: Int, least: Bool) {
+        guard length > 0, count > 0 else { return }
+        // Each line reads and writes only its own cells, so the lines are done side by side.
+        src.withUnsafeBufferPointer { s in
+            dst.withUnsafeMutableBufferPointer { d in
+                let source = s, target = d
+                DispatchQueue.concurrentPerform(iterations: count) { line in
+                    let base = line * step
+                    var queue = [Int](repeating: 0, count: length)   // positions along the line, best first
+                    var head = 0, tail = 0, entering = 0
+                    for i in 0..<length {
+                        let last = min(length - 1, i + hw)
+                        while entering <= last {
+                            let v = source[base + entering * stride]
+                            while tail > head, least ? source[base + queue[tail - 1] * stride] >= v : source[base + queue[tail - 1] * stride] <= v { tail -= 1 }
+                            queue[tail] = entering; tail += 1
+                            entering += 1
+                        }
+                        while queue[head] < i - hw { head += 1 }
+                        target[base + i * stride] = source[base + queue[head] * stride]
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -8,7 +8,7 @@ struct CreateSurfaceFromPointCloudSheet: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
     let preselected: UUID?
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDialog) private var dismiss
 
     @State private var cloudID: UUID?
     @State private var name = ""
@@ -105,10 +105,12 @@ struct CreateSurfaceFromPointCloudSheet: View {
 
     private func create() {
         guard let c = cloud, let loaded = document.pointClouds.loaded(c) else { error = "The point cloud is not loaded."; return }
+        // The surface is made from the lowest point of each column of the file, and a tilted cloud's columns lean.
+        guard c.isLevel else { error = "Registration has tilted this cloud, and a surface is made from the file's own columns of points. Export it As it stands in the drawing (Point Cloud ▸ Export), attach that file, and make the surface from it."; return }
         running = true; error = nil; cancel.value = false; fraction = 0; phase = "Reading points"
         let unit = p.linearUnit
         let surfaceName = p.uniqueName(name.trimmingCharacters(in: .whitespaces), existing: p.surfaces.map(\.name))
-        let opts = CloudSurfaceBuilder.Options(cellSize: cellSize, filter: filter, detail: detail, ground: GroundFilter.Options(maxWindow: maxObject, slope: slope, initialThreshold: initialThreshold, maxThreshold: maxThreshold), maximumTriangleLength: useMaxLength ? maxLength : nil)
+        let opts = CloudSurfaceBuilder.Options(cellSize: cellSize, filter: filter, detail: detail, ground: GroundFilter.Options(maxWindow: maxObject, slope: slope, initialThreshold: initialThreshold, maxThreshold: maxThreshold), maximumTriangleLength: useMaxLength ? maxLength * c.unitScale(drawingUnit: unit) : nil)   // typed in the cloud's unit, applied to triangles in the drawing's
         let crops = honourCrops && !c.crops.isEmpty
         let flag = cancel
         let majorC = unit.defaultMajorContourInterval, minorC = unit.defaultMinorContourInterval
