@@ -854,7 +854,7 @@ final class ModelSCNView: SCNView {
                 // The object snap under the cursor, else the spot of the object there, with its elevation.
                 guard let s = pointForPrompt(at: p) else { return "no point" }
                 let w = s.world
-                eng.clickPoint(w.plan, elevation: w.z)
+                eng.clickPoint(w.plan, elevation: w.z, onObject: !s.inSpace)
                 clearHover()
                 return String(format: "point %.3f,%.3f,%.3f (%@)", w.x, w.y, w.z, s.label)
             default: break

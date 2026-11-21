@@ -35,6 +35,7 @@ struct CloudUniforms {
     int      regionCount;   // manual classification regions in the table (0 = none)
     int      volumeOpCount; // volume operations (volume crops, volume regions, selection tint)
     float3x3 toDrawing3;    // file-space offset (scaled) → drawing-space offset (a tilted cloud mixes plan and elevation)
+    float4   sightDepth;    // a parallel 3D view: xyz · render + w = depth along the line of sight, in view heights from what is looked at (xyz 0: looking straight down, depth is -z)
 };
 
 // A volume operation: pieces [pieceStart, pieceStart + pieceCount); inside when the last
@@ -151,7 +152,14 @@ vertex PointOut pointVertex(PointIn in [[stage_in]],
     float3 render = n.originRel + u.toRender * local;    // camera-relative render space
     float4 clip = u.viewProj * float4(render, 1.0);
     out.position = clip;
-    float depth = u.isOrtho ? (-render.z) : length(render);
+    // The depth the eye-dome shading compares. In perspective, the distance from the eye. In a parallel view
+    // there is no eye to be far from: depth is measured along the line of sight, whichever way the view is
+    // turned, and given as a power of two so that the shading (which compares logarithms) goes by how far
+    // apart two points are in depth against the height of the view, the same all over the picture.
+    float depth;
+    if (!u.isOrtho) depth = length(render);
+    else if (dot(u.sightDepth.xyz, u.sightDepth.xyz) > 0.0) depth = exp2(clamp(dot(render, u.sightDepth.xyz) + u.sightDepth.w, -100.0, 100.0));
+    else depth = -render.z;
     out.depth = depth;
     // Adaptive size: fill the node's spacing on screen, between pointSize and maxPointSize pixels.
     float px = u.isOrtho ? n.spacing * u.projFactor : n.spacing * u.projFactor / max(depth, 1e-3);

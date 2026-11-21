@@ -39,6 +39,7 @@ extension ModelSCNView: SCNSceneRendererDelegate {
         var proj = simd_double4x4(simd_float4x4(cam.projectionTransform(withViewportSize: CGSize(width: px.x, height: px.y))))
         var n = cam.zNear, f = max(cam.zFar, cam.zNear * 2)
         let parallel = cam.usesOrthographicProjection
+        var focus = 0.0
         if parallel {
             // SceneKit's camera sits in among the model in a parallel view, with a near plane behind it.
             // The points are drawn from that near plane instead (the same picture, the same depths), so
@@ -46,6 +47,7 @@ extension ModelSCNView: SCNSceneRendererDelegate {
             let back = 0.5 - n
             eye += cz * back
             n += back; f += back
+            focus = back
         }
         if parallel {
             // A parallel view: depth runs evenly from 1 at the near plane to 0 at the far one.
@@ -58,6 +60,7 @@ extension ModelSCNView: SCNSceneRendererDelegate {
         // Pixels to a unit at distance 1 in perspective; pixels to a unit, at any distance, in a parallel view.
         let projFactor = Double(px.y) / 2 * proj[1][1]
         let camera = PointCloudCamera(eye: eye, view: view, projection: proj, viewportPixels: px, projFactor: projFactor, isOrthographic: parallel, reversedDepth: true,
+                                      sight: parallel ? (forward: -cz, focus: focus) : nil,
                                       toRender: { p in SIMD3(p.x - origin.x, (p.z - origin.z) * ex, -(p.y - origin.y)) },
                                       basis: simd_double3x3(columns: (SIMD3(1, 0, 0), SIMD3(0, 0, -1), SIMD3(0, ex, 0))))
         guard let cb = (r.commandQueue ?? renderer.queue).makeCommandBuffer() else { return }

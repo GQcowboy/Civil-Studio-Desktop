@@ -36,6 +36,122 @@ enum CommandSupport {
         p.transformStructures(structs.filter { sid in !p.pipeNetworks.contains { n in n.structure(id: sid).map { st in n.runs.contains { $0.id != nil && runs.contains($0.id) && $0.vertexIndex(at: st.location) != nil } } ?? false } }, by: t)
     }
 
+    // MARK: Heights
+
+    /// Raises or lowers the objects that have a height of their own: plain entities, COGO points,
+    /// superlines, pipe runs, structures and point clouds. Parcels, alignments, references and PDF sheets
+    /// have none and stay. Returns how many were raised.
+    @discardableResult
+    static func raise(_ refs: [EntityRef], by dz: Double, in p: inout Project) -> Int {
+        guard abs(dz) > 1e-12 else { return 0 }
+        var ents = Set<UUID>(), pts = Set<UUID>(), fls = Set<UUID>(), structs = Set<UUID>(), runs = Set<UUID>(), clouds = Set<UUID>()
+        for r in refs {
+            switch r {
+            case .drawing(let id): ents.insert(id)
+            case .cogoPoint(let id): pts.insert(id)
+            case .featureLine(_, let id): fls.insert(id)
+            case .structure(_, let id): structs.insert(id)
+            case .pipeRun(_, let id): runs.insert(id)
+            case .pointCloud(let id): clouds.insert(id)
+            case .parcel, .alignment, .xref, .pdf: break
+            }
+        }
+        p.raiseEntities(ents, by: dz)
+        p.raisePoints(pts, by: dz)
+        p.raiseFeatureLines(fls, by: dz)
+        p.raisePipeRuns(runs, by: dz)
+        p.raiseStructures(structs, by: dz)
+        p.raisePointClouds(clouds, by: dz)
+        return ents.count + pts.count + fls.count + structs.count + runs.count + clouds.count
+    }
+
+    /// The one elevation a set of objects sits at, when it does: flat linework, a point, a level superline.
+    /// Nil when one of them has no single height (a point cloud, a superline on a slope) or they differ.
+    static func commonElevation(of refs: [EntityRef], in p: Project) -> Double? {
+        var z: Double?
+        func take(_ v: Double) -> Bool {
+            if let have = z { return abs(have - v) <= 1e-9 }
+            z = v
+            return true
+        }
+        for r in refs {
+            switch r {
+            case .drawing(let id):
+                guard let e = p.entity(id: id), take(e.elevation) else { return nil }
+            case .cogoPoint(let id):
+                guard let pt = p.points.first(where: { $0.id == id }), take(pt.location.z) else { return nil }
+            case .featureLine(let sid, let lid):
+                guard let fl = p.site(id: sid)?.featureLine(id: lid), !fl.points.isEmpty else { return nil }
+                for v in fl.points where !take(v.z) { return nil }
+            case .parcel, .alignment, .xref, .pdf:
+                continue  // no height: they do not say
+            case .structure, .pipeRun, .pointCloud:
+                return nil
+            }
+        }
+        return z
+    }
+
+    /// The height of the point objects are moved from. Where the snap landed on several things at one spot
+    /// in plan (a flat line ending on a COGO point), the one that is being moved says how high the spot is:
+    /// its elevation is taken when it is among those found there.
+    static func baseHeight(_ ctx: CommandContext, at p: Point2D, moving refs: [EntityRef]) -> Double? {
+        guard let z = ctx.engine.lastPointHeight else { return nil }
+        let found = ctx.engine.lastPointOtherElevations
+        guard !found.isEmpty else { return z }
+        let own = heights(of: refs, at: p, in: ctx.project)
+        func among(_ v: Double, _ list: [Double]) -> Bool { list.contains { abs($0 - v) <= 1e-9 } }
+        if among(z, own) { return z }
+        return found.first { among($0, own) } ?? z
+    }
+
+    /// The elevations the objects have at a spot in plan: an entity's, a COGO point's, a superline's or a
+    /// pipe's at a vertex or the middle of a segment there, a structure's rim.
+    static func heights(of refs: [EntityRef], at q: Point2D, in p: Project) -> [Double] {
+        let near = 1e-6 * max(1, abs(q.x), abs(q.y))
+        var out: [Double] = []
+        func along(_ v: [Point3D], closed: Bool) {
+            for (i, a) in v.enumerated() {
+                if a.plan.distance(to: q) <= near { out.append(a.z) }
+                guard i + 1 < v.count || (closed && v.count > 2) else { continue }
+                let b = v[(i + 1) % v.count]
+                if a.plan.interpolated(to: b.plan, t: 0.5).distance(to: q) <= near { out.append((a.z + b.z) / 2) }
+            }
+        }
+        for r in refs {
+            switch r {
+            case .drawing(let id): if let e = p.entity(id: id) { out.append(e.elevation) }
+            case .cogoPoint(let id): if let pt = p.points.first(where: { $0.id == id }), pt.location.plan.distance(to: q) <= near { out.append(pt.location.z) }
+            case .featureLine(let sid, let lid): if let fl = p.site(id: sid)?.featureLine(id: lid) { along(fl.points, closed: fl.closed) }
+            case .pipeRun(let nid, let rid): if let run = p.pipeNetworks.first(where: { $0.id == nid })?.run(id: rid) { along(run.points, closed: false) }
+            case .structure(let nid, let sid): if let st = p.pipeNetworks.first(where: { $0.id == nid })?.structure(id: sid), st.location.distance(to: q) <= near { out.append(st.rimElevation) }
+            case .parcel, .alignment, .pdf: out.append(0)
+            case .xref, .pointCloud: break
+            }
+        }
+        return out
+    }
+
+    /// How far MOVE, COPY and ALIGN raise what they move, from the heights of the two points picked.
+    /// The second point has to carry a height (an object snap, a pick on an object in the 3D view, or a
+    /// typed x,y,z; none of them with OSNAPZ at 1, bar the typed one); the first one's is its own or, when
+    /// it has none (a free pick), the one height the objects all sit at. A typed @dx,dy,dz says the rise
+    /// outright.
+    static func rise(from base: Double?, to target: Double?, typed: Double?, moving refs: [EntityRef], in p: Project) -> Double {
+        if let typed { return typed }
+        guard let target, let from = base ?? commonElevation(of: refs, in: p) else { return 0 }
+        return target - from
+    }
+
+    /// The line MOVE and COPY log about a change of height.
+    static func riseNote(_ dz: Double, raised n: Int, of total: Int, unit: String) -> String? {
+        guard abs(dz) > 1e-12 else { return nil }
+        if n == 0 { return "Nothing selected has a height of its own: nothing was raised or lowered." }
+        var s = String(format: "%@ %.4f %@", dz > 0 ? "Raised" : "Lowered", abs(dz), unit)
+        if n < total { s += " (\(n) of \(total) object\(total == 1 ? "" : "s"): the rest have no height of their own)" }
+        return s + "."
+    }
+
     /// Copies the objects, transformed; returns the new references.
     @discardableResult
     static func duplicate(_ refs: [EntityRef], by t: Transform2D, in p: inout Project) -> [EntityRef] {
@@ -399,8 +515,11 @@ enum CommandSupport {
     static func snap(near c: Point2D, tolerance tol: Double, modes: Set<OsnapMode>, base: Point2D?, _ doc: ProjectDocument) -> SnapResult? {
         guard !modes.isEmpty else { return nil }
         let p = doc.project
-        var candidates: [(Point2D, OsnapMode, Double)] = []  // point, mode, priority weight
-        func add(_ q: Point2D, _ m: OsnapMode, _ w: Double) { if q.distance(to: c) <= tol { candidates.append((q, m, w)) } }
+        var candidates: [(Point2D, OsnapMode, Double, Double?)] = []  // point, mode, priority weight, elevation
+        func add(_ q: Point2D, _ m: OsnapMode, _ w: Double, _ z: Double? = nil) { if q.distance(to: c) <= tol { candidates.append((q, m, w, z)) } }
+        /// Everything snapped to has an elevation, as in AutoCAD: its own, and 0 for what is flat.
+        func height(_ e: DrawingEntity) -> Double? { e.elevation }
+        func height(_ z: Double) -> Double? { z }
         let window = Bounds2D(minX: c.x - tol, minY: c.y - tol, maxX: c.x + tol, maxY: c.y + tol)
         func near(_ b: Bounds2D?) -> Bool {
             guard let b else { return false }
@@ -416,7 +535,7 @@ enum CommandSupport {
             guard let b = doc.cache.bounds(of: e, project: p), b.expanded(by: tol).minX <= c.x, b.expanded(by: tol).maxX >= c.x, b.expanded(by: tol).minY <= c.y, b.expanded(by: tol).maxY >= c.y else { continue }
             if case .insert(_, let pl, _) = e.geometry {
                 // INSertion snap on the reference itself, then its resolved pieces.
-                if modes.contains(.node) || modes.contains(.endpoint) { add(pl.position, .node, 0.1) }
+                if modes.contains(.node) || modes.contains(.endpoint) { add(pl.position, .node, 0.1, height(e)) }
                 for r in doc.cache.resolved(e, project: p) {
                     if let rb = r.bounds, rb.expanded(by: tol).minX <= c.x, rb.expanded(by: tol).maxX >= c.x, rb.expanded(by: tol).minY <= c.y, rb.expanded(by: tol).maxY >= c.y { nearEntities.append(r) }
                 }
@@ -436,36 +555,43 @@ enum CommandSupport {
         let c0 = c
         if modes.contains(.node) || modes.contains(.nearest) {
             for c in p.pointClouds where !c.isUnloaded && !hidden.contains(.pointCloud(c.id)) && visible.contains(c.layer.lowercased()) && near(c.bounds(drawingUnit: p.linearUnit)) {
-                if let q = doc.pointClouds.nearestPoint(to: c0, in: c, tolerance: tol) { nearEntities.append(DrawingEntity(geometry: .point(q.plan))) }
+                // A point of a cloud has its own elevation, whatever it is.
+                if let q = doc.pointClouds.nearestPoint(to: c0, in: c, tolerance: tol) {
+                    nearEntities.append(DrawingEntity(elevation: q.z, geometry: .point(q.plan)))
+                }
             }
         }
         for e in nearEntities {
-            if modes.contains(.endpoint) { for q in e.endpoints { add(q, .endpoint, 0) } }
-            if modes.contains(.midpoint) { for q in e.midpoints { add(q, .midpoint, 0.3) } }
-            if modes.contains(.center) { for q in e.centers { add(q, .center, 0.3) } }
-            if modes.contains(.quadrant) { for q in e.quadrants { add(q, .quadrant, 0.4) } }
-            if modes.contains(.node), case .point(let q) = e.geometry { add(q, .node, 0) }
-            if modes.contains(.node), case .text(let q, _, _, _) = e.geometry { add(q, .node, 0.2) }
+            let z = height(e)
+            if modes.contains(.endpoint) { for q in e.endpoints { add(q, .endpoint, 0, z) } }
+            if modes.contains(.midpoint) { for q in e.midpoints { add(q, .midpoint, 0.3, z) } }
+            if modes.contains(.center) { for q in e.centers { add(q, .center, 0.3, z) } }
+            if modes.contains(.quadrant) { for q in e.quadrants { add(q, .quadrant, 0.4, z) } }
+            if modes.contains(.node), case .point(let q) = e.geometry { add(q, .node, 0, z) }
+            if modes.contains(.node), case .text(let q, _, _, _) = e.geometry { add(q, .node, 0.2, z) }
             if let b = base {
-                if modes.contains(.perpendicular) { for q in e.perpendicularPoints(from: b) { add(q, .perpendicular, 0.5) } }
-                if modes.contains(.tangent) { for q in e.tangentPoints(from: b) { add(q, .tangent, 0.5) } }
+                if modes.contains(.perpendicular) { for q in e.perpendicularPoints(from: b) { add(q, .perpendicular, 0.5, z) } }
+                if modes.contains(.tangent) { for q in e.tangentPoints(from: b) { add(q, .tangent, 0.5, z) } }
             }
         }
         if modes.contains(.intersection), nearEntities.count >= 2 {
             for i in 0..<nearEntities.count { for j in (i + 1)..<nearEntities.count {
-                for q in CadGeometry.intersections(nearEntities[i], nearEntities[j]) { add(q, .intersection, 0) }
+                // Where two lines cross in plan they need not meet in height: the crossing takes the first one's
+                // (AutoCAD's apparent intersection does the same).
+                let z = height(nearEntities[i])
+                for q in CadGeometry.intersections(nearEntities[i], nearEntities[j]) { add(q, .intersection, 0, z) }
             } }
         }
         // Civil objects: vertices and nodes.
         if modes.contains(.node) || modes.contains(.endpoint) {
             // The box test comes first and builds nothing: with thousands of points this runs on every mouse move.
-            if doc.viewState.showPoints { for pt in p.points where abs(pt.location.x - c.x) <= tol && abs(pt.location.y - c.y) <= tol && !hidden.contains(.cogoPoint(pt.id)) { add(pt.location.plan, .node, 0) } }
-            if doc.viewState.showPipeNetworks { for n in p.pipeNetworks { for s in n.structures where near(Bounds2D(points: [s.location])) && !hidden.contains(.structure(network: n.id, structure: s.id)) { add(s.location, .node, 0) } } }
+            if doc.viewState.showPoints { for pt in p.points where abs(pt.location.x - c.x) <= tol && abs(pt.location.y - c.y) <= tol && !hidden.contains(.cogoPoint(pt.id)) { add(pt.location.plan, .node, 0, height(pt.location.z)) } }
+            if doc.viewState.showPipeNetworks { for n in p.pipeNetworks { for s in n.structures where near(Bounds2D(points: [s.location])) && !hidden.contains(.structure(network: n.id, structure: s.id)) { add(s.location, .node, 0, height(s.rimElevation)) } } }
         }
         if doc.viewState.showPipeNetworks {
             for n in p.pipeNetworks { for r in n.runs where near(r.bounds) && !hidden.contains(.pipeRun(network: n.id, run: r.id)) {
-                if modes.contains(.endpoint) { for v in r.points { add(v.plan, .endpoint, 0) } }
-                if modes.contains(.midpoint), r.points.count >= 2 { for i in 1..<r.points.count { add(r.points[i - 1].plan.interpolated(to: r.points[i].plan, t: 0.5), .midpoint, 0.3) } }
+                if modes.contains(.endpoint) { for v in r.points { add(v.plan, .endpoint, 0, height(v.z)) } }
+                if modes.contains(.midpoint), r.points.count >= 2 { for i in 1..<r.points.count { add(r.points[i - 1].plan.interpolated(to: r.points[i].plan, t: 0.5), .midpoint, 0.3, height((r.points[i - 1].z + r.points[i].z) / 2)) } }
             } }
         }
         for site in p.sites {
@@ -474,10 +600,13 @@ enum CommandSupport {
                 if modes.contains(.midpoint) { for s in pc.segments { add(s.start.interpolated(to: s.end, t: 0.5), .midpoint, 0.3) } }
             } }
             if doc.viewState.showFeatureLines { for fl in site.featureLines where near(fl.bounds) && !hidden.contains(.featureLine(site: site.id, line: fl.id)) {
-                if modes.contains(.endpoint) { for v in fl.points { add(v.plan, .endpoint, 0) } }
+                if modes.contains(.endpoint) { for v in fl.points { add(v.plan, .endpoint, 0, height(v.z)) } }
                 if modes.contains(.midpoint), fl.points.count >= 2 {
                     let n = fl.closed ? fl.points.count : fl.points.count - 1
-                    for i in 0..<n { add(fl.points[i].plan.interpolated(to: fl.points[(i + 1) % fl.points.count].plan, t: 0.5), .midpoint, 0.3) }
+                    for i in 0..<n {
+                        let a = fl.points[i], b = fl.points[(i + 1) % fl.points.count]
+                        add(a.plan.interpolated(to: b.plan, t: 0.5), .midpoint, 0.3, height((a.z + b.z) / 2))
+                    }
                 }
             } }
         }
@@ -487,11 +616,17 @@ enum CommandSupport {
             if modes.contains(.node) { for pi in a.pis { add(pi.location, .node, 0.2) } }
         }
         if modes.contains(.nearest) {
-            for e in nearEntities { if let (q, _) = e.closestPoint(to: c) { add(q, .nearest, 1.5) } }
+            for e in nearEntities { if let (q, _) = e.closestPoint(to: c) { add(q, .nearest, 1.5, height(e)) } }
         }
         guard !candidates.isEmpty else { return nil }
         let best = candidates.min { ($0.0.distance(to: c) / tol + $0.2) < ($1.0.distance(to: c) / tol + $1.2) }!
-        return SnapResult(point: best.0, mode: best.1)
+        // Things that share a spot in plan (a flat line ending on a COGO point): the one that is not flat says how high it is.
+        let here = candidates.filter { $0.0.distance(to: best.0) <= tol * 1e-3 }.map { $0.3 ?? 0 }
+        var z = best.3 ?? 0
+        if z == 0, let other = here.first(where: { $0 != 0 }) { z = other }
+        var others: [Double] = []
+        for v in here where v != z && !others.contains(v) { others.append(v) }
+        return SnapResult(point: best.0, mode: best.1, elevation: z, otherElevations: others)
     }
 }
 

@@ -1,0 +1,20 @@
+# A point cloud in the orthographic 3D view, seen from the north (run with CIVILSTUDIO_SNAPSHOT_LAYOUT=model
+# on a drawing with a ground surface and a point cloud attached by CIVILSTUDIO_SNAPSHOT_POINTCLOUD).
+# The view is switched to orthographic, framed on the cloud and turned by a drag to look back from the
+# north-east. The cloud used to vanish there: its shading depth was taken along the drawing's north axis
+# instead of along the line of sight, and a point with none was not drawn. @cam3d logs the camera.
+@zoom
+@wait
+@wait
+@wait
+@projection3d orthographic
+@select pointcloud
+@frame3d selection
+@deselect
+@wait
+@orbit3d 0.5,0.5,400,0
+@wait
+@wait
+@wait
+@wait
+@cam3d

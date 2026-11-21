@@ -131,6 +131,8 @@ struct DraftingSettingsSheet: View {
                 Button("Select All") { engine.osnapModes = Set(OsnapMode.allCases) }
                 Button("Clear All") { engine.osnapModes = [] }
             }.controlSize(.small)
+            Toggle("Replace Z value with current elevation (OSNAPZ)", isOn: $engine.snapFlat)
+            Text("Off: an object snap takes the elevation of what it lands on (0 on flat linework), and MOVE, COPY, ALIGN and grips go up or down to it. On: snaps are flat and they stay in plan. A point typed as x,y,z keeps its height either way.").font(.caption).foregroundStyle(.secondary)
             Divider()
             Toggle("Ortho Mode (F8)", isOn: $engine.orthoMode)
             Toggle("Dynamic Input (F12)", isOn: $engine.dynamicInput)

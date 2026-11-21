@@ -349,6 +349,17 @@ final class CommandEngine: ObservableObject {
     @Published var osnapEnabled = true
     @Published var dynamicInput = true
     @Published var osnapModes: Set<OsnapMode> = [.endpoint, .midpoint, .center, .intersection, .node, .perpendicular]
+    /// AutoCAD's OSNAPZ. Off (0, as AutoCAD starts): an object snap gives the elevation of what it lands
+    /// on, and MOVE, COPY, ALIGN and grips go up or down to it. On (1): snaps are flat, as if everything
+    /// were at elevation 0, and those commands stay in plan. A point typed as x,y,z keeps its height
+    /// either way. Kept from one session to the next; a headless run starts at 0 and saves nothing.
+    @Published var snapFlat: Bool = CommandEngine.keepsSettings && UserDefaults.standard.bool(forKey: "osnapZ") {
+        didSet { if CommandEngine.keepsSettings, snapFlat != oldValue { UserDefaults.standard.set(snapFlat, forKey: "osnapZ") } }
+    }
+    private static let keepsSettings: Bool = {
+        let env = ProcessInfo.processInfo.environment
+        return env["CIVILSTUDIO_SNAPSHOT"] == nil && env["CIVILSTUDIO_AGENT"] != "1"
+    }()
     @Published var showCommandLine = true
 
     var cursor: Point2D?
@@ -363,10 +374,26 @@ final class CommandEngine: ObservableObject {
     /// The window rectangle of the last window/crossing selection (STRETCH).
     var lastSelectionWindow: Bounds2D?
     private(set) var lastPoint: Point2D?
-    /// The elevation of `lastPoint` when it was picked in the 3D view (a snap or a spot on an object);
-    /// nil for a point from the plan view or the keyboard, which has none of its own.
+    /// The elevation of `lastPoint` when it has one: picked in the 3D view (a snap or a spot on an
+    /// object), snapped in the plan view onto something with a height, or typed as x,y,z. Nil for a free
+    /// pick in the plan view, a snap onto flat linework, or a point typed as x,y.
     private(set) var lastPointElevation: Double?
+    /// The rise typed with a relative point (@dx,dy,dz): how far up from the point before.
+    private(set) var lastPointRise: Double?
+    /// The elevations of whatever else was at the same spot in plan as the snap `lastPoint` took.
+    private(set) var lastPointOtherElevations: [Double] = []
+    private var clickOtherElevations: [Double] = []
+    /// The height `lastPoint` has from what it is on: its elevation, unless it was a spot in empty space in
+    /// the 3D view (which has the level the view looks at, not a height of anything). What MOVE, COPY and
+    /// ALIGN go up or down by.
+    var lastPointHeight: Double? { lastPointInSpace || (snapFlat && !lastPointTyped) ? nil : lastPointElevation }
+    private(set) var lastPointInSpace = false
+    private var clickInSpace = false
+    /// Whether `lastPoint` was typed (a displacement typed as dx,dy,dz is a rise; a pick is not).
+    private(set) var lastPointTyped = false
     private var clickElevation: Double?
+    private var clickRise: Double?
+    private var clickTyped = false
     private(set) var lastDirection: Double?
     private var active: CadCommand?
     private var activeNames: [String] = []
@@ -414,7 +441,7 @@ final class CommandEngine: ObservableObject {
         StakeoutCommand.self, StakeoutReportCommand.self, TrenchTemplateCommand.self, TrenchMaterialsCommand.self,
         HardscapeCommand.self, HardscapeReportCommand.self, FormworkCommand.self, HardscapeSurfacesCommand.self,
         LayerCommand.self, LayerCLICommand.self, LayOnCommand.self, LayThwCommand.self, LayUnisoCommand.self, LayMcurCommand.self, LayOffCommand.self, LayIsoCommand.self, LayFrzCommand.self, LayLckCommand.self, LayUlkCommand.self, LayCurCommand.self, LayMchCommand.self, LayDelCommand.self,
-        ZoomCommand.self, PanCommand.self, RegenCommand.self, UndoCommand.self, RedoCommand.self, SelectCommand.self, PropertiesCommand.self, OsnapCommand.self, OrthoCommand.self, PerspectiveCommand.self, HelpCommand.self, QuickElevationEditCommand.self, ElevationsFromSurfaceCommand.self, RaiseLowerCommand.self, SetGradeCommand.self, FeatureLineFromObjectsCommand.self, ParcelFromObjectsCommand.self, AlignmentFromObjectsCommand.self,
+        ZoomCommand.self, PanCommand.self, OsnapZCommand.self, RegenCommand.self, UndoCommand.self, RedoCommand.self, SelectCommand.self, PropertiesCommand.self, OsnapCommand.self, OrthoCommand.self, PerspectiveCommand.self, HelpCommand.self, QuickElevationEditCommand.self, ElevationsFromSurfaceCommand.self, RaiseLowerCommand.self, SetGradeCommand.self, FeatureLineFromObjectsCommand.self, ParcelFromObjectsCommand.self, AlignmentFromObjectsCommand.self,
         CatalogLibraryCommand.self, CatalogLibraryCLICommand.self, CatalogExportCLICommand.self,
         PipeRunCommand.self, PlaceStructureCommand.self, InsertNodeCommand.self, PipeRunFromObjectsCommand.self, PipeCatalogCommand.self, StructureCatalogCommand.self, TakeoffCommand.self,
         CogoInverseCommand.self, PointByBearingCommand.self, PointsFromEntitiesCommand.self, ApplyDescriptionKeysCommand.self, DescriptionKeysCommand.self, CreateSurfaceCommand.self,
@@ -545,13 +572,17 @@ final class CommandEngine: ObservableObject {
     // MARK: Input from the canvas
 
     /// A click at a (snapped) point while a point/distance/angle prompt is up.
-    func clickPoint(_ p: Point2D, elevation: Double? = nil) {
+    func clickPoint(_ p: Point2D, elevation: Double? = nil, onObject: Bool = true, otherElevations: [Double] = []) {
         guard let pr = prompt else { return }
         switch pr.kind {
         case .point, .distance, .angle:
             clickElevation = elevation
+            clickInSpace = !onObject
+            clickOtherElevations = elevation == nil ? [] : otherElevations
             deliver(.point(p))
             clickElevation = nil
+            clickInSpace = false
+            clickOtherElevations = []
         default: break
         }
     }
@@ -649,7 +680,15 @@ final class CommandEngine: ObservableObject {
         if case .keyword = pr.kind, matchKeyword(raw, pr.options) == nil, pr.options.contains(where: { !$0.keyword.isEmpty }) {
             log("Invalid option keyword."); return
         }
-        if let input = parse(raw, for: pr) { deliver(input) } else { log("Invalid input for this prompt: \(raw)") }
+        if let input = parse(raw, for: pr) {
+            // A point typed with a third number has a height: x,y,z says it, @dx,dy,dz the rise from the point before.
+            if case .point = input, let z = typedHeight(raw) {
+                if z.relative { clickRise = z.value; clickElevation = lastPointElevation.map { $0 + z.value } } else { clickElevation = z.value }
+            }
+            if case .point = input { clickTyped = true }
+            deliver(input)
+            clickElevation = nil; clickRise = nil; clickTyped = false
+        } else { log("Invalid input for this prompt: \(raw)") }
     }
 
     private func handleSelectionKeyword(_ raw: String) {
@@ -771,6 +810,16 @@ final class CommandEngine: ObservableObject {
         return p
     }
 
+    /// The third number of a typed point: "x,y,z" or "@dx,dy,dz".
+    func typedHeight(_ s: String) -> (value: Double, relative: Bool)? {
+        var t = s.replacingOccurrences(of: " ", with: "")
+        let relative = t.hasPrefix("@")
+        if relative { t.removeFirst() }
+        let parts = t.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3, Double(parts[0]) != nil, Double(parts[1]) != nil, let z = Double(parts[2]) else { return nil }
+        return (z, relative)
+    }
+
     // MARK: Delivery
 
     private func deliver(_ input: CommandInput) {
@@ -795,6 +844,10 @@ final class CommandEngine: ObservableObject {
             if let b = basePoint(of: prompt) { lastDirection = (p - b).angle }
             lastPoint = p
             lastPointElevation = clickElevation
+            lastPointRise = clickRise
+            lastPointInSpace = clickInSpace
+            lastPointOtherElevations = clickOtherElevations
+            lastPointTyped = clickTyped
             snapOverride = nil
             osnapSuppressedOnce = false
         }
@@ -861,4 +914,11 @@ enum OsnapMode: String, CaseIterable, Identifiable {
 struct SnapResult {
     var point: Point2D
     var mode: OsnapMode
+    /// The elevation of what was snapped to: a point of a cloud, a COGO point, a vertex of a superline or
+    /// a pipe, the rim of a structure, the elevation linework is drawn at; 0 on what is flat (linework at
+    /// 0, parcels, alignments, PDF sheets), as in AutoCAD.
+    var elevation: Double? = nil
+    /// The elevations of the other things snapped to at the same spot in plan (a flat line ending on a
+    /// COGO point gives the point's elevation, with the line's 0 here).
+    var otherElevations: [Double] = []
 }

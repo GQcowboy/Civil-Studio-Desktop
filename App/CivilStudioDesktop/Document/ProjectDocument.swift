@@ -169,6 +169,7 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
             for x in p.xrefs where off.contains(x.id) { refs.insert(.xref(x.id)) }
             for c in p.pointClouds where off.contains(c.id) { refs.insert(.pointCloud(c.id)) }
             for a in p.alignments where off.contains(a.id) { refs.insert(.alignment(a.id)) }
+            for s in p.sites { for fl in s.featureLines where off.contains(fl.id) { refs.insert(.featureLine(site: s.id, line: fl.id)) } }
             for n in p.pipeNetworks where off.contains(n.id) {
                 for r in n.runs { refs.insert(.pipeRun(network: n.id, run: r.id)) }
                 for s in n.structures { refs.insert(.structure(network: n.id, structure: s.id)) }

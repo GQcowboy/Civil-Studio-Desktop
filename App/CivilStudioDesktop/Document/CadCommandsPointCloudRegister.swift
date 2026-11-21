@@ -120,8 +120,9 @@ final class PointCloudRegisterCommand: CadCommand {
         let p = ctx.project, tol = PointCloudPick.tolerance(ctx) * 3
         let candidates = cloudID.flatMap { p.pointCloud(id: $0) }.map { [$0] } ?? PointCloudPick.clouds(at: w, ctx)
         var best: (PointCloud, Point3D, Double)?
+        let z = ctx.engine.lastPointElevation
         for c in candidates where !c.isUnloaded {
-            if let z = ctx.engine.lastPointElevation {
+            if let z {
                 for q in ctx.document.pointClouds.points(near: w, radius: tol, in: c) {
                     let d = ((q.x - w.x) * (q.x - w.x) + (q.y - w.y) * (q.y - w.y) + (q.z - z) * (q.z - z)).squareRoot()
                     if d <= tol * 2, best == nil || d < best!.2 { best = (c, q, d) }
@@ -129,6 +130,16 @@ final class PointCloudRegisterCommand: CadCommand {
             } else if let q = ctx.document.pointClouds.nearestPoint(to: w, in: c, tolerance: tol) {
                 let d = q.plan.distance(to: w)
                 if best == nil || d < best!.2 { best = (c, q, d) }
+            }
+        }
+        // A snap in the plan view may have landed on something else at that spot, at another height (a COGO
+        // point under the cloud): the cloud's own point there in plan is still the one meant.
+        if best == nil, z != nil {
+            for c in candidates where !c.isUnloaded {
+                if let q = ctx.document.pointClouds.nearestPoint(to: w, in: c, tolerance: tol) {
+                    let d = q.plan.distance(to: w)
+                    if best == nil || d < best!.2 { best = (c, q, d) }
+                }
             }
         }
         return best.map { ($0.0, $0.1) }

@@ -255,6 +255,7 @@ public struct Project: Codable, Hashable, Sendable {
         pointGroups.map { Switchable(kind: "point group", name: $0.name, id: $0.id) }
             + surfaces.map { Switchable(kind: "surface", name: $0.name, id: $0.id) }
             + alignments.map { Switchable(kind: "alignment", name: $0.name, id: $0.id) }
+            + sites.flatMap { $0.featureLines.map { Switchable(kind: "superline", name: $0.name, id: $0.id) } }
             + corridors.map { Switchable(kind: "corridor", name: $0.name, id: $0.id) }
             + pipeNetworks.map { Switchable(kind: "pipe network", name: $0.name, id: $0.id) }
             + hardscapes.flatMap { h in h.listedLevels.map { Switchable(kind: "surface", name: h.surfaceName($0), id: h.surfaceID($0)) } }
@@ -274,7 +275,12 @@ public struct Project: Codable, Hashable, Sendable {
         if t == "*" || t == "all" { return all }
         let named = all.filter { $0.name.lowercased() == t }
         if !named.isEmpty { return named }
-        let kinds: [String: String] = ["point groups": "point group", "groups": "point group", "surfaces": "surface", "alignments": "alignment", "corridors": "corridor", "pipe networks": "pipe network", "networks": "pipe network", "hardscapes": "hardscape", "hardscape": "hardscape",
+        // A site's name is every superline in it.
+        if let site = sites.first(where: { $0.name.lowercased() == t }) {
+            let ids = Set(site.featureLines.map(\.id))
+            return all.filter { $0.kind == "superline" && ids.contains($0.id) }
+        }
+        let kinds: [String: String] = ["point groups": "point group", "groups": "point group", "surfaces": "surface", "alignments": "alignment", "superlines": "superline", "feature lines": "superline", "corridors": "corridor", "pipe networks": "pipe network", "networks": "pipe network", "hardscapes": "hardscape", "hardscape": "hardscape",
                                        "blocks": "block", "references": "reference", "xrefs": "reference", "pdfs": "PDF", "point clouds": "point cloud", "clouds": "point cloud"]
         guard let kind = kinds[t] else { return [] }
         return all.filter { $0.kind == kind }
@@ -301,7 +307,7 @@ public struct Project: Codable, Hashable, Sendable {
     mutating func forgetHiddenObjectsThatAreGone() {
         guard !hidden.ids.isEmpty else { return }
         var live = Set(pointGroups.map(\.id) + surfaces.map(\.id) + alignments.map(\.id) + corridors.map(\.id) + pipeNetworks.map(\.id) + hardscapes.map(\.id) + blocks.map(\.id) + xrefs.map(\.id) + pointClouds.map(\.id))
-        for site in sites { live.insert(site.id); for g in site.gradingGroups { live.insert(g.id) } }
+        for site in sites { live.insert(site.id); for g in site.gradingGroups { live.insert(g.id) }; for fl in site.featureLines { live.insert(fl.id) } }
         // The surfaces a hardscape lists have eyes of their own.
         for h in hardscapes { for level in h.listedLevels { live.insert(h.surfaceID(level)) } }
         hidden.ids.formIntersection(live)
@@ -620,6 +626,45 @@ public struct Project: Codable, Hashable, Sendable {
 
     public mutating func transformEntities(_ ids: Set<UUID>, by t: Transform2D) {
         for i in entities.indices where ids.contains(entities[i].id) { entities[i] = t.apply(entities[i]) }
+    }
+
+    // MARK: Raising and lowering (MOVE and COPY between two points that carry elevations)
+
+    public mutating func raiseEntities(_ ids: Set<UUID>, by dz: Double) {
+        for i in entities.indices where ids.contains(entities[i].id) { entities[i].elevation += dz }
+    }
+
+    public mutating func raisePoints(_ ids: Set<UUID>, by dz: Double) {
+        for i in points.indices where ids.contains(points[i].id) { points[i].location.z += dz }
+    }
+
+    public mutating func raiseFeatureLines(_ ids: Set<UUID>, by dz: Double) {
+        for si in sites.indices { for li in sites[si].featureLines.indices where ids.contains(sites[si].featureLines[li].id) {
+            for vi in sites[si].featureLines[li].points.indices { sites[si].featureLines[li].points[vi].z += dz }
+        } }
+    }
+
+    /// Raises the inverts of whole pipe runs. A structure is raised only when it is named itself: its rim
+    /// is the ground's, not the pipe's.
+    public mutating func raisePipeRuns(_ ids: Set<UUID>, by dz: Double) {
+        for ni in pipeNetworks.indices { for ri in pipeNetworks[ni].runs.indices where ids.contains(pipeNetworks[ni].runs[ri].id) {
+            for vi in pipeNetworks[ni].runs[ri].points.indices { pipeNetworks[ni].runs[ri].points[vi].z += dz }
+        } }
+    }
+
+    /// Raises structures whole: rim, a sump that was set by hand and the inverts set on their ports.
+    public mutating func raiseStructures(_ ids: Set<UUID>, by dz: Double) {
+        for ni in pipeNetworks.indices { for si in pipeNetworks[ni].structures.indices where ids.contains(pipeNetworks[ni].structures[si].id) {
+            pipeNetworks[ni].structures[si].rimElevation += dz
+            if let s = pipeNetworks[ni].structures[si].sumpOverride { pipeNetworks[ni].structures[si].sumpOverride = s + dz }
+            pipeNetworks[ni].structures[si].portInverts = pipeNetworks[ni].structures[si].portInverts.mapValues { $0 + dz }
+        } }
+    }
+
+    /// Raises point clouds; their crops and classification regions go with them.
+    public mutating func raisePointClouds(_ ids: Set<UUID>, by dz: Double) {
+        let up = Transform3D.translation(Point3D(x: 0, y: 0, z: dz))
+        for i in pointClouds.indices where ids.contains(pointClouds[i].id) { pointClouds[i] = pointClouds[i].applying(up) }
     }
 
     /// Civil 3D rejects duplicate names within a collection.

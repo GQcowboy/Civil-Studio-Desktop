@@ -57,6 +57,9 @@ final class MoveCommand: SelectionCommandBase, CadCommand {
     static let title = "Move"
     static let help = "Displaces objects a specified distance in a specified direction"
     var base: Point2D?
+    /// The base point's elevation, when it has one (see `CommandSupport.rise`).
+    var baseZ: Double?
+    private var baseTyped = false
 
     func begin(_ ctx: CommandContext) -> CommandStep {
         if let step = selectFirst(ctx) { return step }
@@ -70,21 +73,35 @@ final class MoveCommand: SelectionCommandBase, CadCommand {
         case .selection(let r): refs = r; return refs.isEmpty ? .done : basePrompt()
         case .keyword("D"): return .prompt(Prompt(message: "Specify displacement <dx,dy>", kind: .point(base: .zero)))
         case .point(let p):
-            if let b = base { apply(Transform2D.translation(p - b), ctx); return .done }
-            if case .point(let promptBase) = ctx.engine.currentPrompt?.kind, promptBase == .zero { apply(Transform2D.translation(p - .zero), ctx); return .done }
+            let z = ctx.engine.lastPointHeight
+            if let b = base {
+                // Between two points that carry elevations the objects go up or down with the move.
+                apply(Transform2D.translation(p - b), rise: CommandSupport.rise(from: baseZ, to: z, typed: ctx.engine.lastPointRise, moving: refs, in: ctx.project), ctx)
+                return .done
+            }
+            // A typed displacement: dx,dy or dx,dy,dz.
+            if case .point(let promptBase) = ctx.engine.currentPrompt?.kind, promptBase == .zero { apply(Transform2D.translation(p - .zero), rise: ctx.engine.lastPointTyped ? ctx.engine.lastPointRise ?? z ?? 0 : 0, ctx); return .done }
             base = p
+            baseZ = CommandSupport.baseHeight(ctx, at: p, moving: refs)
+            baseTyped = ctx.engine.lastPointTyped
             return .prompt(Prompt(message: "Specify second point", kind: .point(base: p), defaultValue: "use first point as displacement"))
         case .enter:
-            if let b = base { apply(Transform2D.translation(b - .zero), ctx) }
+            // The first point as the displacement: typed as dx,dy,dz it says the rise too.
+            if let b = base { apply(Transform2D.translation(b - .zero), rise: baseTyped ? baseZ ?? 0 : 0, ctx) }
             return .done
         default: return .done
         }
     }
 
-    func apply(_ t: Transform2D, _ ctx: CommandContext) {
+    func apply(_ t: Transform2D, rise: Double = 0, _ ctx: CommandContext) {
         let r = refs
-        ctx.edit { CommandSupport.transform(r, by: t, in: &$0) }
+        var raised = 0
+        ctx.edit {
+            CommandSupport.transform(r, by: t, in: &$0)
+            raised = CommandSupport.raise(r, by: rise, in: &$0)
+        }
         ctx.viewState.selectedRefs = r
+        if let note = CommandSupport.riseNote(rise, raised: raised, of: r.count, unit: ctx.project.linearUnit.abbreviation) { ctx.log(note) }
     }
 
     func preview(cursor: Point2D?, _ ctx: CommandContext) -> [PreviewShape] {
@@ -98,6 +115,7 @@ final class CopyCommand: SelectionCommandBase, CadCommand {
     static let title = "Copy"
     static let help = "Duplicates objects"
     private var base: Point2D?
+    private var baseZ: Double?
     private var copies = 0
 
     func begin(_ ctx: CommandContext) -> CommandStep {
@@ -112,11 +130,19 @@ final class CopyCommand: SelectionCommandBase, CadCommand {
         case .point(let p):
             if let b = base {
                 let r = refs
-                ctx.edit { CommandSupport.duplicate(r, by: .translation(p - b), in: &$0) }
+                // Between two points that carry elevations the copies go up or down too.
+                let rise = CommandSupport.rise(from: baseZ, to: ctx.engine.lastPointHeight, typed: ctx.engine.lastPointRise, moving: r, in: ctx.project)
+                var raised = 0
+                ctx.edit {
+                    let made = CommandSupport.duplicate(r, by: .translation(p - b), in: &$0)
+                    raised = CommandSupport.raise(made, by: rise, in: &$0)
+                }
+                if let note = CommandSupport.riseNote(rise, raised: raised, of: r.count, unit: ctx.project.linearUnit.abbreviation) { ctx.log(note) }
                 copies += 1
                 return .prompt(Prompt(message: "Specify second point", kind: .point(base: b), options: [PromptOption("E", "Exit"), PromptOption("U", "Undo")], defaultValue: "Exit"))
             }
             base = p
+            baseZ = CommandSupport.baseHeight(ctx, at: p, moving: refs)
             return .prompt(Prompt(message: "Specify second point", kind: .point(base: p), defaultValue: "use first point as displacement"))
         case .enter:
             if let b = base, copies == 0 { let r = refs; ctx.edit { CommandSupport.duplicate(r, by: .translation(b - .zero), in: &$0) } }
@@ -993,10 +1019,25 @@ final class AlignCommand: SelectionCommandBase, CadCommand {
     static let title = "Align"
     static let help = "Aligns objects with other objects using source and destination point pairs"
     private var pts: [Point2D] = []
+    /// The elevation each point carried, when it had one.
+    private var zs: [Double?] = []
+    private var typedRise: Double?
 
     func begin(_ ctx: CommandContext) -> CommandStep {
         if let step = selectFirst(ctx) { return step }
         return .prompt(Prompt(message: "Specify first source point", kind: .point(base: nil)))
+    }
+
+    /// The first pair says how far up or down: from the first source point's height to its destination's.
+    private func move(_ t: Transform2D, _ ctx: CommandContext) {
+        let r = refs
+        let rise = CommandSupport.rise(from: zs[0], to: zs[1], typed: typedRise, moving: r, in: ctx.project)
+        var raised = 0
+        ctx.edit {
+            CommandSupport.transform(r, by: t, in: &$0)
+            raised = CommandSupport.raise(r, by: rise, in: &$0)
+        }
+        if let note = CommandSupport.riseNote(rise, raised: raised, of: r.count, unit: ctx.project.linearUnit.abbreviation) { ctx.log(note) }
     }
 
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
@@ -1004,6 +1045,8 @@ final class AlignCommand: SelectionCommandBase, CadCommand {
         case .selection(let r): refs = r; return refs.isEmpty ? .done : .prompt(Prompt(message: "Specify first source point", kind: .point(base: nil)))
         case .point(let p):
             pts.append(p)
+            zs.append(pts.count == 1 ? CommandSupport.baseHeight(ctx, at: p, moving: refs) : ctx.engine.lastPointHeight)
+            if pts.count == 2 { typedRise = ctx.engine.lastPointRise }
             switch pts.count {
             case 1: return .prompt(Prompt(message: "Specify first destination point", kind: .point(base: p)))
             case 2: return .prompt(Prompt(message: "Specify second source point", kind: .point(base: nil), defaultValue: "continue"))
@@ -1011,14 +1054,12 @@ final class AlignCommand: SelectionCommandBase, CadCommand {
             default: return .prompt(Prompt(message: "Scale objects based on alignment points?", kind: .keyword, options: [PromptOption("Y", "Yes"), PromptOption("N", "No")], defaultValue: "N"))
             }
         case .enter where pts.count == 2:
-            let r = refs, t = Transform2D.translation(pts[1] - pts[0])
-            ctx.edit { CommandSupport.transform(r, by: t, in: &$0) }
+            move(Transform2D.translation(pts[1] - pts[0]), ctx)
             return .done
         case .keyword where pts.count == 4, .enter where pts.count == 4:
             var scale = false
             if case .keyword(let kk) = input { scale = kk == "Y" }
-            let r = refs, t = Transform2D.align(pts[0], pts[2], to: pts[1], pts[3], scale: scale)
-            ctx.edit { CommandSupport.transform(r, by: t, in: &$0) }
+            move(Transform2D.align(pts[0], pts[2], to: pts[1], pts[3], scale: scale), ctx)
             return .done
         default: return .done
         }

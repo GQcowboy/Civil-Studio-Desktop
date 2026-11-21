@@ -694,6 +694,60 @@ Convert to Arc (drag the midpoint to set the bulge) or Convert to Line.
 Superlines and pipe runs get the same vertex and midpoint grips (Add Vertex
 interpolates the elevation). Esc cancels a grip picked from the menu.
 
+## Moving in height: snaps carry elevations (OSNAPZ)
+
+An object snap gives a point its height as well as its place, in the plan view as in the 3D view, and
+MOVE, COPY and ALIGN use it: between two points that each have a height, what is moved goes up or down by
+the difference, so the point picked on it lands exactly on the point snapped to. Move a point cloud from
+one of its points onto a point of another cloud, a COGO point or a superline vertex and it arrives at
+that elevation; the command line says how far it went (`Lowered 105.0000 ft.`), and it is one undo step.
+
+**The switch.** This is AutoCAD's `OSNAPZ`, and it works the same way. At 0, as AutoCAD starts, snaps
+take the elevation of what they land on. At 1 ("Replace Z value with current elevation") snaps are flat,
+as if everything were at elevation 0, and MOVE, COPY, ALIGN and grips stay in plan. **SNAP Z** in the
+status bar is the switch (lit = snapping to elevations); it is also in the OSNAP menu beside it, in
+Drafting Settings, and on the command line as `OSNAPZ`. It is kept from one session to the next.
+
+**What a snap gives (OSNAPZ 0).** A point of a cloud, a COGO point, a vertex or the middle of a segment
+of a superline or a pipe (its invert), a structure (its rim), and the elevation linework is drawn at:
+a contour from a DWG at its elevation, and 0 for flat linework, parcels, alignments and PDF sheets. So a
+graded superline moved by its vertex onto the corner of a flat traced line drops to 0, as it does in
+Civil 3D; switch SNAP Z off for moves that should stay in plan. Anything picked on an object in the 3D
+view has the height it is seen at. A point typed as `x,y,z` has that height whatever the switch says;
+`@dx,dy,dz` as the second point says the rise outright, and a typed displacement (MOVE ▸ Displacement)
+takes a third number the same way.
+
+**What has no height.** A free pick in the plan view, and a spot in empty space in the 3D view. With
+none on the second point the move stays in plan. With none on the first, the move is measured from the
+one elevation the selection sits at, if it has one: a flat line picked anywhere and dropped on a cloud
+point goes up to it, as does a level superline or a single COGO point. A selection with no single
+elevation (a cloud, a sloping superline) needs its first point snapped on itself.
+
+**Several things at one spot.** Where the first point lands on more than one thing in plan (a flat line
+that ends on a COGO point), the one being moved says how high that spot is: the line moves from its own
+0, not from the point's elevation. For the second point, the one that is not flat is taken.
+
+**What goes up.** Plain entities (their elevation), COGO points, superlines (every vertex), pipe runs
+(every invert), structures (rim, a sump set by hand, inverts set on ports) and point clouds (with their
+crops and classification regions; the cloud stays level). A structure follows its pipe in plan as before
+but is raised only when it is selected itself, since its rim is the ground's. Parcels, alignments,
+xrefs and PDF sheets have no height and move in plan only; when part of a selection stays, the command
+line says so.
+
+**Grips.** A COGO point, a superline vertex, or an entity dragged whole by its Move grip takes the
+elevation of what it is dropped on (`Elevation 109.0000 from the snap.`), with SNAP Z on. Pipe vertices
+and structures keep theirs: an invert does not belong at the elevation of a ground shot it was dragged
+across.
+
+**Inquiry.** With SNAP Z on, ID gives the elevation of what it snapped to, and DIST between two snapped
+points reports the true distance, the rise and the slope, in the plan view as it already did in 3D.
+
+Not as AutoCAD: a free pick is not treated as being at elevation 0 (there, moving from a vertex at 100
+to a free pick drops the object 100). STRETCH, ROTATE, SCALE and MIRROR stay in plan.
+`docs/scripts/move-in-height-demo.txt` runs each case, both settings of the switch included, and logs
+the heights after (`@heights`, `@cloudz`); `docs/screenshots/move-in-height.png` is a cloud moved by
+typed points onto a COGO point, 105.79 ft up. `RaiseTests` covers the rise for each kind of object.
+
 ## Blocks
 
 AutoCAD-style blocks (`Packages/CivilCore/Sources/CivilCore/Model/Block.swift`,
@@ -1892,6 +1946,12 @@ curb or a pipe shows its section true. The choice is kept from one session to th
   behind it, while SceneKit's own camera is seated at what is being looked at with a near plane behind
   it: its single-precision numbers stay small where the view is tight, and what it draws stays under the
   snap marker however far in the view goes.
+- Point clouds are shaded (eye-dome lighting) by comparing each point's depth with its neighbours'. In the
+  orthographic view that depth is measured along the line of sight and compared against the height of
+  the view, so the shading is the same all over the picture and as strong as in perspective. (It used to
+  be taken along the drawing's north axis: seen from the north the whole cloud vanished, from the east or
+  west it was cut along a slanted plane, and what was left was shaded in bands. `docs/scripts/pointcloud-orthographic-demo.txt`
+  frames a cloud and turns the view to look from the north; `docs/screenshots/pointcloud-orthographic.png`.)
 
 Checked headless (`docs/scripts/model3d-snaps-orthographic-demo.txt`, `docs/screenshots/model3d-orthographic.png`):
 `@check3d` puts a corner of the model through the view's own arithmetic and through SceneKit, and the two
@@ -2166,7 +2226,7 @@ still tests every point on each mouse move while a command runs.
 ## Showing and hiding objects
 
 Every larger object has an **eye** beside it in the Prospector: point
-groups, surfaces, alignments, corridors, pipe networks, blocks, external
+groups, surfaces, alignments, superlines, corridors, pipe networks, blocks, external
 references, PDF underlays and point clouds. Click it and the object is switched off: it
 stays in the drawing and keeps working (a hidden ground still gives pipes
 their cover, profiles and volumes still use it), but it is not drawn in the
@@ -2178,6 +2238,19 @@ object's right-click menu. A hidden block hides every reference to it in
 model space; a hidden pipe network hides its pipes and structures.
 
 ![Eyes in the Prospector](docs/screenshots/prospector-eyes.png)
+
+**Superlines, site by site.** The Prospector has a **Superlines** branch, with a group for each site that
+has any. Every superline has an eye, each site has one for all of its superlines, and the Superlines
+heading has one for every superline in the drawing. A hidden superline stays in its site, in the
+surfaces it is a breakline of and under the hardscapes built on it; it is not drawn in the plan view or
+the 3D view, and cannot be picked, snapped to or caught by a selection window. Each superline's
+right-click menu (Hide / Show, Elevation Editor, Add to Surface as Breakline, Zoom to, Delete) is here
+too, and a site's has Create Superline. Sites keeps the parcels and grading groups. On the command
+line, `OBJECTOFF` / `OBJECTON` take a superline's name, a site's name (every superline in it) or
+`superlines`. `docs/scripts/superlines-prospector-demo.txt` makes two sites' worth and hides a site, then
+one line.
+
+![Superlines by site, one switched off](docs/screenshots/superlines-prospector.png)
 
 **Point groups.** The eye on a point group takes that group's points off:
 they stay in the drawing, in their surfaces and in the point list, but are
@@ -2489,7 +2562,9 @@ for point clouds, `CIVILSTUDIO_SNAPSHOT_POINTCLOUD=path[,x,y]` and `…_POINTCLO
 `@cloudz x,y[,tolerance]` logs the cloud point nearest a position, `@cloudfit distance[,level]` and `@cloudgap` fit the
 first cloud to the second and measure the gap, `@cropgrip plan,grip,x,y` / `@cropgrip 3d,grip,dx,dy` drag a crop box
 grip and `@cropcount` counts the points showing, and `@linez [x,y]` logs the selected superlines' vertex counts,
-elevation ranges and the vertex nearest a position)
+elevation ranges and the vertex nearest a position; `@heights` logs the height of each selected object, or of
+every plain entity, superline and point cloud when nothing is selected; `@clickplan x,y` during a point prompt
+takes the object snap under it, height and all, as a real click does, and `@grip` drops onto the snap at its target)
 and `CIVILSTUDIO_SNAPSHOT_LOG=file` saves the resulting command history, so
 drawing and editing commands can be verified without a mouse:
 

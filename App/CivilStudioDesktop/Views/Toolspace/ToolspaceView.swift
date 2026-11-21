@@ -26,6 +26,9 @@ struct ToolspaceView: View {
     @State private var networksOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"] != nil
     @State private var pointGroupsOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"] != nil
     @State private var hardscapesOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"] != nil
+    /// Superlines open when a capture asks for them by name (CIVILSTUDIO_SNAPSHOT_EXPAND=superlines); each site under them starts open.
+    @State private var superlinesOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"]?.lowercased().contains("superlines") ?? false
+    @State private var superlineSitesShut: Set<UUID> = []
 
     /// A row with the eye that switches its object off and on (kept in the drawing, not drawn or picked).
     /// The surfaces the hardscapes list: finish surface, finish grade, subgrade.
@@ -143,6 +146,8 @@ struct ToolspaceView: View {
                     if p.sites.isEmpty { Text("No sites").foregroundStyle(.secondary).font(.caption) }
                     ForEach(p.sites) { s in siteNode(s) }
                 } label: { Label("Sites", systemImage: "map") }
+
+                superlinesNode
 
                 DisclosureGroup {
                     if p.corridors.isEmpty { Text("No corridors").foregroundStyle(.secondary).font(.caption) }
@@ -349,6 +354,45 @@ struct ToolspaceView: View {
         }
     }
 
+    /// Superlines, site by site. Every superline has an eye, each site has one for all of its superlines,
+    /// and the heading has one for the lot.
+    @ViewBuilder private var superlinesNode: some View {
+        let sites = p.sites.filter { !$0.featureLines.isEmpty }
+        DisclosureGroup(isExpanded: $superlinesOpen) {
+            if sites.isEmpty { Text("No superlines").foregroundStyle(.secondary).font(.caption) }
+            ForEach(sites) { s in
+                DisclosureGroup(isExpanded: Binding(get: { !superlineSitesShut.contains(s.id) }, set: { open in if open { superlineSitesShut.remove(s.id) } else { superlineSitesShut.insert(s.id) } })) {
+                    ForEach(s.featureLines) { fl in superlineRow(fl, in: s) }
+                } label: {
+                    eyeHeading("\(s.name) (\(s.featureLines.count))", systemImage: "map", ids: s.featureLines.map(\.id), what: "superline")
+                        .contextMenu {
+                            let ids = s.featureLines.map(\.id), anyOn = ids.contains { !p.isOff($0) }
+                            Button(anyOn ? "Hide Superlines of \(s.name)" : "Show Superlines of \(s.name)") { commands.setHidden(ids, anyOn, what: "Superlines of \(s.name)") }
+                            Button("Create Superline…") { viewState.selection = .site(s.id); commands.present(.createFeatureLine) }
+                            Button("Create Superlines from Objects…") { viewState.selection = .site(s.id); commands.present(.superlinesFromObjects) }
+                        }
+                }
+            }
+        } label: {
+            eyeHeading("Superlines (\(sites.reduce(0) { $0 + $1.featureLines.count }))", systemImage: "scribble", ids: sites.flatMap { $0.featureLines.map(\.id) }, what: "superline")
+        }
+    }
+
+    @ViewBuilder private func superlineRow(_ fl: FeatureLine, in s: Site) -> some View {
+        eyeRow(fl.id, "Superline \(fl.name)") { Label(fl.name, systemImage: "scribble") }.tag(Selection.featureLine(site: s.id, line: fl.id))
+            .contextMenu {
+                Button(p.isOff(fl.id) ? "Show" : "Hide") { commands.setHidden([fl.id], !p.isOff(fl.id), what: "Superline \(fl.name)") }
+                Button("Elevation Editor…") { viewState.selection = .featureLine(site: s.id, line: fl.id); commands.present(.elevationEditor(site: s.id, line: fl.id)) }
+                Button("Create Surface with this Breakline…") { viewState.selection = .featureLine(site: s.id, line: fl.id); commands.present(.createSurface) }
+                Menu("Add to Surface as Breakline") {
+                    ForEach(p.surfaces) { surf in Button(surf.name) { commands.addToSurface(surf.id, items: [.breakline(site: s.id, line: fl.id)]) } }
+                    if p.surfaces.isEmpty { Text("No surfaces") }
+                }
+                Button("Zoom to") { viewState.selection = .featureLine(site: s.id, line: fl.id); commands.zoomExtents() }
+                Button("Delete", role: .destructive) { commands.delete(.featureLine(site: s.id, line: fl.id)) }
+            }
+    }
+
     @ViewBuilder private func siteNode(_ s: Site) -> some View {
         DisclosureGroup {
             DisclosureGroup {
@@ -358,22 +402,6 @@ struct ToolspaceView: View {
                         .contextMenu { Button("Report…") { commands.present(.parcelReport(pc.id)) } }
                 }
             } label: { Label("Parcels (\(s.parcels.count))", systemImage: "folder") }
-            DisclosureGroup {
-                if s.featureLines.isEmpty { Text("No superlines").foregroundStyle(.secondary).font(.caption) }
-                ForEach(s.featureLines) { fl in
-                    Label(fl.name, systemImage: "scribble").tag(Selection.featureLine(site: s.id, line: fl.id))
-                        .contextMenu {
-                            Button("Elevation Editor…") { viewState.selection = .featureLine(site: s.id, line: fl.id); commands.present(.elevationEditor(site: s.id, line: fl.id)) }
-                            Button("Create Surface with this Breakline…") { viewState.selection = .featureLine(site: s.id, line: fl.id); commands.present(.createSurface) }
-                            Menu("Add to Surface as Breakline") {
-                                ForEach(p.surfaces) { surf in Button(surf.name) { commands.addToSurface(surf.id, items: [.breakline(site: s.id, line: fl.id)]) } }
-                                if p.surfaces.isEmpty { Text("No surfaces") }
-                            }
-                            Button("Zoom to") { viewState.selection = .featureLine(site: s.id, line: fl.id); commands.zoomExtents() }
-                            Button("Delete", role: .destructive) { commands.delete(.featureLine(site: s.id, line: fl.id)) }
-                        }
-                }
-            } label: { Label("Superlines (\(s.featureLines.count))", systemImage: "folder") }
             DisclosureGroup {
                 if s.gradingGroups.isEmpty { Text("No grading groups").foregroundStyle(.secondary).font(.caption) }
                 ForEach(s.gradingGroups) { g in

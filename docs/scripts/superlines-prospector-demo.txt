@@ -1,0 +1,52 @@
+# Superlines in the Prospector, site by site, with eyes (feet; run on a drawing with a ground surface around
+# 0..500, 0..600 and a small point cloud attached by CIVILSTUDIO_SNAPSHOT_POINTCLOUD, here a pad of points
+# with its corner at 175,250; CIVILSTUDIO_SNAPSHOT_EXPAND=superlines opens the branch for the capture).
+# Three lines become superlines in Site 1 (SLO), and a fourth draped onto the cloud lands in the site
+# "Point Cloud Features". The Prospector lists them under Superlines, one group per site: each superline
+# has an eye, each site has one for all of its superlines, and the heading has one for the lot.
+# OBJECTOFF / OBJECTON do what the eyes do, by name: a superline's name, a site's name for every superline
+# in it, or "superlines" for all. Here Site 1 is hidden whole and shown again, then one superline is
+# left hidden: it is not drawn, picked or snapped to (the selection window at the end finds three).
+@zoom
+@wait
+@wait
+@wait
+LINE
+100,100
+200,150
+
+LINE
+100,200
+220,260
+
+LINE
+300,150
+420,150
+
+SLO
+150,125
+160,230
+360,150
+
+LINE
+176,255
+194,255
+
+@select last
+-POINTCLOUDDRAPE
+L
+0.5
+2
+0
+@wait
+@wait
+@deselect
+OBJECTOFF
+Site 1
+OBJECTON
+Site 1
+OBJECTOFF
+Superline (1)
+@select all
+@heights
+@deselect

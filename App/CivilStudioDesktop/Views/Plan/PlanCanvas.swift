@@ -1040,7 +1040,9 @@ final class PlanNSView: NSView {
         let opts = gripOptions(g, doc)
         guard let k = opts.first(where: { Grip.label($0).caseInsensitiveCompare(mode) == .orderedSame }) else { return "mode \(mode) not offered; options: \(opts.map { Grip.label($0) })" }
         var m = g; m.kind = k
-        commitGrip(m, to: target)
+        // Dropped as a drag would be: onto the object snap under the target, with its height.
+        let snap = engine.flatMap { $0.osnapEnabled ? CommandSupport.snap(near: target, tolerance: 10 / Double(scale), modes: $0.osnapModes, base: g.point, doc) : nil }
+        commitGrip(m, to: snap?.point ?? target, elevation: engine?.snapFlat == true ? nil : snap?.elevation)
         needsDisplay = true
         return "ok (\(opts.map { Grip.label($0) }.joined(separator: "/")))"
     }
@@ -1156,20 +1158,30 @@ final class PlanNSView: NSView {
         return out
     }
 
-    private func commitGrip(_ g: Grip, to p: Point2D) {
+    /// `elevation` is the height of what the grip was snapped onto, when that has one: a COGO point, a
+    /// superline vertex and an entity moved whole take it, as MOVE does between two such points.
+    private func commitGrip(_ g: Grip, to p: Point2D, elevation: Double? = nil) {
         guard let doc = document else { return }
+        var took: Double?
         doc.mutate("Grip Edit") { proj in
             switch g.ref {
             case .drawing(let id):
-                if let i = proj.entityIndex(id), let e = PlanNSView.applyGrip(g, to: p, entity: proj.entities[i]) { proj.entities[i] = e }
+                if let i = proj.entityIndex(id), let e = PlanNSView.applyGrip(g, to: p, entity: proj.entities[i]) {
+                    proj.entities[i] = e
+                    if case .move = g.kind, let z = elevation, proj.entities[i].elevation != z { proj.entities[i].elevation = z; took = z }
+                }
             case .cogoPoint(let id):
-                if let i = proj.points.firstIndex(where: { $0.id == id }) { proj.points[i].location.x = p.x; proj.points[i].location.y = p.y }
+                if let i = proj.points.firstIndex(where: { $0.id == id }) {
+                    proj.points[i].location.x = p.x; proj.points[i].location.y = p.y
+                    if let z = elevation, proj.points[i].location.z != z { proj.points[i].location.z = z; took = z }
+                }
             case .parcel(let sid, let pid):
                 if case .vertex(let k) = g.kind, let si = proj.sites.firstIndex(where: { $0.id == sid }), let pi = proj.sites[si].parcels.firstIndex(where: { $0.id == pid }), k < proj.sites[si].parcels[pi].vertices.count { proj.sites[si].parcels[pi].vertices[k] = p }
             case .featureLine(let sid, let lid):
                 guard let si = proj.sites.firstIndex(where: { $0.id == sid }), let li = proj.sites[si].featureLines.firstIndex(where: { $0.id == lid }) else { return }
                 var pts = proj.sites[si].featureLines[li].points
                 PlanNSView.applyVertexGrip(g, to: p, points: &pts)
+                if case .vertex(let k) = g.kind, k < pts.count, let z = elevation, pts[k].z != z { pts[k].z = z; took = z }
                 proj.sites[si].featureLines[li].points = pts
             case .alignment(let id):
                 if case .vertex(let k) = g.kind, let i = proj.alignments.firstIndex(where: { $0.id == id }), k < proj.alignments[i].pis.count { proj.alignments[i].editPIs { $0[k].location = p } }
@@ -1191,6 +1203,7 @@ final class PlanNSView: NSView {
                 proj.transformPointClouds([id], by: .translation(p - g.point))
             }
         }
+        if let z = took { doc.viewState.log(String(format: "Elevation %.4f from the snap.", z)) }
     }
 
     /// Vertex-list edits shared by superlines and pipe runs (elevations interpolate).
@@ -2080,7 +2093,8 @@ final class PlanNSView: NSView {
             if let pr = eng.currentPrompt {
                 switch pr.kind {
                 case .point, .distance, .angle:
-                    eng.clickPoint(inputPoint(for: w))
+                    // A snap onto something with a height gives the point that height.
+                    eng.clickPoint(inputPoint(for: w), elevation: eng.snapFlat ? nil : currentSnap?.elevation, otherElevations: currentSnap?.otherElevations ?? [])
                 case .pick:
                     eng.clickObject(CommandSupport.hit(at: w, tolerance: pickTolerance, doc), at: w, shift: shift)
                 case .selection:
@@ -2100,8 +2114,9 @@ final class PlanNSView: NSView {
             if gripSticky, let g = hotGrip {
                 var mode = g; mode.kind = hotKind
                 let target = gripCurrent ?? w
+                let z = gripCurrent != nil && !eng.snapFlat ? currentSnap?.elevation : nil
                 gripSticky = false; hotGrip = nil; gripCurrent = nil; currentSnap = nil
-                commitGrip(mode, to: target)
+                commitGrip(mode, to: target, elevation: z)
                 needsDisplay = true
                 return
             }
@@ -2337,7 +2352,7 @@ final class PlanNSView: NSView {
         if let g = hotGrip {
             hotGrip = nil
             var mode = g; mode.kind = hotKind
-            if let cur = gripCurrent, cur.distance(to: g.point) > 1e-9 || mode.isImmediate { commitGrip(mode, to: cur) }
+            if let cur = gripCurrent, cur.distance(to: g.point) > 1e-9 || mode.isImmediate { commitGrip(mode, to: cur, elevation: eng.snapFlat ? nil : currentSnap?.elevation) }
             gripCurrent = nil
             currentSnap = nil
             needsDisplay = true
@@ -2647,6 +2662,13 @@ final class PlanNSView: NSView {
     func scriptedClick(at w: Point2D, count: Int = 1) {
         guard let window else { return }
         let at = convert(toView(w), to: nil)
+        // The mouse gets there before it clicks: a command waiting for a point finds the snap under it.
+        if let eng = engine, let pr = eng.currentPrompt {
+            switch pr.kind {
+            case .point, .distance, .angle: updateSnap(at: w, base: eng.currentBase ?? eng.lastPoint)
+            default: break
+            }
+        }
         for n in 1...max(count, 1) {
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 guard let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: type == .leftMouseDown ? 1 : 0) else { continue }

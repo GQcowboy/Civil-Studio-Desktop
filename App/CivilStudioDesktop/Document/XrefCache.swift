@@ -161,7 +161,7 @@ final class XrefCache: ObservableObject {
             for e in p.entities where visible.contains(e.layer.lowercased()) {
                 for piece in BlockResolver.resolve(e, in: p) where near(piece.bounds) { out.append(piece) }
             }
-            for pt in p.points where near(Bounds2D(points: [pt.location.plan])) { out.append(DrawingEntity(geometry: .point(pt.location.plan))) }
+            for pt in p.points where near(Bounds2D(points: [pt.location.plan])) { out.append(DrawingEntity(elevation: pt.location.z, geometry: .point(pt.location.plan))) }
             for site in p.sites {
                 for pc in site.parcels where near(pc.bounds) { out.append(DrawingEntity(geometry: .polyline(vertices: pc.vertices.map { PolylineVertex($0) }, closed: true))) }
                 for fl in site.featureLines where near(fl.bounds) { out.append(DrawingEntity(geometry: .polyline(vertices: fl.points.map { PolylineVertex($0.plan) }, closed: fl.closed))) }

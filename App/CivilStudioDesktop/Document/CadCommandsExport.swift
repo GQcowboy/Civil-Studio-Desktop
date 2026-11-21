@@ -306,7 +306,7 @@ final class PointGroupOnlyCommand: CadCommand {
 class ObjectOffCommand: CadCommand {
     class var names: [String] { ["OBJECTOFF", "OBJOFF"] }
     class var title: String { "Hide Object" }
-    class var help: String { "Hides a point group, surface, alignment, corridor, pipe network, block, reference, PDF or point cloud by name (a kind such as SURFACES, or * for everything); it stays in the drawing" }
+    class var help: String { "Hides a point group, surface, alignment, superline (or a site's superlines, by the site's name), corridor, pipe network, block, reference, PDF or point cloud by name (a kind such as SURFACES, or * for everything); it stays in the drawing" }
     class var off: Bool { true }
     required init() {}
 

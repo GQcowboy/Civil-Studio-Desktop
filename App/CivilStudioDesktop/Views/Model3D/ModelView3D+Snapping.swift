@@ -53,6 +53,8 @@ struct Snap3D {
     var scene: SIMD3<Double>
     var mode: OsnapMode?
     var label: String
+    /// A spot in empty space, at the level the view looks at: it is not the height of anything.
+    var inSpace = false
 }
 
 extension ModelSCNView {
@@ -194,7 +196,7 @@ extension ModelSCNView {
             }
             if let b = best { return Snap3D(world: unmap(b.0), scene: b.0, mode: doc.engine.osnapEnabled && doc.engine.osnapModes.contains(.node) ? .node : nil, label: "Cloud point") }
         }
-        if let g = groundPoint(at: p) { return Snap3D(world: unmap(g), scene: g, mode: nil, label: "Level plane") }
+        if let g = groundPoint(at: p) { return Snap3D(world: unmap(g), scene: g, mode: nil, label: "Level plane", inSpace: true) }
         return nil
     }
 

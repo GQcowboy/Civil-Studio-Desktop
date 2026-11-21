@@ -170,11 +170,17 @@ struct StatusBar: View {
                 Divider()
                 Button("Select All") { engine.osnapModes = Set(OsnapMode.allCases) }
                 Button("Clear All") { engine.osnapModes = [] }
+                Divider()
+                Toggle("Snap to Elevations (OSNAPZ 0)", isOn: Binding(get: { !engine.snapFlat }, set: { engine.snapFlat = !$0 }))
                 Button("Object Snap Settings…") { commands.present(.draftingSettings) }
             } label: {
                 Text("OSNAP").fontWeight(engine.osnapEnabled ? .bold : .regular).foregroundStyle(engine.osnapEnabled ? Color.accentColor : .secondary)
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Running object snaps: click to choose modes (F3 toggles; Shift+right-click in the drawing for a one-shot override)")
+            Button { engine.snapFlat.toggle() } label: {
+                Text("SNAP Z").fontWeight(engine.snapFlat ? .regular : .bold).foregroundStyle(engine.snapFlat ? Color.secondary : Color.accentColor)
+            }.buttonStyle(.borderless)
+                .help("On: an object snap takes the elevation of what it lands on, and MOVE, COPY, ALIGN and grips go up or down to it (OSNAPZ 0). Off: snaps are flat, as if everything were at elevation 0, and they stay in plan (OSNAPZ 1).")
             Toggle(isOn: $engine.dynamicInput) { Text("DYN") }.toggleStyle(.button).buttonStyle(.borderless).help("Dynamic input (F12)")
             Toggle(isOn: $engine.showCommandLine) { Image(systemName: "terminal") }.toggleStyle(.button).buttonStyle(.borderless).help("Command line")
             if !viewState.hiddenRefs.isEmpty {

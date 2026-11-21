@@ -1,0 +1,125 @@
+# MOVE and COPY in height (feet; run on a drawing with a ground surface and COGO points on a 100 ft grid
+# around 0..500, 0..600, with a small point cloud attached by CIVILSTUDIO_SNAPSHOT_POINTCLOUD, here a pad of
+# points at elevation 109 with its corner at 175,250).
+#
+# With OSNAPZ at 0 (as AutoCAD starts; the SNAP Z button in the status bar, lit) an object snap gives a point
+# the elevation of what it lands on: a point of a cloud, a COGO point, a vertex of a superline or a pipe,
+# the elevation linework is drawn at, and 0 on flat linework, parcels, alignments and PDF sheets. So does a
+# pick on an object in the 3D view, and a point typed as x,y,z. MOVE, COPY and ALIGN between two such points
+# go up or down by the difference; "@dx,dy,dz" says the rise outright. A free pick has no height: the move
+# stays in plan, or is measured from the one elevation the selection sits at. With OSNAPZ at 1 snaps are
+# flat and those commands stay in plan (a typed x,y,z still counts).
+#
+#   1. a line is raised to 5 by typed points, lowered 1.5 by a relative one, then moved 2 east and 0.5 up
+#      by a typed displacement;
+#   2. ID shows what a snap in the plan view carries: the line's elevation, a cloud point's, a COGO point's;
+#   3. the cloud is moved from one of its own points onto the line's end: it lands at the line's elevation
+#      (@cloudz reads a cloud point back there), 105 ft lower;
+#   4. a flat line is copied onto the cloud: the copy takes the height, the original stays at 0;
+#   5. a COGO point is moved onto a cloud point and takes its elevation; a flat line moved onto a COGO point
+#      goes up to it;
+#   6. OSNAPZ 1: a COGO point (400,300 at 108.99) moved onto the end of the flat line keeps its elevation;
+#      OSNAPZ 0: the next point along (500,300 at 110.2) moved onto the line's other end drops to the
+#      line's 0, as in AutoCAD;
+#   7. for the capture, the cloud is moved back up by typed points, from the height it was left at onto
+#      COGO point 29 (400,400 at 109.79).
+# "@clickplan x,y" clicks the plan view there as the mouse does, object snap and all; "@heights" logs the
+# height of each plain entity, superline and point cloud (COGO points too when there are ten or fewer, or
+# when they are selected).
+@zoom
+@wait
+@wait
+@wait
+LINE
+330,330
+340,330
+
+MOVE
+335,330
+
+330,330,0
+330,330,5
+@deselect
+MOVE
+335,330
+
+0,0
+@0,0,-1.5
+@deselect
+MOVE
+335,330
+
+D
+2,0,0.5
+@deselect
+@heights
+ID
+@clickplan 332,330
+ID
+@clickplan 180,255
+ID
+@clickplan 300,300
+@select pointcloud
+MOVE
+@clickplan 180,255
+@clickplan 332,330
+@wait
+@wait
+@deselect
+@cloudz 332,330
+LINE
+430,330
+440,330
+
+COPY
+435,330
+
+@clickplan 430,330
+@clickplan 335,331
+
+@deselect
+@heights
+MOVE
+300,300
+
+@clickplan 300,300
+@clickplan 336,332
+@deselect
+MOVE
+435,330
+
+@clickplan 440,330
+@clickplan 400,400
+@deselect
+@heights
+LINE
+450,300
+460,300
+
+OSNAPZ
+1
+MOVE
+400,300
+
+@clickplan 400,300
+@clickplan 450,300
+@heights
+@deselect
+OSNAPZ
+0
+MOVE
+500,300
+
+@clickplan 500,300
+@clickplan 460,300
+@heights
+@deselect
+ZOOM
+W
+360,380
+470,440
+@select pointcloud
+MOVE
+332,330,4
+400,400,109.79
+@deselect

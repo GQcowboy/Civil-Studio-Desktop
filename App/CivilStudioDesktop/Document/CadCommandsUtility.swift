@@ -604,6 +604,23 @@ final class OrthoCommand: CadCommand {
     }
 }
 
+/// AutoCAD's OSNAPZ: 0 gives an object snap the elevation of what it lands on, 1 keeps snaps flat.
+final class OsnapZCommand: CadCommand {
+    static let names = ["OSNAPZ", "SNAPZ"]
+    static let title = "Snap to Elevations"
+    static let help = "Whether an object snap takes the elevation of what it lands on (0) or stays flat at elevation 0 (1): MOVE, COPY, ALIGN and grips go up or down only at 0"
+    static let isTransparent = true
+    func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Enter new value for OSNAPZ", kind: .integer, defaultValue: ctx.engine.snapFlat ? "1" : "0")) }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        if case .number(let v) = input {
+            guard v == 0 || v == 1 else { ctx.error("OSNAPZ is 0 or 1."); return .done }
+            ctx.engine.snapFlat = v == 1
+        }
+        ctx.log(ctx.engine.snapFlat ? "OSNAPZ 1: object snaps are flat; MOVE, COPY and ALIGN stay in plan." : "OSNAPZ 0: object snaps take the elevation of what they land on; MOVE, COPY and ALIGN go up or down to it.")
+        return .done
+    }
+}
+
 /// AutoCAD's PERSPECTIVE: 1 draws the 3D view in perspective, 0 as a parallel (orthographic) view.
 final class PerspectiveCommand: CadCommand {
     static let names = ["PERSPECTIVE", "PARALLEL", "ORTHOGRAPHIC"]

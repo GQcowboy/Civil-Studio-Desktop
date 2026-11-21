@@ -892,6 +892,37 @@ enum SnapshotSupport {
                         }
                         continue
                     }
+                    if line == "@heights" {
+                        // @heights: the height of each selected object, or of every plain entity, COGO point, superline
+                        //   and point cloud when nothing is selected. For checking that a move went up or down.
+                        let p = document.project
+                        var refs = document.viewState.selectedRefs
+                        if refs.isEmpty {
+                            refs = p.entities.map { .drawing($0.id) } + (p.points.count <= 10 ? p.points.map { .cogoPoint($0.id) } : []) + p.pointClouds.map { .pointCloud($0.id) }
+                            for s in p.sites { refs += s.featureLines.map { .featureLine(site: s.id, line: $0.id) } }
+                        }
+                        for r in refs {
+                            switch r {
+                            case .drawing(let id):
+                                if let e = p.entity(id: id) { document.engine.log(String(format: "script: heights %@ at elevation %.3f", e.typeName, e.elevation)) }
+                            case .cogoPoint(let id):
+                                if let pt = p.points.first(where: { $0.id == id }) { document.engine.log(String(format: "script: heights point %d at %.3f,%.3f elevation %.3f", pt.number, pt.location.x, pt.location.y, pt.location.z)) }
+                            case .featureLine(let sid, let lid):
+                                if let fl = p.site(id: sid)?.featureLine(id: lid) { document.engine.log("script: heights superline \"\(fl.name)\" elevations " + fl.points.map { String(format: "%.3f", $0.z) }.joined(separator: ", ")) }
+                            case .pipeRun(let nid, let rid):
+                                if let run = p.pipeNetworks.first(where: { $0.id == nid })?.run(id: rid) { document.engine.log("script: heights pipe \"\(run.name)\" inverts " + run.points.map { String(format: "%.3f", $0.z) }.joined(separator: ", ")) }
+                            case .structure(let nid, let sid):
+                                if let st = p.pipeNetworks.first(where: { $0.id == nid })?.structure(id: sid) { document.engine.log(String(format: "script: heights structure \"%@\" rim %.3f", st.name, st.rimElevation)) }
+                            case .pointCloud(let id):
+                                if let c = p.pointCloud(id: id) {
+                                    let z = c.elevationRange(drawingUnit: p.linearUnit)
+                                    document.engine.log(String(format: "script: heights cloud \"%@\" elevations %.3f to %.3f", c.name, z.lowerBound, z.upperBound))
+                                }
+                            case .parcel, .alignment, .xref, .pdf: break
+                            }
+                        }
+                        continue
+                    }
                     if line.hasPrefix("@linez") {
                         // @linez [x,y]: the selected superlines: how many vertices each has and its elevation range and,
                         //   given a position, the vertex nearest it. For checking a drape.

@@ -24,6 +24,9 @@ struct PointCloudCamera {
     var isOrthographic: Bool
     /// The depth buffer runs from 1 at the near plane to 0 at the far one (the 3D view, to match SceneKit's).
     var reversedDepth = false
+    /// A parallel view turned any way (the 3D view): the direction it looks, in render space, and how far
+    /// in front of `eye` what it looks at is. Nil for a view straight down the render z axis (the plan image).
+    var sight: (forward: SIMD3<Double>, focus: Double)? = nil
     /// Drawing space → render space.
     var toRender: (Point3D) -> SIMD3<Double>
     /// Linear part of `toRender` (drawing offsets → render offsets).
@@ -91,6 +94,9 @@ final class PointCloudRenderer {
         /// tilted has elevations that depend on plan position and the other way about. Last, so the fields
         /// before it sit where they always have.
         var toDrawing3 = matrix_identity_float3x3
+        /// A parallel 3D view: xyz · (render position from the eye) + w is the depth along the line of
+        /// sight, in view heights from what is looked at. Zero for the plan image, which looks straight down.
+        var sightDepth = SIMD4<Float>(0, 0, 0, 0)
     }
 
     /// One volume operation on the GPU: a range of pieces, and what being
@@ -355,6 +361,12 @@ final class PointCloudRenderer {
             u.unitScale = Float(unitScale)
             u.projFactor = Float(camera.projFactor)
             u.isOrtho = camera.isOrthographic ? 1 : 0
+            if camera.isOrthographic, let s = camera.sight, camera.projFactor > 0 {
+                // Depth for the eye-dome shading, in units of 0.8 of the view's height: what a perspective
+                // view framing the same thing compares, so the shading is as strong in either projection.
+                let unit = 0.8 * Double(camera.viewportPixels.y) / camera.projFactor
+                u.sightDepth = SIMD4(Float(s.forward.x / unit), Float(s.forward.y / unit), Float(s.forward.z / unit), Float(-s.focus / unit))
+            }
             let style = c.style
             u.colorMode = Int32(PointCloudStyle.ColorMode.allCases.firstIndex(of: style.colorMode) ?? 0)
             if style.colorMode == .scan && !l.hasColor { u.colorMode = 1 }
