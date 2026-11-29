@@ -141,6 +141,8 @@ final class ViewState: ObservableObject {
             if let s = selection, let r = EntityRef(s) { if selectedRefs != [r] { selectedRefs = [r] } }
             else if selection == nil, !selectedRefs.isEmpty, selectedRefs.count == 1 { selectedRefs = [] }
             syncingSelection = false
+            // Selecting something else lets a selected crop box go.
+            if selection != nil, activeCropBox != nil { cropBoxDraft = nil; activeCropBox = nil }
         }
     }
     /// The CAD selection set (grips, noun-verb commands). One member keeps
@@ -153,6 +155,7 @@ final class ViewState: ObservableObject {
             else if selectedRefs.isEmpty, let s = selection, EntityRef(s) != nil { selection = nil }
             else if selectedRefs.count > 1 { selection = nil }
             syncingSelection = false
+            if !selectedRefs.isEmpty, activeCropBox != nil { cropBoxDraft = nil; activeCropBox = nil }
         }
     }
     private var syncingSelection = false
@@ -205,8 +208,13 @@ final class ViewState: ObservableObject {
     @Published var measure3D: [Point3D] = []
     /// The crop box whose grips are showing in the plan and 3D views, and, while one of them is being
     /// dragged, the box as it is under the cursor (the drawing is changed when the grip is let go).
-    @Published var activeCropBox: ActiveCropBox?
+    /// The selected crop box (its grips show in the plan and 3D views, and Properties is its own).
+    @Published var activeCropBox: UUID?
     @Published var cropBoxDraft: CropBox?
+    /// Crop boxes on show (View ▸ Crop Boxes): off, their outlines are not drawn or picked; they still crop.
+    @Published var showCropBoxes = true {
+        didSet { if !showCropBoxes, activeCropBox != nil { cropBoxDraft = nil; activeCropBox = nil } }
+    }
     /// The pairs picked so far in Register by Points (a cloud point and where it should be), drawn in the
     /// plan and 3D views while the command runs.
     @Published var registrationPairs: [RegistrationPair] = []

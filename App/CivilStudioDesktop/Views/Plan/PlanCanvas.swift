@@ -938,6 +938,26 @@ final class PlanNSView: NSView {
                 ctx.setStrokeColor(NSColor.systemOrange.cgColor); ctx.setLineWidth(1)
                 ctx.move(to: CGPoint(x: v.x - 5, y: v.y)); ctx.addLine(to: CGPoint(x: v.x + 5, y: v.y))
                 ctx.move(to: CGPoint(x: v.x, y: v.y - 5)); ctx.addLine(to: CGPoint(x: v.x, y: v.y + 5)); ctx.strokePath()
+            case .snap(let p, let mode, let word):
+                ctx.setLineDash(phase: 0, lengths: [])
+                drawSnapGlyph(ctx, at: toView(p), mode: mode, label: word)
+            case .tooltip(let lines, let p):
+                // One box, below and to the right of the point, kept inside the view.
+                let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular), .foregroundColor: theme.foreground]
+                let texts = lines.map { NSAttributedString(string: $0, attributes: attrs) }
+                let sizes = texts.map { $0.size() }
+                let width = (sizes.map(\.width).max() ?? 0) + 12, rowHeight = (sizes.map(\.height).max() ?? 12) + 2
+                let height = rowHeight * CGFloat(texts.count) + 6
+                let v = toView(p)
+                var box = CGRect(x: v.x + 16, y: v.y - 14 - height, width: width, height: height)
+                if box.maxX > bounds.maxX - 4 { box.origin.x = v.x - 16 - width }
+                if box.minY < bounds.minY + 4 { box.origin.y = v.y + 14 }
+                ctx.setLineDash(phase: 0, lengths: [])
+                ctx.setFillColor((theme.isDark ? NSColor(calibratedWhite: 0.1, alpha: 0.88) : NSColor(calibratedWhite: 1, alpha: 0.94)).cgColor)
+                ctx.addPath(CGPath(roundedRect: box, cornerWidth: 4, cornerHeight: 4, transform: nil)); ctx.fillPath()
+                ctx.setStrokeColor(NSColor(calibratedRed: 0.95, green: 0.75, blue: 0.2, alpha: 0.9).cgColor); ctx.setLineWidth(1)
+                ctx.addPath(CGPath(roundedRect: box, cornerWidth: 4, cornerHeight: 4, transform: nil)); ctx.strokePath()
+                for (k, t) in texts.enumerated() { t.draw(at: CGPoint(x: box.minX + 6, y: box.maxY - 3 - rowHeight * CGFloat(k + 1) + 1)) }
             }
         }
         // Live grip stretch preview.
@@ -1293,10 +1313,14 @@ final class PlanNSView: NSView {
 
     private func drawSnapMarker(_ ctx: CGContext) {
         guard let s = currentSnap else { return }
-        let v = toView(s.point)
+        drawSnapGlyph(ctx, at: toView(s.point), mode: s.mode, label: s.mode.rawValue)
+    }
+
+    /// An object snap's glyph at a view point, with a word beside it.
+    private func drawSnapGlyph(_ ctx: CGContext, at v: CGPoint, mode: OsnapMode, label: String) {
         let r: CGFloat = 6
         ctx.setStrokeColor(NSColor(calibratedRed: 0.95, green: 0.85, blue: 0.2, alpha: 1).cgColor); ctx.setLineWidth(1.5)
-        switch s.mode {
+        switch mode {
         case .endpoint: ctx.stroke(CGRect(x: v.x - r, y: v.y - r, width: 2 * r, height: 2 * r))
         case .midpoint: ctx.move(to: CGPoint(x: v.x, y: v.y + r)); ctx.addLine(to: CGPoint(x: v.x - r, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y - r)); ctx.closePath(); ctx.strokePath()
         case .center: ctx.strokeEllipse(in: CGRect(x: v.x - r, y: v.y - r, width: 2 * r, height: 2 * r))
@@ -1308,7 +1332,7 @@ final class PlanNSView: NSView {
         case .nearest: ctx.move(to: CGPoint(x: v.x - r, y: v.y + r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x - r, y: v.y - r)); ctx.addLine(to: CGPoint(x: v.x + r, y: v.y + r)); ctx.closePath(); ctx.strokePath()
         }
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9, weight: .medium), .foregroundColor: NSColor(calibratedRed: 0.95, green: 0.85, blue: 0.2, alpha: 1)]
-        NSAttributedString(string: s.mode.rawValue, attributes: attrs).draw(at: CGPoint(x: v.x + 9, y: v.y + 6))
+        NSAttributedString(string: label, attributes: attrs).draw(at: CGPoint(x: v.x + 9, y: v.y + 6))
     }
 
     private func drawDynamicInput(_ ctx: CGContext, _ doc: ProjectDocument) {
@@ -2136,6 +2160,8 @@ final class PlanNSView: NSView {
             // Idle: the crop box's grips, object grips, object selection, window selection.
             if let h = cropHandle(at: v, doc) { cropGrip = h; return }
             if let g = grip(at: v, doc) { hotGrip = g; hotKind = g.kind; gripCurrent = g.point; return }
+            // The outline of a crop box that is not being edited: its grips come out.
+            if !shift, let box = cropOutline(at: v, doc) { doc.commands.pickCropBox(box); needsDisplay = true; return }
             if let hit = CommandSupport.hit(at: w, tolerance: pickTolerance, doc) {
                 if shift {
                     if doc.viewState.selectedRefs.contains(hit) { doc.viewState.selectedRefs.removeAll { $0 == hit } } else { doc.viewState.selectedRefs.append(hit) }
@@ -2375,6 +2401,7 @@ final class PlanNSView: NSView {
                 // Plain click on empty space.
                 if eng.currentPrompt == nil {
                     if !shift {
+                        doc.commands.endCropBox()   // a click off a selected crop box lets it go
                         doc.viewState.selectedRefs = []
                         select(at: v)  // surfaces, pipes, corridors, gradings
                     }
@@ -2431,6 +2458,7 @@ final class PlanNSView: NSView {
         let w = toWorld(v)
         mouseWorld = w
         guard let doc = document, let eng = engine else { return }
+        eng.viewPickTolerance = pickTolerance
         var wantsSnap = doc.viewState.tool.isLayout
         if let pr = eng.currentPrompt { switch pr.kind { case .point, .distance, .angle: wantsSnap = true; default: wantsSnap = false } }
         if wantsSnap {
@@ -2502,10 +2530,12 @@ final class PlanNSView: NSView {
             else if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.commands.endCropBox(); doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.cloudSelection = PointCloudVolume(); doc.viewState.tool = .select; if !doc.viewState.measure3D.isEmpty { doc.viewState.measure3D = [] } }
         case 51:  // Backspace
             if !eng.inputText.isEmpty { eng.inputText.removeLast() }
+            else if !eng.isActive, doc.viewState.activeCropBox != nil { doc.commands.deleteCropBox(); needsDisplay = true }
             else if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") }
             else if !eng.isActive, !doc.viewState.cloudSelection.isEmpty { eng.run("POINTCLOUDDELETEPOINTS") }
         case 117:  // Forward delete
-            if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") }
+            if !eng.isActive, doc.viewState.activeCropBox != nil { doc.commands.deleteCropBox(); needsDisplay = true }
+            else if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") }
             else if !eng.isActive, !doc.viewState.cloudSelection.isEmpty { eng.run("POINTCLOUDDELETEPOINTS") }
         case 99:  // F3
             eng.osnapEnabled.toggle(); eng.log("<Osnap \(eng.osnapEnabled ? "on" : "off")>")
@@ -2585,7 +2615,7 @@ final class PlanNSView: NSView {
     private static let cropPlanHandles: [CropBox.Handle] = [.corner(0), .corner(1), .corner(2), .corner(3), .side(0), .side(1), .side(2), .side(3), .move, .rotate]
 
     private func cropHandle(at v: CGPoint, _ doc: ProjectDocument) -> CropBox.Handle? {
-        guard plot == nil, let (_, _, box) = doc.commands.editedCropBox else { return nil }
+        guard plot == nil, let (_, box) = doc.commands.editedCropBox else { return nil }
         var best: (CropBox.Handle, CGFloat)?
         for h in Self.cropPlanHandles {
             let q = toView(box.position(of: h, arm: cropTurnArm).plan)
@@ -2597,7 +2627,7 @@ final class PlanNSView: NSView {
 
     /// A grip of the crop box dragged to a place in the drawing: the cloud shows with the box as it would be.
     func dragCropBox(_ h: CropBox.Handle, to w: Point2D) {
-        guard let doc = document, let a = doc.viewState.activeCropBox, let c = doc.project.pointCloud(id: a.cloud), let stored = c.crops.first(where: { $0.id == a.crop })?.box else { return }
+        guard let doc = document, let stored = doc.project.cropBox(id: doc.viewState.activeCropBox)?.box else { return }
         // From the box as it is in the drawing, not from the last step of the drag: a side dragged out and back ends where it began.
         var target = Point3D(x: w.x, y: w.y, z: stored.center.z)
         if h == .rotate, engine?.orthoMode == true {
@@ -2618,8 +2648,38 @@ final class PlanNSView: NSView {
         needsDisplay = true
     }
 
+    /// The idle crop box whose outline is under a view point.
+    private func cropOutline(at v: CGPoint, _ doc: ProjectDocument) -> UUID? {
+        guard plot == nil, let hit = doc.commands.cropBoxOutline(nearest: toWorld(v)), hit.distance * Double(scale) <= 5 else { return nil }
+        return hit.crop
+    }
+
+    /// The same as a click on a crop box's outline, for the headless script: the n-th idle box, clicked on the middle of a side.
+    func scriptedCropPick(_ n: Int) -> String {
+        guard let doc = document else { return "no document" }
+        let idle = doc.commands.idleCropBoxes
+        guard n >= 0, n < idle.count else { return "no such crop box (\(idle.count) to pick)" }
+        let q = idle[n].box.corners
+        scriptedClick(at: q[0].interpolated(to: q[1], t: 0.5))
+        return doc.commands.editedCropBox.map { "\($0.crop.name) selected" } ?? "nothing picked"
+    }
+
     private func drawCropBox(_ ctx: CGContext, _ doc: ProjectDocument) {
-        guard plot == nil, let (_, crop, box) = doc.commands.editedCropBox else { return }
+        guard plot == nil else { return }
+        // The boxes that are not being edited: thin outlines, there to be clicked.
+        let idle = doc.commands.idleCropBoxes
+        if !idle.isEmpty {
+            ctx.saveGState()
+            ctx.setLineWidth(1.25)
+            for (crop, box) in idle {
+                let q = box.corners.map(toView)
+                ctx.setStrokeColor(NSColor.systemOrange.withAlphaComponent(crop.isEnabled ? 0.9 : 0.4).cgColor)
+                ctx.setLineDash(phase: 0, lengths: crop.inverted ? [7, 4] : [])
+                ctx.move(to: q[0]); for c in q.dropFirst() { ctx.addLine(to: c) }; ctx.closePath(); ctx.strokePath()
+            }
+            ctx.restoreGState()
+        }
+        guard let (crop, box) = doc.commands.editedCropBox else { return }
         let corners = box.corners.map(toView)
         let color = NSColor.systemOrange
         ctx.saveGState()

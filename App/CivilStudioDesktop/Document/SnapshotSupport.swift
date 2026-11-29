@@ -256,6 +256,19 @@ enum SnapshotSupport {
                         if parts.count == 2 { document.engine.cursor = Point2D(x: parts[0], y: parts[1]) }
                         continue
                     }
+                    if line.hasPrefix("@readout ") {
+                        // @readout x,y: what Quick Elevation Edit's box beside the cursor would read at that point of the
+                        // plan view: the station, elevation and grade of the superline or pipe run there.
+                        let parts = line.dropFirst(9).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                        if parts.count == 2 {
+                            let w = Point2D(x: parts[0], y: parts[1])
+                            if let ref = CommandSupport.hit(at: w, tolerance: 2, document), let e = ElevatedRef(ref), let fl = e.line(in: document.project),
+                               let r = QuickElevationEditCommand.readout(e, fl, at: w, unit: document.project.linearUnit, pickBox: document.engine.viewPickTolerance) {
+                                document.engine.log(String(format: "script: readout %.3f,%.3f on \"%@\": %@; on the line at %.3f,%.3f", w.x, w.y, fl.name, r.lines.joined(separator: " | "), r.on.x, r.on.y))
+                            } else { document.engine.log("script: readout \(parts[0]),\(parts[1]): no superline or pipe run there") }
+                        }
+                        continue
+                    }
                     if line.hasPrefix("@pick ") {
                         // Pick the object nearest x,y.
                         let parts = line.dropFirst(6).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
@@ -940,6 +953,41 @@ enum SnapshotSupport {
                         if !any { document.engine.log("script: @linez: no superline is selected (\(document.project.sites.map(\.featureLines.count).reduce(0, +)) in the drawing)") }
                         continue
                     }
+                    if line.hasPrefix("@presskey ") {
+                        // @presskey delete|backspace|escape: that key pressed in the plan view, as from the keyboard.
+                        let codes: [String: UInt16] = ["delete": 117, "backspace": 51, "escape": 53]
+                        func planIn(_ v: NSView?) -> PlanNSView? {
+                            guard let v else { return nil }
+                            if let p = v as? PlanNSView { return p }
+                            for c in v.subviews { if let p = planIn(c) { return p } }
+                            return nil
+                        }
+                        let name = line.dropFirst(10).trimmingCharacters(in: .whitespaces).lowercased()
+                        if let code = codes[name], let plan = NSApp.windows.filter({ $0.isVisible && $0.sheetParent == nil }).compactMap({ planIn($0.contentView) }).first, let window = plan.window,
+                           let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) {
+                            plan.keyDown(with: e)
+                            document.engine.log("script: presskey \(name): \(document.project.cropBoxes.count) crop box(es), \(document.viewState.selectedRefs.count) object(s) selected, crop box selected: \(document.viewState.activeCropBox != nil)")
+                        } else { document.engine.log("script: @presskey needs delete, backspace or escape, and the plan view") }
+                        continue
+                    }
+                    if line.hasPrefix("@croppick ") {
+                        // @croppick plan|3d[,n]: a click on the outline of the n-th crop box that is not being edited
+                        //   (0 when left out), in the plan view or the 3D view, as the mouse clicks it.
+                        let parts = line.dropFirst(10).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                        let n = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
+                        func find<T: NSView>(_ type: T.Type, in v: NSView?) -> T? {
+                            guard let v else { return nil }
+                            if let t = v as? T { return t }
+                            for s in v.subviews { if let t = find(type, in: s) { return t } }
+                            return nil
+                        }
+                        let windows = NSApp.windows.filter { $0.isVisible && $0.sheetParent == nil }
+                        var said = "needs the plan view or the 3D view"
+                        if parts.first == "plan", let plan = windows.compactMap({ find(PlanNSView.self, in: $0.contentView) }).first { said = plan.scriptedCropPick(n) }
+                        else if parts.first == "3d", let model = windows.compactMap({ find(ModelSCNView.self, in: $0.contentView) }).first { said = model.scriptedCropPick(n) }
+                        document.engine.log("script: croppick \(parts.first ?? ""): \(said)")
+                        continue
+                    }
                     if line.hasPrefix("@cropgrip ") || line == "@cropcount" {
                         // The crop box's grips, dragged as the mouse drags them:
                         //   @cropgrip plan,grip,x,y     in the plan view, to a point of the drawing
@@ -948,9 +996,10 @@ enum SnapshotSupport {
                         //   @cropcount                  how many of the cloud's points now show (read from its file)
                         let commands = document.commands
                         func count() -> String {
-                            guard let e = commands.editedCropBox ?? document.project.pointClouds.first.map({ ($0, PointCloudCrop(vertices: []), CropBox(center: Point3D(x: 0, y: 0, z: 0), length: 0, width: 0, height: 0)) }),
-                                  let c = document.project.pointCloud(id: e.0.id) else { return "no cloud" }
-                            return "\(commands.shownPointCount(c).formatted()) of \(c.pointCount.formatted()) points show"
+                            // Every loaded cloud, one after another, as the crop boxes leave each.
+                            let clouds = document.project.pointClouds.filter { !$0.isUnloaded }
+                            guard !clouds.isEmpty else { return "no cloud" }
+                            return clouds.map { c in "\(commands.shownPointCount(commands.shown(c)).formatted()) of \(c.pointCount.formatted()) points show" + (clouds.count > 1 ? " in \(c.name)" : "") }.joined(separator: ", ")
                         }
                         if line == "@cropcount" { document.engine.log("script: cropcount: " + count()); continue }
                         let parts = line.dropFirst(10).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -978,7 +1027,7 @@ enum SnapshotSupport {
                             plan.scriptedCropDrag(h, to: Point2D(x: a, y: b))
                             if let box = commands.editedCropBox?.box {
                                 document.engine.log(String(format: "script: cropgrip plan %@ → box %.3f × %.3f × %.3f, middle %.3f,%.3f, turn %.2f°; ", parts[1], box.length, box.width, box.height, box.center.x, box.center.y, box.rotation * 180 / .pi) + count())
-                            } else { document.engine.log("script: @cropgrip: no crop box is being edited") }
+                            } else { document.engine.log("script: @cropgrip: no crop box is selected") }
                         } else if parts[0] == "3d", let model = find(ModelSCNView.self, in: content) {
                             document.engine.log("script: cropgrip 3d \(parts[1]): " + model.scriptedCropDrag(h, dx: CGFloat(a), dy: CGFloat(b)) + "; " + count())
                         } else { document.engine.log("script: @cropgrip: that view is not showing") }

@@ -132,7 +132,7 @@ final class PointCloudCropCommand: CadCommand {
     }
 
     private func invert(_ ctx: CommandContext) {
-        guard let id = cloudID, let c = ctx.project.pointCloud(id: id), var last = c.crops.last else { ctx.error("No crop to invert."); return }
+        guard let id = cloudID, let c = ctx.project.pointCloud(id: id), var last = c.ownCrops.last else { ctx.error("No crop to invert."); return }
         last.inverted.toggle()
         ctx.document.commands.updatePointCloudCrop(id, last)
         ctx.log("Crop inverted: showing points \(last.inverted ? "outside" : "inside") the boundary.")
@@ -140,7 +140,7 @@ final class PointCloudCropCommand: CadCommand {
 
     private func toggle(_ on: Bool, _ ctx: CommandContext) {
         guard let id = cloudID, let c = ctx.project.pointCloud(id: id) else { return }
-        for var crop in c.crops { crop.isEnabled = on; ctx.document.commands.updatePointCloudCrop(id, crop) }
+        for var crop in c.ownCrops { crop.isEnabled = on; ctx.document.commands.updatePointCloudCrop(id, crop) }
         ctx.log(on ? "Crops on." : "Crops off (all points shown).")
     }
 }
@@ -158,12 +158,22 @@ final class PointCloudUncropCommand: CadCommand {
 
     private func option() -> CommandStep { .prompt(Prompt(message: "Remove", kind: .keyword, options: [PromptOption("L", "Last"), PromptOption("A", "All")], defaultValue: "Last")) }
 
+    /// Crop boxes are the drawing's, not a cloud's: uncropping a cloud leaves them.
+    private func boxesNote(_ ctx: CommandContext) -> String {
+        let n = ctx.project.cropBoxes.count
+        return n == 0 ? "" : " The drawing's \(n) crop box\(n == 1 ? "" : "es") still crop\(n == 1 ? "s" : "") it: select a box and press Delete to remove it."
+    }
+
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
         switch input {
         case .pick(.pointCloud(let id), _): cloudID = id; return option()
         case .pick: ctx.error("That is not a point cloud."); return .done
-        case .keyword("A"): if let id = cloudID { ctx.document.commands.clearPointCloudCrops(id); ctx.log("All crops removed.") }; return .done
-        case .keyword("L"), .enter: if let id = cloudID { ctx.document.commands.removeLastPointCloudCrop(id); ctx.log("Last crop removed.") }; return .done
+        case .keyword("A"): if let id = cloudID { ctx.document.commands.clearPointCloudCrops(id); ctx.log("All of the cloud's crops removed." + boxesNote(ctx)) }; return .done
+        case .keyword("L"), .enter:
+            guard let id = cloudID else { return .done }
+            if ctx.project.pointCloud(id: id)?.ownCrops.isEmpty == false { ctx.document.commands.removeLastPointCloudCrop(id); ctx.log("Last crop removed." + boxesNote(ctx)) }
+            else { ctx.log("The cloud has no crops of its own." + boxesNote(ctx)) }
+            return .done
         default: return .done
         }
     }

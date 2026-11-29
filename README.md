@@ -1073,31 +1073,46 @@ crops and regions going with their cloud.
 `docs/screenshots/pointcloud-register-points.png`,
 `pointcloud-cloud-to-cloud-dialog.png`.
 
-### Crop box
+### Crop boxes
 
-**Crop Box** (Point Cloud ▸ Crop, `POINTCLOUDCROPBOX`, `CROPBOX`) puts a box
-round the cloud, or round a window dragged in plan, and shows its grips in
-the plan view and the 3D view at once. Only what is inside the box draws, and
-only that is exported, surfaced, sectioned, classified or fitted.
+A **crop box** is an object of the drawing, and it crops **every point cloud** in it: several scans of one
+site are cut by the same box. Only what is inside draws, and only that is exported, surfaced, sectioned,
+classified or fitted. **Crop Box** (Point Cloud ▸ Crop, `POINTCLOUDCROPBOX`, `CROPBOX`) makes one round the
+clouds (the selected ones, else all that show), or round a window dragged in plan.
 
-- **Plan view**: a grip on each side and each corner resizes it with the
-  opposite side or corner held; the grip in the middle moves it; the round
-  grip off one side turns it about its middle.
-- **3D view**: the same, plus a grip on the top and one on the bottom, each
-  dragged along the direction it faces. The cloud redraws while a grip is
+- **Several boxes** narrow it down: what shows is what is inside every box that keeps its inside, less
+  what is inside an **inverted** one. A second box trims what the first left; an inverted box cuts a hole.
+- **Selecting one.** A crop box shows as a thin orange outline in the plan view and a wire box in the 3D
+  view (dashed when inverted, faint when switched off). Click the outline and the box is selected: its
+  grips come out and Properties is the box's own, with its name, *On*, *Invert*, its middle, bottom, top,
+  length, width and turn to type over, and *Fit*, *Delete*, *Done*. Only the outline picks, so the clouds
+  inside are still clicked as before. Selecting anything else, a click on empty space, or Escape lets
+  the box go.
+- **Delete** (or Backspace) with a box selected deletes it. So do *Delete* in its Properties and `CROPBOX` ▸ *Delete*.
+- **Grips, plan view**: a grip on each side and each corner resizes it with the opposite side or corner
+  held; the grip in the middle moves it; the round grip off one side turns it about its middle.
+  **3D view**: the same, plus a grip on the top and one on the bottom. The clouds redraw while a grip is
   dragged; letting go is one step to undo.
+- **View ▸ Crop Boxes** (the menu bar's View menu, the View tab's Display panel, `CROPBOXDISPLAY`) shows
+  or hides the outlines. Hidden, the boxes still crop; nothing of them is drawn or picked.
+- **Prospector**: Point Clouds ▸ Crop Boxes lists them. A click selects one; its eye switches it off
+  and on (off, it stays in the drawing and crops nothing).
 
-The box stands upright (it turns about the vertical, it does not lean). It
-is one of the cloud's crops, so it works with the polygon crops and with
-*Uncrop*. While its grips show, the cloud's Properties has the box's
-length, width, height, middle and turn to type over, with *Invert*, *Fit*,
-*Delete* and *Done*. `CROPBOX` again while the grips show offers *Fit* (back to the whole cloud),
-*Invert* (what is inside is what goes), *Delete* and *eXit*; Escape puts the
-grips away and leaves the box. `CropBoxTests` (4): what a turned box holds,
-each grip's arithmetic, and a box following its cloud and surviving a save. Headless: `@cropgrip plan,grip,x,y`,
-`@cropgrip 3d,grip,dx,dy`, `@cropcount`
-(`docs/scripts/pointcloud-crop-box-demo.txt`,
-`docs/screenshots/pointcloud-crop-box.png`).
+The box stands upright (it turns about the vertical, it does not lean), and it stays where it is in the
+drawing when a cloud is moved or registered. A cloud's own crops (the boundaries of `POINTCLOUDCROP`, pieces
+selected out of it) are still that cloud's, listed in its Properties; *Uncrop* removes those and leaves the
+boxes. A drawing saved when a box belonged to one cloud opens with that box as the drawing's.
+
+Underneath, `Project.cropBoxes` is the list and `Project.syncCropBoxes()` puts a copy of each box that is
+on onto every cloud after each change (marked `ofDrawing`, so it is not taken for the cloud's own), and the
+renderer, picking, sections, surfaces and export read the clouds as before. `CropBoxTests` (4): what a turned box holds, each grip's arithmetic, a box surviving a
+save; `RaiseTests`: two boxes showing what is in both, an inverted one, one switched off, a moved cloud, a
+deleted box, an older drawing.
+Headless: `@cropgrip plan,grip,x,y`, `@cropgrip 3d,grip,dx,dy`, `@cropcount` (points showing in each
+cloud), `@croppick plan[,n]` and `@croppick 3d[,n]` (a click on the n-th idle box's outline),
+`@presskey delete` (`docs/scripts/pointcloud-crop-box-demo.txt`, `pointcloud-crop-box-select-demo.txt`;
+`docs/screenshots/pointcloud-crop-box-select.png` is one box across two clouds, selected, with its
+Properties).
 
 ### Drape to Cloud: linework at the cloud's elevations
 
@@ -1580,6 +1595,42 @@ builds one on the first closed superline without one, `@select hardscape` select
 `CIVILSTUDIO_SNAPSHOT_SHEET=hardscape|hardscapeReport|formwork` opens each dialog. `HardscapeTests` (20)
 covers areas, volumes and closed solids on flat, sloped and concave slabs, grade breaks, the cut plan,
 runs, board choice, formwork with shared and curved edges, the reports, IFC and the agent tool.
+
+### Editing a hardscape's superlines from its Properties
+
+A hardscape is worked out from its superlines as they are, so the place to change its grades is the lines.
+With a hardscape selected, its Properties lists them under the quantities: the **Edge**, each **Grade
+break**, each **Island**, and any line that carries a curb. Open one and there is a row a vertex, with
+its station, its **elevation** and the **grade ahead** to the next vertex. Type in either and the
+superline changes, and the hardscape with it: the slope range, the volumes and the warnings at the top of
+the panel, the paving in the plan view and the solid in the 3D view all follow at once. A typed grade
+holds that vertex and moves the next one. Each change is one undo step.
+
+- **Raise/lower all** lifts or drops every line of the hardscape together by an amount.
+- **Editor…** opens the Elevation Editor for that line, floating beside the drawing with the hardscape
+  still selected. **Quick Edit** starts Quick Elevation Edit. **Open** selects the superline itself, for
+  its eastings and northings and its grips.
+
+![A hardscape's superlines in its Properties, and Quick Elevation Edit's readout](docs/screenshots/hardscape-lines-edit.png)
+
+### Quick Elevation Edit: a readout beside the cursor
+
+`QEE` (Quick Elevation Edit) says where it is, and works anywhere along a superline. While the cursor is
+over a superline or a pipe run, a **box beside the cursor** reads the station, the elevation the line has at
+that spot, the grade of that stretch, and what a click will do:
+
+- **Near a vertex**, a square marks it and the box reads that vertex. Click and its elevation is edited.
+- **Anywhere else along a superline**, a **Nearest glyph** rides the line under the cursor. Click and a
+  **new vertex** goes in at that spot, with the elevation typed (the line's own there is the default).
+  On a pipe run, which has no vertices to spare, the nearest vertex is edited instead.
+
+While the elevation (or *Grade ahead*, or *Surface*) is typed, the marker stays on the place with its
+station and what it is now. Return with nothing typed ends the command and adds nothing. A hardscape built
+on the line follows each change. The readout is `FeatureLine.location(nearest:)` and the new vertex
+`insertVertex(at:)` (CivilCore, `SuperlineTests`); it is drawn in the plan view. In the 3D view QEE still
+picks, without the readout. Headless: `@readout x,y` logs what the box would read there, and `@cursor x,y`
+puts the cursor there for a capture (`docs/scripts/hardscape-lines-edit-demo.txt`;
+`docs/screenshots/quick-elevation-edit-vertex.png` is a vertex being edited).
 
 ### Surface from Hardscape
 

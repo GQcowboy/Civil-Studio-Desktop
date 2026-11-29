@@ -279,11 +279,34 @@ struct ToolspaceView: View {
 
                 DisclosureGroup {
                     if p.pointClouds.isEmpty { Text("No point clouds — Attach Point Cloud… indexes a LAS/LAZ file").foregroundStyle(.secondary).font(.caption) }
+                    // The drawing's crop boxes: each crops every cloud. A click selects one (its grips and its
+                    // Properties show); its eye switches it off and on.
+                    if !p.cropBoxes.isEmpty {
+                        DisclosureGroup {
+                            ForEach(p.cropBoxes) { crop in
+                                HStack(spacing: 4) {
+                                    Button { commands.pickCropBox(crop.id) } label: {
+                                        Label(crop.name + (crop.inverted ? "  (inverted)" : ""), systemImage: "cube.transparent").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                    }.buttonStyle(.plain).opacity(crop.isEnabled ? 1 : 0.45)
+                                        .fontWeight(viewState.activeCropBox == crop.id ? .semibold : .regular)
+                                    Button { commands.setCropBoxEnabled(crop.id, !crop.isEnabled) } label: { Image(systemName: crop.isEnabled ? "eye" : "eye.slash") }
+                                        .buttonStyle(.borderless).foregroundStyle(.secondary).opacity(crop.isEnabled ? 0.55 : 0.9)
+                                        .help(crop.isEnabled ? "Switch \(crop.name) off: it stays in the drawing and crops nothing" : "Switch \(crop.name) on")
+                                }
+                                .contextMenu {
+                                    Button("Select") { commands.pickCropBox(crop.id) }
+                                    Button(crop.isEnabled ? "Switch Off" : "Switch On") { commands.setCropBoxEnabled(crop.id, !crop.isEnabled) }
+                                    Button("Delete", role: .destructive) { commands.pickCropBox(crop.id); commands.deleteCropBox() }
+                                }
+                            }
+                        } label: { Label("Crop Boxes (\(p.cropBoxes.count))", systemImage: "cube.transparent") }
+                    }
                     ForEach(p.pointClouds) { c in
                         eyeRow(c.id, "Point cloud \(c.name)") { Label(c.name + (c.isUnloaded ? "  (unloaded)" : ""), systemImage: "aqi.medium") }.tag(Selection.pointCloud(c.id))
                             .contextMenu {
                                 Button(p.isOff(c.id) ? "Show" : "Hide") { commands.setHidden([c.id], !p.isOff(c.id), what: "Point cloud \(c.name)") }
                                 Button("Style…") { commands.present(.pointCloudStyle(c.id)) }
+
                                 Menu("Show") {
                                     ForEach(PointCloudStyle.ClassFilter.allCases.filter { $0 != .custom }, id: \.self) { f in
                                         Button(f.rawValue + (c.style.classFilter == f ? "  ✓" : "")) { commands.setPointCloudClassFilter(c.id, f) }

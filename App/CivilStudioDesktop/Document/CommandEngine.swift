@@ -136,6 +136,10 @@ enum PreviewShape {
     case rubber(Point2D, Point2D)
     case label(String, Point2D)
     case marker(Point2D)
+    /// An object snap's glyph at a point, with a word beside it: where on an object a command is looking.
+    case snap(Point2D, OsnapMode, String)
+    /// A small box of lines beside a point (the cursor, usually): a running readout.
+    case tooltip([String], Point2D)
 }
 
 /// Access the commands get to the drawing and the UI.
@@ -369,6 +373,8 @@ final class CommandEngine: ObservableObject {
     var osnapSuppressedOnce = false
     /// Pick-box size in drawing units for typed coordinates (the canvas uses pixels).
     var pickTolerance: Double = 1
+    /// The plan view's pick box in drawing units at its present zoom: what a click there would pick within.
+    var viewPickTolerance: Double = 1
     /// Shift held during the last canvas click (TRIM/EXTEND swap, selection remove).
     var shiftDown = false
     /// The window rectangle of the last window/crossing selection (STRETCH).
@@ -441,7 +447,7 @@ final class CommandEngine: ObservableObject {
         StakeoutCommand.self, StakeoutReportCommand.self, TrenchTemplateCommand.self, TrenchMaterialsCommand.self,
         HardscapeCommand.self, HardscapeReportCommand.self, FormworkCommand.self, HardscapeSurfacesCommand.self,
         LayerCommand.self, LayerCLICommand.self, LayOnCommand.self, LayThwCommand.self, LayUnisoCommand.self, LayMcurCommand.self, LayOffCommand.self, LayIsoCommand.self, LayFrzCommand.self, LayLckCommand.self, LayUlkCommand.self, LayCurCommand.self, LayMchCommand.self, LayDelCommand.self,
-        ZoomCommand.self, PanCommand.self, OsnapZCommand.self, RegenCommand.self, UndoCommand.self, RedoCommand.self, SelectCommand.self, PropertiesCommand.self, OsnapCommand.self, OrthoCommand.self, PerspectiveCommand.self, HelpCommand.self, QuickElevationEditCommand.self, ElevationsFromSurfaceCommand.self, RaiseLowerCommand.self, SetGradeCommand.self, FeatureLineFromObjectsCommand.self, ParcelFromObjectsCommand.self, AlignmentFromObjectsCommand.self,
+        ZoomCommand.self, PanCommand.self, OsnapZCommand.self, CropBoxDisplayCommand.self, RegenCommand.self, UndoCommand.self, RedoCommand.self, SelectCommand.self, PropertiesCommand.self, OsnapCommand.self, OrthoCommand.self, PerspectiveCommand.self, HelpCommand.self, QuickElevationEditCommand.self, ElevationsFromSurfaceCommand.self, RaiseLowerCommand.self, SetGradeCommand.self, FeatureLineFromObjectsCommand.self, ParcelFromObjectsCommand.self, AlignmentFromObjectsCommand.self,
         CatalogLibraryCommand.self, CatalogLibraryCLICommand.self, CatalogExportCLICommand.self,
         PipeRunCommand.self, PlaceStructureCommand.self, InsertNodeCommand.self, PipeRunFromObjectsCommand.self, PipeCatalogCommand.self, StructureCatalogCommand.self, TakeoffCommand.self,
         CogoInverseCommand.self, PointByBearingCommand.self, PointsFromEntitiesCommand.self, ApplyDescriptionKeysCommand.self, DescriptionKeysCommand.self, CreateSurfaceCommand.self,

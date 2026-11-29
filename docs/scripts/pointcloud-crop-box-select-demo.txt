@@ -1,0 +1,55 @@
+# Crop boxes as objects of the drawing (feet; run with CIVILSTUDIO_SNAPSHOT_LAYOUT=planAndModel on a drawing
+# with two small point clouds attached by CIVILSTUDIO_SNAPSHOT_POINTCLOUD and CIVILSTUDIO_SNAPSHOT_POINTCLOUD2,
+# here two pads of points side by side: one from 175,250 to 195,262, the other from 205,250 to 225,262).
+#
+# A crop box crops every cloud. The first is a window across both pads: @cropcount says how many points of
+# each still show. Its grips are let go (X) and a second box is made inside the first pad and inverted: it
+# cuts a hole. With several boxes, what shows is what is inside every box that keeps its inside, less what is
+# inside an inverted one.
+#
+# A box is selected by a click on its outline, in the plan view or the 3D view ("@croppick plan,n" and
+# "@croppick 3d,n" click where the mouse would): its grips show and Properties is its own. The first box is
+# picked in plan and a side dragged out; the second is picked in the 3D view and deleted with the Delete key
+# ("@presskey delete"): the hole is gone. CROPBOXDISPLAY OFF hides the outlines (View ▸ Crop Boxes): nothing
+# is there to pick, and the boxes still crop. The capture ends with them back on and the box selected.
+@zoom
+@wait
+@wait
+@wait
+ZOOM
+W
+165,238
+235,274
+@select pointcloud
+@frame3d selection
+@deselect
+POINTCLOUDCROPBOX
+180,252
+220,260
+@cropcount
+POINTCLOUDCROPBOX
+X
+POINTCLOUDCROPBOX
+184,254
+190,258
+POINTCLOUDCROPBOX
+Invert
+POINTCLOUDCROPBOX
+X
+@wait
+@cropcount
+@croppick plan,0
+@cropgrip plan,side0,223,256
+@cropcount
+@croppick 3d,0
+@presskey delete
+@cropcount
+CROPBOXDISPLAY
+OFF
+@croppick plan,0
+@cropcount
+CROPBOXDISPLAY
+ON
+@croppick plan,0
+@wait
+@wait

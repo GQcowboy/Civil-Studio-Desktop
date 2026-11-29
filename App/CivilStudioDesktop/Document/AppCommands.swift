@@ -1173,8 +1173,10 @@ final class AppCommands: ObservableObject {
         document.mutate("Edit Crop") { p in if let i = p.pointCloudIndex(id), let k = p.pointClouds[i].crops.firstIndex(where: { $0.id == crop.id }) { p.pointClouds[i].crops[k] = crop } }
     }
 
+    /// Removes the cloud's own last crop. The drawing's crop boxes are not its own: they are deleted as boxes.
     func removeLastPointCloudCrop(_ id: UUID) {
-        document.mutate("Uncrop Point Cloud") { p in if let i = p.pointCloudIndex(id), !p.pointClouds[i].crops.isEmpty { p.pointClouds[i].crops.removeLast() } }
+        guard let last = project.pointCloud(id: id)?.ownCrops.last else { return }
+        document.mutate("Uncrop Point Cloud") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].crops.removeAll { $0.id == last.id } } }
     }
 
     func removePointCloudCrop(_ id: UUID, _ cropID: UUID) {

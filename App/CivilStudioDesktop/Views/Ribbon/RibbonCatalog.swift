@@ -231,6 +231,7 @@ extension RibbonCatalog {
         c("ctl.view.display.parcels", "Parcels", 1),
         c("ctl.view.display.superlines-grading", "Superlines / grading", 1),
         c("ctl.view.display.pipe-networks", "Pipe networks", 1),
+        c("ctl.view.display.crop-boxes", "Crop boxes", 1),
         c("ctl.view.model-viewports.map", "View Layout (Plan / Plan + 3D / 3D)", 3),
         c("ctl.view.model-viewports.shaded-surfaces", "Shaded surfaces", 1),
         c("ctl.view.model-viewports.wireframe", "Wireframe", 1),
@@ -609,6 +610,7 @@ extension RibbonCatalog {
             i("ctl.view.display.parcels", brk: true),
             i("ctl.view.display.superlines-grading"),
             i("ctl.view.display.pipe-networks"),
+            i("ctl.view.display.crop-boxes"),
         ]))
         p.append(panel("view.model-viewports", "Model Viewports", [
             i("ctl.view.model-viewports.map", brk: true),

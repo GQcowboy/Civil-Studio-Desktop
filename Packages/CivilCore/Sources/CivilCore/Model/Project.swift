@@ -71,6 +71,9 @@ public struct Project: Codable, Hashable, Sendable {
     public var curbSectionLibrary: [CurbSection]?
     /// The drawing's sealant tube sizes, each with how much joint a tube seals; nil until one is changed.
     public var sealantTubeLibrary: [SealantTube]?
+    /// The drawing's crop boxes: upright boxes that crop every point cloud. Nil until one is made (or one
+    /// is found on a cloud of an older drawing, where a box belonged to its cloud). See `cropBoxes`.
+    public var cropBoxList: [PointCloudCrop]?
 
     public init(name: String = "Drawing1", linearUnit: LinearUnit = .meter) {
         self.formatVersion = Project.formatVersion
@@ -109,7 +112,7 @@ public struct Project: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case formatVersion, name, linearUnit, volumeUnitChoice, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets, pointCloudClasses, sheets, titleBlocks, sheetImages, sheetTemplates, pointDisplay, floorReports, hidden, profileCrossingsOff, hardscapes, pavementSectionLibrary, formworkTemplateLibrary, curbSectionLibrary, sealantTubeLibrary
+        case formatVersion, name, linearUnit, volumeUnitChoice, points, pointGroups, surfaces, alignments, sites, assemblies, corridors, pipeNetworks, pipeCatalog, structureCatalog, descriptionKeys, geoLocation, backgroundMap, mapOpacity, layers, currentLayer, entities, blocks, xrefs, pdfUnderlays, pointClouds, stakeoutSets, pointCloudClasses, sheets, titleBlocks, sheetImages, sheetTemplates, pointDisplay, floorReports, hidden, profileCrossingsOff, hardscapes, pavementSectionLibrary, formworkTemplateLibrary, curbSectionLibrary, sealantTubeLibrary, cropBoxList
     }
 
     /// Format 1 documents lack the design collections added in format 2.
@@ -156,6 +159,7 @@ public struct Project: Codable, Hashable, Sendable {
         formworkTemplateLibrary = try c.decodeIfPresent([FormworkTemplate].self, forKey: .formworkTemplateLibrary)
         curbSectionLibrary = try c.decodeIfPresent([CurbSection].self, forKey: .curbSectionLibrary)
         sealantTubeLibrary = try c.decodeIfPresent([SealantTube].self, forKey: .sealantTubeLibrary)
+        cropBoxList = try c.decodeIfPresent([PointCloudCrop].self, forKey: .cropBoxList)
         formatVersion = Project.formatVersion
         // Format 3 networks arrive with the pipe types their pipes were drawn with.
         for i in pipeNetworks.indices { absorbPendingTypes(networkIndex: i) }
@@ -626,6 +630,36 @@ public struct Project: Codable, Hashable, Sendable {
 
     public mutating func transformEntities(_ ids: Set<UUID>, by t: Transform2D) {
         for i in entities.indices where ids.contains(entities[i].id) { entities[i] = t.apply(entities[i]) }
+    }
+
+    // MARK: Crop boxes
+
+    /// The crop boxes of the drawing. Each crops every point cloud: what shows of a cloud is what is inside
+    /// every box that keeps its inside and outside every inverted one.
+    public var cropBoxes: [PointCloudCrop] {
+        get { cropBoxList ?? [] }
+        set { cropBoxList = newValue }
+    }
+
+    public func cropBox(id: UUID?) -> PointCloudCrop? { guard let id else { return nil }; return cropBoxes.first { $0.id == id } }
+
+    /// Puts the drawing's crop boxes on every cloud, as the crops everything that reads a cloud applies
+    /// (`PointCloud.cropped(by:)`), so drawing, picking, sections, surfaces, export and the rest need not
+    /// know the boxes are the drawing's. Call it after any change: it costs nothing when nothing is out of
+    /// step. A box found on a cloud itself (an older drawing, where a box belonged to one cloud) is taken
+    /// into the drawing's list first, and from then on crops them all.
+    public mutating func syncCropBoxes() {
+        var found: [PointCloudCrop] = []
+        for c in pointClouds {
+            // A cloud's copy of a box (`ofDrawing`) is not one to take in: a box deleted from the drawing stays deleted.
+            for crop in c.crops where crop.box != nil && crop.ofDrawing != true && !cropBoxes.contains(where: { $0.id == crop.id }) && !found.contains(where: { $0.id == crop.id }) { found.append(crop) }
+        }
+        if !found.isEmpty { cropBoxes += found }
+        let boxes = cropBoxes
+        for i in pointClouds.indices {
+            let now = pointClouds[i].cropped(by: boxes)
+            if now != pointClouds[i] { pointClouds[i] = now }
+        }
     }
 
     // MARK: Raising and lowering (MOVE and COPY between two points that carry elevations)

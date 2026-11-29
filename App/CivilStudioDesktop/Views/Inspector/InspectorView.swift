@@ -27,7 +27,9 @@ struct InspectorView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if viewState.selectedRefs.count > 1 {
+        if viewState.activeCropBox != nil, commands.editedCropBox != nil {
+            CropBoxEditor(document: document, viewState: viewState, commands: commands)
+        } else if viewState.selectedRefs.count > 1 {
             MultiSelectionEditor(document: document, viewState: viewState, engine: document.engine)
         } else {
             single
@@ -577,6 +579,111 @@ struct SectionPlot: View {
 }
 
 /// The Properties of a hardscape: what it is made of and what it comes to, with the way into its dialogs.
+/// The superlines a hardscape is built on, edited where the hardscape is being looked at. The hardscape is
+/// worked out from its lines as they are, so each number typed here moves it at once: its slopes, its
+/// volumes and the warnings above follow, in the plan view and the 3D view too.
+struct HardscapeLinesEditor: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var commands: AppCommands
+    let hardscape: Hardscape
+    /// The lines whose vertices are showing; nil until one is opened or shut, when the edge is.
+    @State private var opened: Set<UUID>?
+    @State private var delta = 0.0
+
+    private struct Item: Identifiable {
+        let id: UUID
+        let role: String
+        let ref: SuperlineRef
+    }
+
+    /// Each line once, by what it does first: the edge, grade breaks, islands, then lines that carry a curb.
+    private var items: [Item] {
+        var out: [Item] = [], seen = Set<UUID>()
+        func add(_ role: String, _ r: SuperlineRef) { if seen.insert(r.line).inserted { out.append(Item(id: r.line, role: role, ref: r)) } }
+        add("Edge", hardscape.perimeter)
+        for (i, r) in hardscape.gradeBreaks.enumerated() { add(hardscape.gradeBreaks.count > 1 ? "Grade break \(i + 1)" : "Grade break", r) }
+        for (i, r) in hardscape.islands.enumerated() { add(hardscape.islands.count > 1 ? "Island \(i + 1)" : "Island", r) }
+        for e in hardscape.edges { if let r = e.line { add(e.section.kind.label, r) } }
+        return out
+    }
+
+    private func line(_ r: SuperlineRef) -> FeatureLine? { document.project.site(id: r.site)?.featureLine(id: r.line) }
+
+    private func change(_ r: SuperlineRef, _ name: String, _ body: @escaping (inout FeatureLine) -> Void) {
+        document.mutate(name) { p in
+            guard let si = p.sites.firstIndex(where: { $0.id == r.site }), let li = p.sites[si].featureLines.firstIndex(where: { $0.id == r.line }) else { return }
+            body(&p.sites[si].featureLines[li])
+        }
+    }
+
+    private func isOpen(_ id: UUID) -> Binding<Bool> {
+        Binding(get: { (opened ?? [hardscape.perimeter.line]).contains(id) }, set: { on in
+            var now = opened ?? [hardscape.perimeter.line]
+            if on { now.insert(id) } else { now.remove(id) }
+            opened = now
+        })
+    }
+
+    var body: some View {
+        let unit = document.project.linearUnit
+        let f = StationFormatter(unit: unit)
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            Text("Superlines").font(.subheadline.weight(.semibold))
+            Text("Type an elevation or a grade ahead: the hardscape follows.").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                NumberField(label: "Raise/lower all", value: $delta, format: "%.3f").frame(width: 168)
+                Button("Apply") {
+                    let refs = items.map(\.ref), d = delta
+                    guard d != 0 else { return }
+                    document.mutate("Raise/Lower Hardscape") { p in
+                        for r in refs { if let si = p.sites.firstIndex(where: { $0.id == r.site }), let li = p.sites[si].featureLines.firstIndex(where: { $0.id == r.line }) { p.sites[si].featureLines[li].raise(by: d) } }
+                    }
+                }
+            }.font(.system(size: 11)).controlSize(.small)
+            ForEach(items) { item in
+                if let fl = line(item.ref) {
+                    DisclosureGroup(isExpanded: isOpen(item.id)) {
+                        let stations = fl.stations()
+                        HStack(spacing: 4) {
+                            Text("Station").frame(width: 56, alignment: .trailing)
+                            Text("Elevation").frame(maxWidth: .infinity, alignment: .trailing)
+                            Text("Grade %").frame(width: 62, alignment: .trailing)
+                        }.font(.caption2).foregroundStyle(.secondary)
+                        ForEach(Array(fl.points.enumerated()), id: \.offset) { i, v in
+                            HStack(spacing: 4) {
+                                Text(f.string(for: stations[i])).frame(width: 56, alignment: .trailing).foregroundStyle(.secondary).monospacedDigit()
+                                    .help("Vertex \(i + 1)")
+                                NumberField(label: "", value: Binding(get: { v.z }, set: { nv in change(item.ref, "Edit Elevation") { if i < $0.points.count { $0.points[i].z = nv } } }), format: "%.3f")
+                                if let g = fl.gradeAhead(i) {
+                                    NumberField(label: "", value: Binding(get: { g }, set: { nv in change(item.ref, "Set Grade") { $0.setGradeAhead(i, percent: nv) } }), format: "%.2f").frame(width: 62)
+                                        .help("The grade from this vertex to the next: typing one moves the next vertex up or down")
+                                } else { Text("").frame(width: 62) }
+                            }
+                        }
+                        HStack {
+                            Button("Editor…") { commands.present(.elevationEditor(site: item.ref.site, line: item.ref.line)) }.help("The Elevation Editor for this superline")
+                            Button("Quick Edit") { document.engine.run("QUICKELEVATIONEDIT") }
+                            Button("Open") { document.viewState.selectedRefs = [.featureLine(site: item.ref.site, line: item.ref.line)]; document.viewState.selection = .featureLine(site: item.ref.site, line: item.ref.line) }
+                                .help("Select this superline: its own Properties has the eastings and northings, and its grips show in the drawing")
+                        }.controlSize(.small)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(item.role).foregroundStyle(.secondary)
+                            Text(fl.name)
+                            Spacer(minLength: 4)
+                            if let r = fl.elevationRange { Text(String(format: "%.2f – %.2f", r.lowerBound, r.upperBound)).foregroundStyle(.secondary).monospacedDigit() }
+                        }
+                    }
+                    .font(.system(size: 11))
+                } else {
+                    Text("\(item.role): its superline is gone.").font(.caption).foregroundStyle(.orange)
+                }
+            }
+        }
+    }
+}
+
 struct HardscapeSummary: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var commands: AppCommands
@@ -615,6 +722,7 @@ struct HardscapeSummary: View {
                 Button("Quantities…") { commands.present(.hardscapeReport(h.id)) }
                 if h.section.isConcrete { Button("Formwork…") { commands.present(.formwork(h.id)) } }
             }.controlSize(.small)
+            HardscapeLinesEditor(document: document, commands: commands, hardscape: h)
             Spacer()
         }
         .padding(12)

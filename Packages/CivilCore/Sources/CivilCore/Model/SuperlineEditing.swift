@@ -19,6 +19,61 @@ public extension FeatureLine {
         return out
     }
 
+    /// Where a point in plan falls on a superline.
+    struct Location: Hashable, Sendable {
+        /// The segment it is nearest: from this vertex to the next (to the first, on the closing one).
+        public var segment: Int
+        /// How far along that segment, 0 to 1.
+        public var fraction: Double
+        /// The point of the line there, at the elevation the line has there.
+        public var point: Point3D
+        public var station: Double
+        /// How far off the line the point is, in plan.
+        public var offset: Double
+        /// The vertex nearest the point in plan.
+        public var vertex: Int
+        /// The grade of that segment, in percent; nil for one with no length.
+        public var grade: Double?
+    }
+
+    /// The place on the line nearest a point in plan, with its station and elevation: what a cursor moved
+    /// along the line reads out.
+    func location(nearest p: Point2D) -> Location? {
+        guard !points.isEmpty else { return nil }
+        let vertex = points.indices.min { points[$0].plan.distance(to: p) < points[$1].plan.distance(to: p) }!
+        guard points.count >= 2 else { return Location(segment: 0, fraction: 0, point: points[0], station: 0, offset: points[0].plan.distance(to: p), vertex: 0, grade: nil) }
+        let starts = stations()
+        var best: Location?
+        for i in 0..<(closed && points.count >= 3 ? points.count : points.count - 1) {
+            let a = points[i], b = points[(i + 1) % points.count]
+            let ab = b.plan - a.plan, l2 = ab.dx * ab.dx + ab.dy * ab.dy
+            let t = l2 > 1e-18 ? max(0, min(1, ((p.x - a.x) * ab.dx + (p.y - a.y) * ab.dy) / l2)) : 0
+            let q = a.plan + ab * t
+            let d = q.distance(to: p)
+            if best == nil || d < best!.offset {
+                let length = l2.squareRoot()
+                best = Location(segment: i, fraction: t, point: Point3D(x: q.x, y: q.y, z: a.z + (b.z - a.z) * t), station: starts[i] + length * t, offset: d, vertex: vertex,
+                                grade: length > 1e-9 ? (b.z - a.z) / length * 100 : nil)
+            }
+        }
+        return best
+    }
+
+    /// Puts a vertex in at a place on the line (from `location(nearest:)`), at the elevation given or the
+    /// one the line has there, and says which vertex it now is. On the stretch that closes a closed line
+    /// it goes after the last vertex. Where the place is a vertex already, that vertex is the answer and
+    /// nothing is added.
+    mutating func insertVertex(at place: Location, elevation: Double? = nil) -> Int {
+        guard place.segment < points.count else { return max(points.count - 1, 0) }
+        let next = (place.segment + 1) % points.count
+        for i in [place.segment, next] where points[i].plan.distance(to: place.point.plan) <= 1e-9 {
+            if let z = elevation { points[i].z = z }
+            return i
+        }
+        points.insert(Point3D(x: place.point.x, y: place.point.y, z: elevation ?? place.point.z), at: place.segment + 1)
+        return place.segment + 1
+    }
+
     /// Plan length of the segment starting at vertex `i` (wrapping when closed).
     func segmentLength(_ i: Int) -> Double? {
         guard i < points.count else { return nil }

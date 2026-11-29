@@ -33,6 +33,7 @@ struct CivilStudioApp: App {
                     ForEach([0, 25, 50, 70, 90], id: \.self) { Text("\($0)%").tag($0) }
                 }
                 Divider()
+                ViewCropBoxesMenu()
             }
             CommandMenu("Draw") { DrawMenu() }
             CommandMenu("Modify") { ModifyMenu() }
@@ -69,6 +70,20 @@ struct ImportExportMenu: View {
         Button("Export Points…") { document?.commands.exportPoints() }
             .disabled(document == nil || (document?.project.points.isEmpty ?? true))
     }
+}
+
+/// View ▸ Crop Boxes: the point cloud crop boxes' outlines on show or not, in the drawing in front.
+struct ViewCropBoxesMenu: View {
+    @FocusedObject private var document: ProjectDocument?
+
+    var body: some View {
+        if let doc = document { ViewCropBoxesToggle(viewState: doc.viewState) } else { Toggle("Crop Boxes", isOn: .constant(true)).disabled(true) }
+    }
+}
+
+private struct ViewCropBoxesToggle: View {
+    @ObservedObject var viewState: ViewState
+    var body: some View { Toggle("Crop Boxes", isOn: $viewState.showCropBoxes) }
 }
 
 struct CivilMenu: View {

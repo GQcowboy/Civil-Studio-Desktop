@@ -63,6 +63,8 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
         } else {
             project = try ProjectCodec.decode(data)
         }
+        // A drawing from before crop boxes were the drawing's: the boxes on its clouds become the drawing's.
+        project.syncCropBoxes()
     }
 
     /// What opening a DWG or DXF brought in, shown on the command line of the new window.
@@ -91,6 +93,7 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
         let before = project
         var after = project
         change(&after)
+        after.syncCropBoxes()
         guard after != before else { return }
         project = after
         register(actionName, before: before, after: after)
@@ -126,6 +129,7 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
         guard transactionBefore != nil else { mutate("Edit", change); return }
         var after = project
         change(&after)
+        after.syncCropBoxes()
         if after != project { project = after }
     }
 

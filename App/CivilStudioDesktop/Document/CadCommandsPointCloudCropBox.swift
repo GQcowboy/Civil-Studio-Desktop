@@ -2,99 +2,163 @@ import SwiftUI
 import AppKit
 import CivilCore
 
-// The crop box: an upright box round part of a point cloud, edited by its grips in the plan view and the 3D
-// view. `CropBox` in CivilCore is the box and what dragging each grip does to it; this is the command, the
-// box that is being edited (`ViewState.activeCropBox`), and the live preview while a grip is dragged
-// (`ViewState.cropBoxDraft`): the cloud is drawn with the box as it is under the cursor, and the drawing is
-// changed once, when the grip is let go.
-
-/// The crop box whose grips are showing.
-struct ActiveCropBox: Equatable {
-    var cloud: UUID
-    var crop: UUID
-}
+// Crop boxes: upright boxes in the drawing, each of which crops every point cloud (`Project.cropBoxes`).
+// A box is an object of its own: click its outline in the plan view or the 3D view to select it, and its
+// grips and its Properties show; Delete removes it. `CropBox` in CivilCore is the box and what dragging each
+// grip does to it; this is the command, the box that is selected (`ViewState.activeCropBox`), and the live
+// preview while a grip is dragged (`ViewState.cropBoxDraft`): the clouds are drawn with the box as it is
+// under the cursor, and the drawing is changed once, when the grip is let go.
 
 extension AppCommands {
-    /// The box being edited, as it now shows: a drag in progress included.
-    var editedCropBox: (cloud: PointCloud, crop: PointCloudCrop, box: CropBox)? {
+    /// The selected crop box, as it now shows: a drag in progress included.
+    var editedCropBox: (crop: PointCloudCrop, box: CropBox)? {
         let vs = document.viewState
-        guard let a = vs.activeCropBox, let c = document.project.pointCloud(id: a.cloud), let crop = c.crops.first(where: { $0.id == a.crop }), let box = crop.box else { return nil }
-        return (c, crop, vs.cropBoxDraft ?? box)
+        guard let crop = document.project.cropBox(id: vs.activeCropBox), let box = crop.box else { return nil }
+        return (crop, vs.cropBoxDraft ?? box)
     }
 
-    /// A cloud as it is drawn while a grip of its crop box is being dragged.
+    /// A cloud as it is drawn while a grip of a crop box is being dragged.
     func shown(_ c: PointCloud) -> PointCloud {
         let vs = document.viewState
-        guard let draft = vs.cropBoxDraft, let a = vs.activeCropBox, a.cloud == c.id, let k = c.crops.firstIndex(where: { $0.id == a.crop }) else { return c }
-        var out = c
-        out.crops[k].setBox(draft)
-        return out
+        guard let draft = vs.cropBoxDraft, let id = vs.activeCropBox else { return c }
+        var boxes = document.project.cropBoxes
+        guard let k = boxes.firstIndex(where: { $0.id == id }) else { return c }
+        boxes[k].setBox(draft)
+        return c.cropped(by: boxes)
     }
 
-    /// The cloud a crop box command works on: the one selected, the one being edited, or the first that shows.
-    func cloudForCropBox() -> PointCloud? {
+    /// The clouds a new crop box is fitted round: the ones selected, else every one that shows.
+    func cloudsForCropBox() -> [PointCloud] {
         let p = document.project, vs = document.viewState
-        let picked = vs.selectedRefs.compactMap { r -> UUID? in if case .pointCloud(let id) = r { return id } else { return nil } }.first
-        if let c = p.pointCloud(id: picked) { return c }
-        if case .pointCloud(let id)? = vs.selection, let c = p.pointCloud(id: id) { return c }
-        if let a = vs.activeCropBox, let c = p.pointCloud(id: a.cloud) { return c }
-        return p.pointClouds.first { !$0.isUnloaded && p.isLayerVisible($0.layer) }
+        var picked = vs.selectedRefs.compactMap { r -> PointCloud? in if case .pointCloud(let id) = r { return p.pointCloud(id: id) } else { return nil } }
+        if picked.isEmpty, case .pointCloud(let id)? = vs.selection, let c = p.pointCloud(id: id) { picked = [c] }
+        return picked.isEmpty ? p.pointClouds.filter { !$0.isUnloaded && p.isLayerVisible($0.layer) } : picked
     }
 
-    /// The box that just holds a cloud.
-    func boxAround(_ c: PointCloud) -> CropBox? {
+    /// The elevations a box has to span to hold those clouds whole.
+    func elevationsForCropBox() -> ClosedRange<Double>? {
         let unit = document.project.linearUnit
-        guard let b = c.bounds(drawingUnit: unit) else { return nil }
-        return CropBox(around: b, z: c.elevationRange(drawingUnit: unit))
+        let ranges = cloudsForCropBox().map { $0.elevationRange(drawingUnit: unit) }
+        guard let lo = ranges.map(\.lowerBound).min(), let hi = ranges.map(\.upperBound).max() else { return nil }
+        return lo...max(hi, lo + 1e-6)
     }
 
-    /// Puts a crop box on a cloud and shows its grips. With a box already being edited on that cloud, that
-    /// box is given the new shape instead of a second one being added.
-    func setCropBox(on c: PointCloud, _ box: CropBox) {
+    /// The box that just holds those clouds.
+    func boxAroundClouds() -> CropBox? {
+        let unit = document.project.linearUnit
+        var b: Bounds2D?
+        for c in cloudsForCropBox() { b = Bounds2D.union(b, c.bounds(drawingUnit: unit)) }
+        guard let bounds = b, let z = elevationsForCropBox() else { return nil }
+        return CropBox(around: bounds, z: z)
+    }
+
+    private func changeCropBox(_ name: String, _ id: UUID, _ change: @escaping (inout PointCloudCrop) -> Void) {
+        document.mutate(name) { p in
+            var boxes = p.cropBoxes
+            guard let k = boxes.firstIndex(where: { $0.id == id }) else { return }
+            change(&boxes[k])
+            p.cropBoxes = boxes
+        }
+    }
+
+    /// Puts a crop box in the drawing and selects it. With a box already selected, that box is given the
+    /// new shape instead of a second one being added.
+    func setCropBox(_ box: CropBox) {
         let vs = document.viewState
         vs.cropBoxDraft = nil
-        if let a = vs.activeCropBox, a.cloud == c.id, var crop = c.crops.first(where: { $0.id == a.crop }) {
-            crop.setBox(box)
-            document.mutate("Crop Box") { p in if let i = p.pointCloudIndex(c.id), let k = p.pointClouds[i].crops.firstIndex(where: { $0.id == crop.id }) { p.pointClouds[i].crops[k] = crop } }
+        if let id = vs.activeCropBox, document.project.cropBox(id: id) != nil {
+            changeCropBox("Crop Box", id) { $0.setBox(box) }
             return
         }
-        let n = c.crops.filter { $0.box != nil }.count
-        let crop = PointCloudCrop(name: n == 0 ? "Crop Box" : "Crop Box \(n + 1)", box: box)
-        document.mutate("Crop Box") { p in if let i = p.pointCloudIndex(c.id) { p.pointClouds[i].crops.append(crop) } }
-        vs.activeCropBox = ActiveCropBox(cloud: c.id, crop: crop.id)
+        let names = document.project.cropBoxes.map(\.name)
+        var n = names.count + 1
+        var name = names.isEmpty ? "Crop Box" : "Crop Box \(n)"
+        while names.contains(name) { n += 1; name = "Crop Box \(n)" }
+        let crop = PointCloudCrop(name: name, box: box)
+        document.mutate("Crop Box") { $0.cropBoxes.append(crop) }
+        selectCropBox(crop.id)
     }
 
     /// A grip was let go (or a number typed): the box in the drawing becomes this one, as one step to undo.
     func commitCropBox(_ box: CropBox) {
         let vs = document.viewState
         vs.cropBoxDraft = nil
-        guard let a = vs.activeCropBox, let c = document.project.pointCloud(id: a.cloud), var crop = c.crops.first(where: { $0.id == a.crop }), crop.box != box else { return }
-        crop.setBox(box)
-        document.mutate("Crop Box") { p in if let i = p.pointCloudIndex(c.id), let k = p.pointClouds[i].crops.firstIndex(where: { $0.id == crop.id }) { p.pointClouds[i].crops[k] = crop } }
+        guard let id = vs.activeCropBox, let crop = document.project.cropBox(id: id), crop.box != box else { return }
+        changeCropBox("Crop Box", id) { $0.setBox(box) }
     }
 
     func invertCropBox() {
-        guard let (c, crop, _) = editedCropBox else { return }
-        var n = crop; n.inverted.toggle()
-        document.mutate("Invert Crop Box") { p in if let i = p.pointCloudIndex(c.id), let k = p.pointClouds[i].crops.firstIndex(where: { $0.id == n.id }) { p.pointClouds[i].crops[k] = n } }
+        guard let (crop, _) = editedCropBox else { return }
+        changeCropBox("Invert Crop Box", crop.id) { $0.inverted.toggle() }
     }
 
+    /// Switches a crop box on or off: off, it stays in the drawing and crops nothing.
+    func setCropBoxEnabled(_ id: UUID, _ on: Bool) {
+        changeCropBox(on ? "Crop Box On" : "Crop Box Off", id) { $0.isEnabled = on }
+    }
+
+    func renameCropBox(_ id: UUID, _ name: String) {
+        let t = name.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty else { return }
+        changeCropBox("Rename Crop Box", id) { $0.name = t }
+    }
+
+    /// Deletes the selected crop box (the Delete key, the command, its Properties).
     func deleteCropBox() {
-        guard let (c, crop, _) = editedCropBox else { return }
+        guard let (crop, _) = editedCropBox else { return }
         document.viewState.activeCropBox = nil; document.viewState.cropBoxDraft = nil
-        document.mutate("Delete Crop Box") { p in if let i = p.pointCloudIndex(c.id) { p.pointClouds[i].crops.removeAll { $0.id == crop.id } } }
+        document.mutate("Delete Crop Box") { p in p.cropBoxes.removeAll { $0.id == crop.id } }
+        let message = "\(crop.name) deleted."
+        document.viewState.log(message); document.engine.log(message)
     }
 
-    /// Puts the grips away; the box stays.
+    /// Deselects the crop box: its grips go away; the box stays.
     func endCropBox() {
         document.viewState.cropBoxDraft = nil
-        document.viewState.activeCropBox = nil
+        if document.viewState.activeCropBox != nil { document.viewState.activeCropBox = nil }
     }
 
-    /// Shows the grips of a crop box that is already on a cloud.
-    func editCropBox(_ cloud: UUID, _ crop: UUID) {
-        document.viewState.cropBoxDraft = nil
-        document.viewState.activeCropBox = ActiveCropBox(cloud: cloud, crop: crop)
+    /// Selects a crop box: its grips show and Properties is its own. Whatever else was selected is let go.
+    func selectCropBox(_ id: UUID) {
+        let vs = document.viewState
+        vs.cropBoxDraft = nil
+        if !vs.selectedRefs.isEmpty { vs.selectedRefs = [] }
+        if vs.selection != nil { vs.selection = nil }
+        vs.activeCropBox = id
+    }
+
+    /// The crop boxes there are to pick: every box bar the one selected, while crop boxes are on show
+    /// (View ▸ Crop Boxes). They are drawn as thin outlines in the plan and 3D views.
+    var idleCropBoxes: [(crop: PointCloudCrop, box: CropBox)] {
+        let vs = document.viewState
+        guard vs.showCropBoxes else { return [] }
+        return document.project.cropBoxes.compactMap { crop in crop.id == vs.activeCropBox ? nil : crop.box.map { (crop, $0) } }
+    }
+
+    /// A crop box picked in a view, in the Prospector or by the command: it is selected, and the command
+    /// line says what it is.
+    func pickCropBox(_ id: UUID) {
+        guard let crop = document.project.cropBox(id: id), let box = crop.box else { return }
+        selectCropBox(id)
+        let message = String(format: "%@: %.2f × %.2f × %.2f %@ high%@%@. Drag its grips to move, resize or turn it; Delete removes it, Escape lets it go.", crop.name, box.length, box.width, box.height,
+                             document.project.linearUnit.abbreviation, crop.inverted ? ", inverted" : "", crop.isEnabled ? "" : ", switched off")
+        document.viewState.log(message); document.engine.log(message)
+    }
+
+    /// The idle crop box whose outline in plan is nearest a point, and how far off it is.
+    func cropBoxOutline(nearest w: Point2D) -> (crop: UUID, distance: Double)? {
+        var best: (UUID, Double)?
+        for (crop, box) in idleCropBoxes {
+            let q = box.corners
+            for i in 0..<4 {
+                let a = q[i], b = q[(i + 1) % 4], ab = b - a
+                let l2 = ab.dx * ab.dx + ab.dy * ab.dy
+                let t = l2 > 1e-18 ? max(0, min(1, ((w.x - a.x) * ab.dx + (w.y - a.y) * ab.dy) / l2)) : 0
+                let d = w.distance(to: a + ab * t)
+                if best == nil || d < best!.1 { best = (crop.id, d) }
+            }
+        }
+        return best
     }
 
     /// The points of a cloud that pass its crops and its class filter, counted from its file (every level).
@@ -104,53 +168,82 @@ extension AppCommands {
         document.pointClouds.visitPoints(in: c, bounds: b.expanded(by: 1)) { _ in n += 1; return true }
         return n
     }
+
+    /// How many points show, over every cloud that is loaded, out of how many there are.
+    func shownPointCounts() -> (shown: Int, of: Int) {
+        var shown = 0, all = 0
+        for c in document.project.pointClouds where !c.isUnloaded { shown += shownPointCount(self.shown(c)); all += Int(c.pointCount) }
+        return (shown, all)
+    }
 }
 
-/// POINTCLOUDCROPBOX: a crop box round a cloud (or round a window of it), with grips to move, resize and turn it.
+/// POINTCLOUDCROPBOX: a crop box round the clouds (or round a window), with grips to move, resize and turn it.
 final class PointCloudCropBoxCommand: CadCommand {
     static let names = ["POINTCLOUDCROPBOX", "PCCROPBOX", "CROPBOX"]
     static let title = "Crop Box"
-    static let help = "Puts a crop box on a point cloud: drag its grips in the plan or 3D view to move, resize and turn it; only what is inside it shows"
+    static let help = "Puts a crop box in the drawing: it crops every point cloud. Drag its grips in the plan or 3D view to move, resize and turn it; only what is inside it shows"
     private var first: Point2D?
+    private var picking = false
 
     func begin(_ ctx: CommandContext) -> CommandStep {
-        guard ctx.document.commands.cloudForCropBox() != nil else { ctx.error("No point cloud to crop."); return .done }
+        guard !ctx.project.pointClouds.isEmpty else { ctx.error("No point cloud to crop."); return .done }
         return prompt(ctx)
     }
 
     private func prompt(_ ctx: CommandContext) -> CommandStep {
         let editing = ctx.document.commands.editedCropBox != nil
-        var options = [PromptOption("Fit", "Fit to the cloud")]
-        if editing { options += [PromptOption("Invert", "Invert"), PromptOption("Delete", "Delete"), PromptOption("eXit", "eXit (put the grips away)")] }
+        var options = [PromptOption("Fit", "Fit to the clouds")]
+        if ctx.project.cropBoxes.contains(where: { $0.id != ctx.viewState.activeCropBox }) { options.append(PromptOption("Edit", "Edit a box that is there")) }
+        if editing { options += [PromptOption("Invert", "Invert"), PromptOption("Delete", "Delete"), PromptOption("X", "eXit (let the box go)")] }
         return .prompt(Prompt(message: editing ? "Crop box: specify the first corner of a new window" : "Crop box: specify the first corner of a window", kind: .point(base: nil), options: options, defaultValue: "Fit"))
     }
 
     private func made(_ ctx: CommandContext, _ what: String) -> CommandStep {
         let commands = ctx.document.commands
-        if let (c, crop, box) = commands.editedCropBox {
+        if let (crop, box) = commands.editedCropBox {
             let u = ctx.project.linearUnit.abbreviation
-            ctx.log(String(format: "%@ on \"%@\": %.2f × %.2f × %.2f %@ high%@. %@ points show. Drag its grips in the plan or 3D view: sides and corners resize, the middle moves, the round grip turns; Escape puts them away.",
-                           what, c.name, box.length, box.width, box.height, u, crop.inverted ? ", inverted" : "", commands.shownPointCount(commands.shown(ctx.project.pointCloud(id: c.id) ?? c)).formatted()))
+            let n = commands.shownPointCounts(), clouds = ctx.project.pointClouds.filter { !$0.isUnloaded }.count
+            ctx.log(String(format: "%@ \"%@\": %.2f × %.2f × %.2f %@ high%@. %@ of %@ points show in %d cloud%@. Drag its grips in the plan or 3D view: sides and corners resize, the middle moves, the round grip turns; Delete removes it, Escape lets it go.",
+                           what, crop.name, box.length, box.width, box.height, u, crop.inverted ? ", inverted" : "", n.shown.formatted(), n.of.formatted(), clouds, clouds == 1 ? "" : "s"))
         }
         return .done
     }
 
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
         let commands = ctx.document.commands
-        guard let c = commands.cloudForCropBox() else { return .done }
         switch input {
         case .enter, .keyword("Fit"):
-            guard first == nil, let box = commands.boxAround(c) else { return .done }
-            commands.setCropBox(on: c, box)
+            guard first == nil, let box = commands.boxAroundClouds() else { return .done }
+            commands.setCropBox(box)
             return made(ctx, "Crop box")
+        case .keyword("Edit"):
+            // One other box is the one; with more, the one whose outline is picked.
+            let others = ctx.project.cropBoxes.filter { $0.id != ctx.viewState.activeCropBox && $0.box != nil }
+            guard !others.isEmpty else { ctx.error("No other crop box to edit."); return .done }
+            if others.count == 1 { commands.pickCropBox(others[0].id); return .done }
+            picking = true
+            return .prompt(Prompt(message: "Pick the crop box to edit (on its outline)", kind: .point(base: nil)))
+        case .point(let w) where picking:
+            // Hidden outlines can still be picked by place: the nearest box of them all.
+            var best: (UUID, Double)?
+            for crop in ctx.project.cropBoxes where crop.id != ctx.viewState.activeCropBox {
+                guard let q = crop.box?.corners else { continue }
+                for i in 0..<4 {
+                    let a = q[i], ab = q[(i + 1) % 4] - a, l2 = ab.dx * ab.dx + ab.dy * ab.dy
+                    let t = l2 > 1e-18 ? max(0, min(1, ((w.x - a.x) * ab.dx + (w.y - a.y) * ab.dy) / l2)) : 0
+                    let d = w.distance(to: a + ab * t)
+                    if best == nil || d < best!.1 { best = (crop.id, d) }
+                }
+            }
+            if let hit = best { commands.pickCropBox(hit.0) }
+            return .done
         case .keyword("Invert"):
             commands.invertCropBox()
-            return made(ctx, "Crop box inverted")
+            return made(ctx, commands.editedCropBox?.crop.inverted == true ? "Crop box inverted:" : "Crop box keeps its inside again:")
         case .keyword("Delete"):
             commands.deleteCropBox()
-            ctx.log("Crop box deleted.")
             return .done
-        case .keyword("eXit"):
+        case .keyword("X"):
             commands.endCropBox()
             return .done
         case .point(let w):
@@ -158,9 +251,8 @@ final class PointCloudCropBoxCommand: CadCommand {
                 first = w
                 return .prompt(Prompt(message: "Specify the opposite corner", kind: .point(base: w)))
             }
-            guard abs(w.x - a.x) > 1e-6, abs(w.y - a.y) > 1e-6 else { ctx.error("The window has no size."); return .done }
-            let z = c.elevationRange(drawingUnit: ctx.project.linearUnit)
-            commands.setCropBox(on: c, CropBox(around: Bounds2D(minX: min(a.x, w.x), minY: min(a.y, w.y), maxX: max(a.x, w.x), maxY: max(a.y, w.y)), z: z))
+            guard abs(w.x - a.x) > 1e-6, abs(w.y - a.y) > 1e-6, let z = commands.elevationsForCropBox() else { ctx.error("The window has no size."); return .done }
+            commands.setCropBox(CropBox(around: Bounds2D(minX: min(a.x, w.x), minY: min(a.y, w.y), maxX: max(a.x, w.x), maxY: max(a.y, w.y)), z: z))
             return made(ctx, "Crop box")
         default:
             return .done
@@ -174,7 +266,23 @@ final class PointCloudCropBoxCommand: CadCommand {
     }
 }
 
-/// The numbers of the crop box being edited, in the cloud's Properties: typed values, Invert, Delete, Done.
+/// CROPBOXDISPLAY: whether crop boxes are on show (View ▸ Crop Boxes). Hidden, they still crop.
+final class CropBoxDisplayCommand: CadCommand {
+    static let names = ["CROPBOXDISPLAY", "CROPBOXES", "SHOWCROPBOXES"]
+    static let title = "Show Crop Boxes"
+    static let help = "Shows or hides the outlines of the crop boxes in the plan and 3D views; hidden, they still crop"
+    static let isTransparent = true
+    func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Show crop boxes", kind: .keyword, options: [PromptOption("ON", "ON"), PromptOption("OFF", "OFF")], defaultValue: ctx.viewState.showCropBoxes ? "ON" : "OFF")) }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        if case .keyword(let k) = input { ctx.viewState.showCropBoxes = k == "ON" }
+        let n = ctx.project.cropBoxes.count
+        ctx.log("Crop boxes \(ctx.viewState.showCropBoxes ? "shown" : "hidden") (\(n) in the drawing\(ctx.viewState.showCropBoxes ? "" : "; they still crop")).")
+        return .done
+    }
+}
+
+/// A crop box's own Properties: what it is called, its numbers to type over, whether it is on, Invert, Fit,
+/// Delete. Shown while a crop box is selected.
 struct CropBoxEditor: View {
     @ObservedObject var document: ProjectDocument
     @ObservedObject var viewState: ViewState
@@ -191,22 +299,33 @@ struct CropBoxEditor: View {
     var body: some View {
         if let edited = commands.editedCropBox {
             let unit = document.project.linearUnit.abbreviation
-            Section("Crop Box: \(edited.crop.name)") {
-                field("Middle E", { $0.center.x }) { $0.center.x = $1 }
-                field("Middle N", { $0.center.y }) { $0.center.y = $1 }
-                field("Bottom (\(unit))", { $0.bottom }) { b, v in let top = b.top; guard v < top else { return }; b.height = top - v; b.center.z = (top + v) / 2 }
-                field("Top (\(unit))", { $0.top }) { b, v in let bottom = b.bottom; guard v > bottom else { return }; b.height = v - bottom; b.center.z = (v + bottom) / 2 }
-                field("Length (\(unit))", { $0.length }) { b, v in if v > 0 { b.length = v } }
-                field("Width (\(unit))", { $0.width }) { b, v in if v > 0 { b.width = v } }
-                field("Turn (°)", { $0.rotation * 180 / .pi }) { $0.rotation = $1 * .pi / 180 }
+            let clouds = document.project.pointClouds.filter { !$0.isUnloaded }.count
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeader("Crop Box")
+                Text(clouds == 1 ? "Crops the point cloud." : "Crops all \(clouds) point clouds.").font(.caption).foregroundStyle(.secondary)
+                Form {
+                    TextField("Name", text: Binding(get: { edited.crop.name }, set: { commands.renameCropBox(edited.crop.id, $0) }))
+                    Toggle("On", isOn: Binding(get: { edited.crop.isEnabled }, set: { commands.setCropBoxEnabled(edited.crop.id, $0) }))
+                        .help("Off, the box stays in the drawing and crops nothing")
+                    Toggle("Invert (hide what is inside)", isOn: Binding(get: { commands.editedCropBox?.crop.inverted ?? false }, set: { _ in commands.invertCropBox() }))
+                    field("Middle E", { $0.center.x }) { $0.center.x = $1 }
+                    field("Middle N", { $0.center.y }) { $0.center.y = $1 }
+                    field("Bottom (\(unit))", { $0.bottom }) { b, v in let top = b.top; guard v < top else { return }; b.height = top - v; b.center.z = (top + v) / 2 }
+                    field("Top (\(unit))", { $0.top }) { b, v in let bottom = b.bottom; guard v > bottom else { return }; b.height = v - bottom; b.center.z = (v + bottom) / 2 }
+                    field("Length (\(unit))", { $0.length }) { b, v in if v > 0 { b.length = v } }
+                    field("Width (\(unit))", { $0.width }) { b, v in if v > 0 { b.width = v } }
+                    field("Turn (°)", { $0.rotation * 180 / .pi }) { $0.rotation = $1 * .pi / 180 }
+                }
+                .formStyle(.grouped).scrollDisabled(true)
                 HStack {
-                    Toggle("Invert", isOn: Binding(get: { commands.editedCropBox?.crop.inverted ?? false }, set: { _ in commands.invertCropBox() }))
-                    Spacer()
-                    Button("Fit") { if let e = commands.editedCropBox, let b = commands.boxAround(e.cloud) { commands.commitCropBox(b) } }
+                    Button("Fit") { if let b = commands.boxAroundClouds() { commands.commitCropBox(b) } }.help("Back to a box that just holds the clouds")
                     Button("Delete", role: .destructive) { commands.deleteCropBox() }
+                    Spacer()
                     Button("Done") { commands.endCropBox() }
                 }
                 .controlSize(.small)
+                Text("Drag its grips in the plan or 3D view. With several boxes, what shows is what is inside all of them, less what is inside an inverted one. Delete removes this box; Escape lets it go.")
+                    .font(.caption2).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

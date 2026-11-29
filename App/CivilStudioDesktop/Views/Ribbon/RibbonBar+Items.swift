@@ -211,6 +211,8 @@ extension RibbonBar {
         case "ctl.view.display.parcels": return AnyView(Toggle("Parcels", isOn: $viewState.showParcels).toggleStyle(.checkbox).font(.caption))
         case "ctl.view.display.superlines-grading": return AnyView(Toggle("Superlines / grading", isOn: $viewState.showFeatureLines).toggleStyle(.checkbox).font(.caption))
         case "ctl.view.display.pipe-networks": return AnyView(Toggle("Pipe networks", isOn: $viewState.showPipeNetworks).toggleStyle(.checkbox).font(.caption))
+        case "ctl.view.display.crop-boxes": return AnyView(Toggle("Crop boxes", isOn: $viewState.showCropBoxes).toggleStyle(.checkbox).font(.caption)
+            .help("Show the point cloud crop boxes' outlines in the plan and 3D views. Hidden, they still crop (CROPBOXDISPLAY)"))
         case "ctl.view.model-viewports.map":
             return AnyView(
                 VStack(alignment: .leading, spacing: 2) {

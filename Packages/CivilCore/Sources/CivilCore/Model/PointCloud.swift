@@ -147,6 +147,9 @@ public struct PointCloudCrop: Identifiable, Codable, Hashable, Sendable {
     public var vertices: [Point2D]
     public var inverted: Bool
     public var isEnabled: Bool
+    /// Set on a cloud's copy of one of the drawing's crop boxes (`PointCloud.cropped(by:)`): it is there
+    /// for everything that reads the cloud to apply, and is not the cloud's own to edit or keep.
+    public var ofDrawing: Bool?
     /// Optional elevation limits (drawing units) for a 3D crop box.
     public var minZ: Double?
     public var maxZ: Double?
@@ -358,6 +361,27 @@ public struct PointCloud: Identifiable, Codable, Hashable, Sendable {
         let o = toDrawing(Point3D(x: 0, y: 0, z: 0), drawingUnit: drawingUnit)
         func d(_ p: Point3D) -> Point3D { let q = toDrawing(p, drawingUnit: drawingUnit); return Point3D(x: q.x - o.x, y: q.y - o.y, z: q.z - o.z) }
         return (d(Point3D(x: 1, y: 0, z: 0)), d(Point3D(x: 0, y: 1, z: 0)), d(Point3D(x: 0, y: 0, z: 1)))
+    }
+
+    /// Stand-ins a short-lived build put on clouds for the drawing's crop boxes: never a cloud's own.
+    static let formerStandIns: Set<UUID> = [UUID(uuidString: "C0B0C5E5-0000-4000-8000-000000000001")!, UUID(uuidString: "C0B0C5E5-0000-4000-8000-000000000002")!]
+
+    /// The cloud's own crops (boundaries drawn on it, pieces selected out of it), without its copies of
+    /// the drawing's crop boxes.
+    public var ownCrops: [PointCloudCrop] { crops.filter { $0.ofDrawing != true && $0.box == nil && !Self.formerStandIns.contains($0.id) } }
+
+    /// The cloud as the drawing's crop boxes leave it: its own crops, and a copy of each box that is
+    /// switched on. Crops all apply together, so what shows is inside every box that keeps its inside and
+    /// outside every inverted one.
+    public func cropped(by boxes: [PointCloudCrop]) -> PointCloud {
+        var c = self
+        c.crops = ownCrops
+        for b in boxes where b.isEnabled && b.box != nil {
+            var copy = b
+            copy.ofDrawing = true
+            c.crops.append(copy)
+        }
+        return c
     }
 
     /// The cloud moved in plan (MOVE, ROTATE, SCALE). Its crops and classification regions are shapes in

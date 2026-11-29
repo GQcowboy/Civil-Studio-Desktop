@@ -1,0 +1,58 @@
+# Editing a hardscape's superlines from its Properties, and Quick Elevation Edit's readout (feet; run on a
+# drawing with a ground surface around 0..500, 0..600). An 80 by 60 ft rectangle and a line across its
+# middle become superlines (SLO, elevations from the ground) and then a hardscape (@hardscape: the
+# rectangle its edge, the line a grade break). QEE sets the first corner to 105 by typing.
+#
+# With the hardscape selected, its Properties lists its superlines under the quantities: the edge and the
+# grade break, each with a row a vertex (station, elevation, grade ahead). "@field 105.000 106.5" types a
+# new elevation into the row that shows 105.000: the superline changes (@heights) and the hardscape with it.
+#
+# "@readout x,y" logs what the box beside the cursor reads in Quick Elevation Edit at a point: the station,
+# the elevation the line has there, the grade of that stretch, and what a click would do: on a vertex, edit
+# it; anywhere else along the line, put a new vertex there. QEE then picks the edge at 160,110, between two
+# corners, and types 107: a fifth vertex goes in at station 0+50 at that elevation (@heights), and the
+# hardscape follows. The capture ends with QEE running and the cursor over the edge: the Nearest glyph on
+# the line under it, and the box.
+@zoom
+@wait
+@wait
+@wait
+PLINE
+110,110
+190,110
+190,170
+110,170
+C
+LINE
+150,110
+150,170
+
+SLO
+130,110
+150,140
+
+@hardscape
+QEE
+110,110
+105
+
+@heights
+@select hardscape
+@wait
+@wait
+@field 105.000 106.5
+@wait
+@heights
+@readout 160,110.4
+@readout 110.3,110.2
+QEE
+160,110
+107
+
+@heights
+ZOOM
+W
+90,90
+210,190
+QEE
+@cursor 175,110.4

@@ -229,8 +229,11 @@ final class AgentPointCloudToolsTests: XCTestCase {
         let yc = Self.curb(5)
         // Only the pavement half shows.
         XCTAssertFalse(call(s, "crop_point_cloud", ["around": [0, 0, 30, 4]]).isError)
+        // A box is the drawing's (it crops every cloud); the cloud carries what stands for the boxes.
         XCTAssertEqual(h.project.pointClouds[0].crops.count, 1)
-        XCTAssertNotNil(h.project.pointClouds[0].crops[0].box)
+        XCTAssertEqual(h.project.cropBoxes.count, 1)
+        XCTAssertNotNil(h.project.cropBoxes[0].box)
+        XCTAssertTrue(h.project.pointClouds[0].ownCrops.isEmpty)
         let read = json(s, "sample_point_cloud", ["points": [[5, 2], [5, .number(yc + 2)]], "radius": 0.2])
         XCTAssertNotNil(read["elevations"]?.array?[0].double)
         XCTAssertTrue(read["elevations"]?.array?[1].isNull ?? false)
@@ -238,14 +241,17 @@ final class AgentPointCloudToolsTests: XCTestCase {
         // A turned box, a slice by elevation kept with it, an outline, and clearing them.
         XCTAssertFalse(call(s, "crop_point_cloud", ["box": ["center": [15, 6], "length": 10, "width": 4, "rotation": 30], "bottom": 9, "top": 11]).isError)
         XCTAssertEqual(h.project.pointClouds[0].crops.count, 1)
-        XCTAssertEqual(try XCTUnwrap(h.project.pointClouds[0].crops[0].box).rotation, .pi / 6, accuracy: 1e-9)
+        XCTAssertEqual(h.project.cropBoxes.count, 1, "without keep_existing the new box replaces the old")
+        XCTAssertEqual(try XCTUnwrap(h.project.cropBoxes[0].box).rotation, .pi / 6, accuracy: 1e-9)
         XCTAssertFalse(call(s, "crop_point_cloud", ["polygon": [[0, 0], [30, 0], [30, 12]], "keep_existing": true, "invert": true]).isError)
         XCTAssertEqual(h.project.pointClouds[0].crops.count, 2)
-        XCTAssertTrue(h.project.pointClouds[0].crops[1].inverted)
+        XCTAssertEqual(h.project.pointClouds[0].ownCrops.count, 1, "an outline is the cloud's own")
+        XCTAssertTrue(h.project.pointClouds[0].ownCrops[0].inverted)
         XCTAssertTrue(call(s, "crop_point_cloud").isError)
         XCTAssertTrue(call(s, "crop_point_cloud", ["bottom": 5, "top": 4]).isError)
         XCTAssertFalse(call(s, "crop_point_cloud", ["clear": true]).isError)
         XCTAssertTrue(h.project.pointClouds[0].crops.isEmpty)
+        XCTAssertTrue(h.project.cropBoxes.isEmpty)
 
         // Ground only: the bush is no longer read.
         XCTAssertFalse(call(s, "set_point_cloud_display", ["show": "ground", "color_by": "class"]).isError)

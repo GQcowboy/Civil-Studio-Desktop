@@ -305,8 +305,16 @@ extension ModelSCNView {
             }
         } else if let w = chain.first, let p = view(w) { dot(p) }
 
+        // The crop boxes that are not being edited: thin, there to be clicked.
+        for (crop, box) in doc.commands.idleCropBoxes {
+            ctx.setLineDash(phase: 0, lengths: crop.inverted ? [7, 4] : [])
+            ctx.setStrokeColor(NSColor.systemOrange.withAlphaComponent(crop.isEnabled ? 0.9 : 0.4).cgColor); ctx.setLineWidth(1.25)
+            for (a, b) in Self.cropEdges(box) { if let (p, q) = leg(a, b) { ctx.move(to: p); ctx.addLine(to: q); ctx.strokePath() } }
+            ctx.setLineDash(phase: 0, lengths: [])
+        }
+
         // The crop box being edited: its twelve edges and its grips (a side each way, top, bottom, move, turn).
-        if let (_, crop, box) = doc.commands.editedCropBox {
+        if let (crop, box) = doc.commands.editedCropBox {
             let orange = NSColor.systemOrange
             let c = box.corners
             let low = c.map { Point3D(x: $0.x, y: $0.y, z: box.bottom) }, high = c.map { Point3D(x: $0.x, y: $0.y, z: box.top) }
@@ -397,7 +405,7 @@ extension ModelSCNView {
     /// What of the crop box and its draft the clouds are drawn with.
     static func cropBoxState(_ vs: ViewState) -> Int {
         var h = Hasher()
-        h.combine(vs.activeCropBox?.cloud); h.combine(vs.activeCropBox?.crop); h.combine(vs.cropBoxDraft)
+        h.combine(vs.activeCropBox); h.combine(vs.cropBoxDraft)
         return h.finalize()
     }
 
@@ -415,8 +423,52 @@ extension ModelSCNView {
         regionOverlay.needsDisplay = true
     }
 
+    /// The twelve edges of a crop box.
+    static func cropEdges(_ box: CropBox) -> [(Point3D, Point3D)] {
+        let c = box.corners
+        let low = c.map { Point3D(x: $0.x, y: $0.y, z: box.bottom) }, high = c.map { Point3D(x: $0.x, y: $0.y, z: box.top) }
+        var out: [(Point3D, Point3D)] = []
+        for i in 0..<4 {
+            let j = (i + 1) % 4
+            out.append((low[i], low[j])); out.append((high[i], high[j])); out.append((low[i], high[i]))
+        }
+        return out
+    }
+
+    /// The idle crop box with an edge under a view point: of several, the one whose edge is nearest the cursor.
+    func cropBoxEdge(at p: CGPoint) -> UUID? {
+        guard let doc = document else { return nil }
+        let ex = doc.viewState.exaggeration3D, proj = projector
+        var best: (UUID, Double)?
+        for (crop, box) in doc.commands.idleCropBoxes {
+            for (a, b) in Self.cropEdges(box) {
+                guard let u = proj.project(vec(map(a, exaggeration: ex))), let v = proj.project(vec(map(b, exaggeration: ex))) else { continue }
+                let dx = v.x - u.x, dy = v.y - u.y, l2 = dx * dx + dy * dy
+                let t = l2 > 1e-12 ? max(0, min(1, ((Double(p.x) - u.x) * dx + (Double(p.y) - u.y) * dy) / l2)) : 0
+                let d = hypot(Double(p.x) - (u.x + dx * t), Double(p.y) - (u.y + dy * t))
+                if d <= 5, best == nil || d < best!.1 { best = (crop.id, d) }
+            }
+        }
+        return best?.0
+    }
+
+    /// The same as a click on a crop box's edge, for the headless script: the n-th idle box, clicked on the middle of a top edge.
+    func scriptedCropPick(_ n: Int) -> String {
+        guard let doc = document else { return "no document" }
+        let idle = doc.commands.idleCropBoxes
+        guard n >= 0, n < idle.count else { return "no such crop box (\(idle.count) to pick)" }
+        let box = idle[n].box, c = box.corners
+        for i in 0..<4 {
+            let m = c[i].interpolated(to: c[(i + 1) % 4], t: 0.5)
+            guard let v = viewPoint(of: vec(map(Point3D(x: m.x, y: m.y, z: box.top), exaggeration: doc.viewState.exaggeration3D))), bounds.contains(v) else { continue }
+            _ = click(at: v, shift: false)
+            return doc.commands.editedCropBox.map { "\($0.crop.name) selected" } ?? "nothing picked"
+        }
+        return "the box is out of view"
+    }
+
     func cropHandle(at p: CGPoint) -> CropBox.Handle? {
-        guard let doc = document, let (_, _, box) = doc.commands.editedCropBox else { return nil }
+        guard let doc = document, let (_, box) = doc.commands.editedCropBox else { return nil }
         let ex = doc.viewState.exaggeration3D, proj = projector, arm = cropTurnArm(box)
         var best: (CropBox.Handle, Double, Double)?
         for h in Self.cropHandles {
@@ -439,7 +491,7 @@ extension ModelSCNView {
     /// own direction to where that line comes closest to the line of sight; the middle and the turn grip
     /// follow the cursor over the level plane through the box's middle.
     func dragCropBox(_ h: CropBox.Handle, at p: CGPoint) {
-        guard let doc = document, let a = doc.viewState.activeCropBox, let c = doc.project.pointCloud(id: a.cloud), let stored = c.crops.first(where: { $0.id == a.crop })?.box else { return }
+        guard let doc = document, let stored = doc.project.cropBox(id: doc.viewState.activeCropBox)?.box else { return }
         let sight = drawingRay(at: p)
         let o = sight.origin, d = sight.direction
         var target: Point3D?
@@ -477,7 +529,7 @@ extension ModelSCNView {
     /// The same as a drag with the mouse, for the headless script: a grip taken `dx`, `dy` view points from
     /// where it shows, and let go. Says where it was and what the box is after.
     func scriptedCropDrag(_ h: CropBox.Handle, dx: CGFloat, dy: CGFloat) -> String {
-        guard let doc = document, let (_, _, box) = doc.commands.editedCropBox, let v = viewPoint(of: vec(map(box.position(of: h, arm: cropTurnArm(box)), exaggeration: doc.viewState.exaggeration3D))) else { return "no crop box in view" }
+        guard let doc = document, let (_, box) = doc.commands.editedCropBox, let v = viewPoint(of: vec(map(box.position(of: h, arm: cropTurnArm(box)), exaggeration: doc.viewState.exaggeration3D))) else { return "no crop box in view" }
         let found = cropHandle(at: v)
         dragCropBox(h, at: CGPoint(x: v.x + dx, y: v.y + dy))
         if let b = doc.viewState.cropBoxDraft { doc.commands.commitCropBox(b) }

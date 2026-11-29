@@ -826,46 +826,147 @@ private func editSuperline(_ e: ElevatedRef, _ ctx: CommandContext, _ change: (i
     ctx.edit { p in e.edit(&p, change) }
 }
 
-/// `AeccQuickEditFeatureElevs`: pick a superline vertex, type its elevation or the grade ahead.
+/// `AeccQuickEditFeatureElevs`: pick a place on a superline and type its elevation (or the grade ahead).
+/// While the cursor is over a superline or a pipe run, a box beside it reads the station, the elevation and
+/// the grade there. Near a vertex a square marks it and a click edits that vertex; anywhere else along a
+/// superline a Nearest glyph rides the line and a click puts a new vertex there, with the elevation typed.
+/// While the elevation is being typed the marker stays on the place, with what it is now.
 final class QuickElevationEditCommand: CadCommand {
     static let names = ["QUICKELEVATIONEDIT", "AECCQUICKEDITFEATUREELEVS", "QEE"]
     static let title = "Quick Elevation Edit"
-    static let help = "Picks a superline vertex and sets its elevation (or the grade to the next vertex)"
-    private var target: (ElevatedRef, Int)?
+    static let help = "Picks a place on a superline and sets its elevation (or the grade to the next vertex): on a vertex it edits that vertex, between vertices it adds one; the cursor reads the station and elevation along the line"
 
-    func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Select a superline or pipe run vertex to edit", kind: .pick)) }
+    /// What a pick took up: a vertex that is there, or a place between two where a vertex is to go.
+    private enum Target {
+        case vertex(ElevatedRef, Int)
+        case place(ElevatedRef, FeatureLine.Location)
+    }
+    private var target: Target?
+    /// A place has been picked and its elevation or grade is being asked for.
+    private var editing = false
+
+    func begin(_ ctx: CommandContext) -> CommandStep { pick() }
+
+    private func pick() -> CommandStep {
+        editing = false
+        return .prompt(Prompt(message: "Pick a vertex to edit, or a place on a superline for a new one", kind: .pick))
+    }
+
+    /// What a pick at `p` on a line takes up. A pick within the pick box of a vertex is that vertex; a pipe
+    /// run only has its vertices (a new one would be a bend in the pipe), so the nearest is taken.
+    static func target(on eref: ElevatedRef, _ fl: FeatureLine, at p: Point2D, pickBox: Double) -> (vertex: Int?, place: FeatureLine.Location)? {
+        guard let at = fl.location(nearest: p) else { return nil }
+        if at.point.plan.distance(to: fl.points[at.vertex].plan) <= pickBox { return (at.vertex, at) }
+        if case .pipeRun = eref { return (at.vertex, at) }
+        return (nil, at)
+    }
 
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        let stations = StationFormatter(unit: ctx.project.linearUnit)
         switch input {
         case .pick(let ref, let p):
-            guard let (eref, v, fl) = pickSuperline(ref, at: p, ctx) else { ctx.error("Select a superline or pipe run."); return begin(ctx) }
-            target = (eref, v)
-            let st = fl.stations()[v]
-            ctx.log(String(format: "Vertex %d at station %@: elevation %.3f, grade ahead %@", v + 1, StationFormatter(unit: ctx.project.linearUnit).string(for: st), fl.points[v].z, fl.gradeAhead(v).map { String(format: "%.2f%%", $0) } ?? "—"))
-            return .prompt(Prompt(message: "Specify elevation", kind: .real, options: [PromptOption("G", "Grade ahead"), PromptOption("S", "Surface")], defaultValue: ctx.fmt(fl.points[v].z)))
+            guard let eref = ElevatedRef(ref), let fl = eref.line(in: ctx.project), let hit = Self.target(on: eref, fl, at: p, pickBox: ctx.engine.viewPickTolerance) else { ctx.error("Select a superline or pipe run."); return pick() }
+            editing = true
+            if let v = hit.vertex {
+                target = .vertex(eref, v)
+                ctx.log(String(format: "Vertex %d at station %@: elevation %.3f, grade ahead %@", v + 1, stations.string(for: fl.stations()[v]), fl.points[v].z, fl.gradeAhead(v).map { String(format: "%.2f%%", $0) } ?? "—"))
+                return .prompt(Prompt(message: "Specify elevation", kind: .real, options: [PromptOption("G", "Grade ahead"), PromptOption("S", "Surface")], defaultValue: ctx.fmt(fl.points[v].z)))
+            }
+            target = .place(eref, hit.place)
+            ctx.log(String(format: "New vertex at station %@, between vertices %d and %d: the line is at %.3f there.", stations.string(for: hit.place.station), hit.place.segment + 1, (hit.place.segment + 1) % fl.points.count + 1, hit.place.point.z))
+            return .prompt(Prompt(message: "Specify elevation for the new vertex", kind: .real, options: [PromptOption("G", "Grade ahead"), PromptOption("S", "Surface")], defaultValue: ctx.fmt(hit.place.point.z)))
         case .keyword("G"):
             return .prompt(Prompt(message: "Specify grade ahead (percent)", kind: .real))
         case .keyword("S"):
-            guard let (eref, v) = target else { return .done }
-            if let s = ctx.project.surfaces.first, let fl = eref.line(in: ctx.project), let z = ctx.document.cache.query(for: s).elevation(at: fl.points[v].plan) {
-                editSuperline(eref, ctx) { $0.points[v].z = z }
-                ctx.log(String(format: "Elevation set to %.3f from %@.", z, s.name))
+            guard let t = target, let s = ctx.project.surfaces.first else { return .done }
+            let query = ctx.document.cache.query(for: s)
+            switch t {
+            case .vertex(let eref, let v):
+                if let fl = eref.line(in: ctx.project), let z = query.elevation(at: fl.points[v].plan) {
+                    editSuperline(eref, ctx) { $0.points[v].z = z }
+                    ctx.log(String(format: "Elevation set to %.3f from %@.", z, s.name))
+                }
+            case .place(let eref, let place):
+                if let z = query.elevation(at: place.point.plan) {
+                    var v = 0
+                    editSuperline(eref, ctx) { v = $0.insertVertex(at: place, elevation: z) }
+                    ctx.log(String(format: "Vertex %d added at %.3f from %@.", v + 1, z, s.name))
+                }
             }
-            return begin(ctx)
+            return pick()
         case .number(let value):
-            guard let (eref, v) = target else { return .done }
-            if ctx.engine.currentPrompt?.message.hasPrefix("Specify grade") == true {
-                editSuperline(eref, ctx) { $0.setGradeAhead(v, percent: value) }
-                ctx.log(String(format: "Grade ahead of vertex %d set to %.2f%%.", v + 1, value))
-            } else {
-                editSuperline(eref, ctx) { $0.points[v].z = value }
-                ctx.log(String(format: "Vertex %d elevation set to %.3f.", v + 1, value))
+            guard let t = target else { return .done }
+            let grade = ctx.engine.currentPrompt?.message.hasPrefix("Specify grade") == true
+            switch t {
+            case .vertex(let eref, let v):
+                if grade {
+                    editSuperline(eref, ctx) { $0.setGradeAhead(v, percent: value) }
+                    ctx.log(String(format: "Grade ahead of vertex %d set to %.2f%%.", v + 1, value))
+                } else {
+                    editSuperline(eref, ctx) { $0.points[v].z = value }
+                    ctx.log(String(format: "Vertex %d elevation set to %.3f.", v + 1, value))
+                }
+            case .place(let eref, let place):
+                var v = 0
+                if grade {
+                    // The new vertex goes in where the line is, and the grade from it moves the next one.
+                    editSuperline(eref, ctx) { v = $0.insertVertex(at: place); $0.setGradeAhead(v, percent: value) }
+                    ctx.log(String(format: "Vertex %d added at station %@; grade ahead of it set to %.2f%%.", v + 1, stations.string(for: place.station), value))
+                } else {
+                    editSuperline(eref, ctx) { v = $0.insertVertex(at: place, elevation: value) }
+                    ctx.log(String(format: "Vertex %d added at station %@, elevation %.3f.", v + 1, stations.string(for: place.station), value))
+                }
             }
-            return begin(ctx)
+            return pick()
         case .enter:
             return .done
         default: return .done
         }
+    }
+
+    /// What the cursor reads on the line under it: the lines of the box, the place on the line, and the
+    /// vertex a click would edit (nil when it would add one).
+    static func readout(_ eref: ElevatedRef, _ fl: FeatureLine, at c: Point2D, unit: LinearUnit, pickBox: Double) -> (lines: [String], on: Point2D, vertex: Int?)? {
+        guard let hit = target(on: eref, fl, at: c, pickBox: pickBox) else { return nil }
+        let f = StationFormatter(unit: unit), at = hit.place
+        if let v = hit.vertex, at.point.plan.distance(to: fl.points[v].plan) <= pickBox {
+            // On a vertex: its own station and elevation.
+            var lines = ["Vertex \(v + 1)   Sta " + f.string(for: fl.stations()[v]), String(format: "Elev %.3f", fl.points[v].z)]
+            if let g = fl.gradeAhead(v) { lines.append(String(format: "Grade ahead %+.2f%%", g)) }
+            lines.append("Click: edit this vertex")
+            return (lines, fl.points[v].plan, v)
+        }
+        var lines = ["Sta " + f.string(for: at.station), String(format: "Elev %.3f", at.point.z)]
+        if let g = at.grade { lines.append(String(format: "Grade %+.2f%%", g)) }
+        if let v = hit.vertex { lines.append(String(format: "Click: vertex %d, %.3f", v + 1, fl.points[v].z)) } else { lines.append("Click: new vertex here") }
+        return (lines, at.point.plan, hit.vertex)
+    }
+
+    func preview(cursor: Point2D?, _ ctx: CommandContext) -> [PreviewShape] {
+        let unit = ctx.project.linearUnit, f = StationFormatter(unit: unit)
+        if editing {
+            // The place being given an elevation: marked where it is, with what it has now.
+            switch target {
+            case .vertex(let eref, let v)?:
+                guard let fl = eref.line(in: ctx.project), v < fl.points.count else { return [] }
+                var lines = ["Vertex \(v + 1)   Sta " + f.string(for: fl.stations()[v]), String(format: "Elev %.3f", fl.points[v].z)]
+                if let g = fl.gradeAhead(v) { lines.append(String(format: "Grade ahead %+.2f%%", g)) }
+                return [.snap(fl.points[v].plan, .endpoint, "Vertex \(v + 1)"), .tooltip(lines, fl.points[v].plan)]
+            case .place(_, let place)?:
+                var lines = ["New vertex   Sta " + f.string(for: place.station), String(format: "Elev %.3f on the line now", place.point.z)]
+                if let g = place.grade { lines.append(String(format: "Grade %+.2f%%", g)) }
+                return [.snap(place.point.plan, .nearest, "New vertex"), .tooltip(lines, place.point.plan)]
+            case nil: return []
+            }
+        }
+        // Over a superline or a pipe run (what a click here would pick): the place on it under the cursor.
+        guard let c = cursor, let ref = CommandSupport.hit(at: c, tolerance: ctx.engine.viewPickTolerance, ctx.document), let eref = ElevatedRef(ref),
+              let fl = eref.line(in: ctx.project), let r = Self.readout(eref, fl, at: c, unit: unit, pickBox: ctx.engine.viewPickTolerance) else { return [] }
+        if let v = r.vertex, r.on == fl.points[v].plan { return [.snap(r.on, .endpoint, "Vertex \(v + 1)"), .tooltip(r.lines, c)] }
+        var shapes: [PreviewShape] = [.snap(r.on, .nearest, r.vertex == nil ? "New vertex" : "")]
+        if let v = r.vertex { shapes.insert(.snap(fl.points[v].plan, .endpoint, "Vertex \(v + 1)"), at: 0) }
+        shapes.append(.tooltip(r.lines, c))
+        return shapes
     }
 }
 

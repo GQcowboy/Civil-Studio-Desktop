@@ -537,9 +537,9 @@ final class ModelSCNView: SCNView {
             else if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.commands.endCropBox(); doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.cloudSelection = PointCloudVolume(); if !doc.viewState.measure3D.isEmpty { doc.viewState.measure3D = [] } }
             clearHover()
         case 51:
-            if !eng.inputText.isEmpty { eng.inputText.removeLast() } else if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") } else if !eng.isActive, !doc.viewState.cloudSelection.isEmpty { eng.run("POINTCLOUDDELETEPOINTS") }
+            if !eng.inputText.isEmpty { eng.inputText.removeLast() } else if !eng.isActive, doc.viewState.activeCropBox != nil { doc.commands.deleteCropBox(); regionOverlay.needsDisplay = true } else if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") } else if !eng.isActive, !doc.viewState.cloudSelection.isEmpty { eng.run("POINTCLOUDDELETEPOINTS") }
         case 117:
-            if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") } else if !eng.isActive, !doc.viewState.cloudSelection.isEmpty { eng.run("POINTCLOUDDELETEPOINTS") }
+            if !eng.isActive, doc.viewState.activeCropBox != nil { doc.commands.deleteCropBox(); regionOverlay.needsDisplay = true } else if !eng.isActive, !doc.viewState.selectedRefs.isEmpty { eng.run("ERASE") } else if !eng.isActive, !doc.viewState.cloudSelection.isEmpty { eng.run("POINTCLOUDDELETEPOINTS") }
         case 49:
             if case .text = eng.currentPrompt?.kind { eng.inputText += " " } else if eng.inputText.isEmpty { eng.enter() } else { eng.submit() }
         default:
@@ -873,8 +873,14 @@ final class ModelSCNView: SCNView {
                 return ""
             }
         }
+        // The edge of a crop box that is not being edited: its grips come out.
+        if eng.currentPrompt == nil, !shift, let box = cropBoxEdge(at: p) {
+            doc.commands.pickCropBox(box)
+            regionOverlay.needsDisplay = true
+            return "crop box"
+        }
         guard let (sel, _) = hit else {
-            if !shift { vs.selectedRefs = []; vs.selection = nil }
+            if !shift { doc.commands.endCropBox(); vs.selectedRefs = []; vs.selection = nil }
             return "nothing"
         }
         let text: String
