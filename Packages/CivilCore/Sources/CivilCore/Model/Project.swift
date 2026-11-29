@@ -634,30 +634,47 @@ public struct Project: Codable, Hashable, Sendable {
 
     // MARK: Crop boxes
 
-    /// The crop boxes of the drawing. Each crops every point cloud: what shows of a cloud is what is inside
-    /// every box that keeps its inside and outside every inverted one.
-    public var cropBoxes: [PointCloudCrop] {
+    /// The crops of the drawing: its crop boxes and the boundaries drawn with POINTCLOUDCROP. Each crops
+    /// every point cloud: what shows of a cloud is what is inside every one that keeps its inside and
+    /// outside every inverted one. (A piece selected out of one cloud is that cloud's own crop.)
+    public var drawingCrops: [PointCloudCrop] {
         get { cropBoxList ?? [] }
         set { cropBoxList = newValue }
     }
 
+    /// The crop boxes among the drawing's crops.
+    public var cropBoxes: [PointCloudCrop] {
+        get { drawingCrops.filter { $0.box != nil } }
+        set { cropBoxList = drawingCrops.filter { $0.box == nil } + newValue }
+    }
+
+    /// The boundaries among the drawing's crops (rectangles, polygons, circles, elevation limits), in the
+    /// order they were made.
+    public var cropBoundaries: [PointCloudCrop] {
+        get { drawingCrops.filter { $0.box == nil } }
+        set { cropBoxList = newValue + drawingCrops.filter { $0.box != nil } }
+    }
+
     public func cropBox(id: UUID?) -> PointCloudCrop? { guard let id else { return nil }; return cropBoxes.first { $0.id == id } }
 
-    /// Puts the drawing's crop boxes on every cloud, as the crops everything that reads a cloud applies
+    /// Puts the drawing's crops on every cloud, as the crops everything that reads a cloud applies
     /// (`PointCloud.cropped(by:)`), so drawing, picking, sections, surfaces, export and the rest need not
-    /// know the boxes are the drawing's. Call it after any change: it costs nothing when nothing is out of
-    /// step. A box found on a cloud itself (an older drawing, where a box belonged to one cloud) is taken
-    /// into the drawing's list first, and from then on crops them all.
+    /// know the crops are the drawing's. Call it after any change: it costs nothing when nothing is out of
+    /// step. A box or a boundary found on a cloud itself (an older drawing, where a crop belonged to one
+    /// cloud) is taken into the drawing's list first, and from then on crops them all.
     public mutating func syncCropBoxes() {
         var found: [PointCloudCrop] = []
+        let have = Set(drawingCrops.map(\.id))
         for c in pointClouds {
-            // A cloud's copy of a box (`ofDrawing`) is not one to take in: a box deleted from the drawing stays deleted.
-            for crop in c.crops where crop.box != nil && crop.ofDrawing != true && !cropBoxes.contains(where: { $0.id == crop.id }) && !found.contains(where: { $0.id == crop.id }) { found.append(crop) }
+            // A cloud's copy of the drawing's crop (`ofDrawing`) is not one to take in: a crop deleted from the
+            // drawing stays deleted. A piece selected out of a cloud (a volume that is not a box) is its own.
+            for crop in c.crops where crop.ofDrawing != true && (crop.box != nil || crop.volume == nil) && !PointCloud.formerStandIns.contains(crop.id)
+                && !have.contains(crop.id) && !found.contains(where: { $0.id == crop.id }) { found.append(crop) }
         }
-        if !found.isEmpty { cropBoxes += found }
-        let boxes = cropBoxes
+        if !found.isEmpty { drawingCrops += found }
+        let crops = drawingCrops
         for i in pointClouds.indices {
-            let now = pointClouds[i].cropped(by: boxes)
+            let now = pointClouds[i].cropped(by: crops)
             if now != pointClouds[i] { pointClouds[i] = now }
         }
     }

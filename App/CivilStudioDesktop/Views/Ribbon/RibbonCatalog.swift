@@ -128,6 +128,7 @@ extension RibbonCatalog {
         b("app.attachPointCloud", "Point Cloud", "aqi.medium"),
         b("sheet.setLocation", "Set Location", "mappin.and.ellipse"),
         b("sheet.pointCloudManager", "Point Cloud Manager", "list.bullet.rectangle"),
+        b("sheet.pointCloudCrops", "Crops", "checklist"),
         b("cmd.POINTCLOUDRELOAD", "Reload", "arrow.clockwise"),
         b("cmd.POINTCLOUDDETACH", "Detach", "xmark.circle"),
         b("cmd.POINTCLOUDEXPORT", "Export", "square.and.arrow.up"),
@@ -473,6 +474,7 @@ extension RibbonCatalog {
             i("cmd.POINTCLOUDCROPBOX", large: true),
             i("cmd.POINTCLOUDCROP", large: true),
             i("cmd.POINTCLOUDUNCROP", large: true),
+            i("sheet.pointCloudCrops", large: true),
         ]))
         p.append(panel("pointCloud.select-points", "Select Points", [
             i("cmd.POINTCLOUDSELECT", large: true),

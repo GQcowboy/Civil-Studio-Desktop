@@ -53,6 +53,7 @@ extension RibbonBar {
         case "app.attachPointCloud": commands.attachPointCloud()
         case "sheet.setLocation": commands.present(.setLocation)
         case "sheet.pointCloudManager": commands.present(.pointCloudManager)
+        case "sheet.pointCloudCrops": commands.present(.pointCloudCrops)
         case "pointCloud.display.show-all": cloudFilter(.all)
         case "pointCloud.display.ground-only": cloudFilter(.ground)
         case "pointCloud.display.non-ground": cloudFilter(.nonGround)

@@ -16,6 +16,7 @@ enum SheetKind: Identifiable {
     case placePdf(URL, UUID?)
     case attachPointCloud(URL)
     case pointCloudManager
+    case pointCloudCrops
     case pointCloudStyle(UUID)
     case createSurfaceFromPointCloud(UUID?)
     case exportPointCloud(UUID?)
@@ -72,6 +73,7 @@ enum SheetKind: Identifiable {
         case .placePdf(let u, let id): return "placePdf:\(u.path):\(id?.uuidString ?? "")"
         case .attachPointCloud(let u): return "attachPointCloud:\(u.path)"
         case .pointCloudManager: return "pointCloudManager"
+        case .pointCloudCrops: return "pointCloudCrops"
         case .pointCloudStyle(let id): return "pointCloudStyle:\(id)"
         case .createSurfaceFromPointCloud(let id): return "createSurfaceFromPointCloud:\(id?.uuidString ?? "")"
         case .exportPointCloud(let id): return "exportPointCloud:\(id?.uuidString ?? "")"
@@ -1165,26 +1167,40 @@ final class AppCommands: ObservableObject {
         document.mutate("Point Cloud Density") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].style.density = max(0.01, min(1, density)) } }
     }
 
-    func addPointCloudCrop(_ id: UUID, _ crop: PointCloudCrop) {
-        document.mutate("Crop Point Cloud") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].crops.append(crop) } }
+    /// Adds a crop boundary (a rectangle, polygon, circle or elevation limits). It is the drawing's: it
+    /// crops every point cloud, as a crop box does.
+    func addCropBoundary(_ crop: PointCloudCrop) {
+        document.mutate("Crop Point Clouds") { $0.drawingCrops.append(crop) }
     }
 
+    /// Changes a crop: one of the drawing's (a boundary or a box), else one of that cloud's own pieces.
     func updatePointCloudCrop(_ id: UUID, _ crop: PointCloudCrop) {
-        document.mutate("Edit Crop") { p in if let i = p.pointCloudIndex(id), let k = p.pointClouds[i].crops.firstIndex(where: { $0.id == crop.id }) { p.pointClouds[i].crops[k] = crop } }
+        document.mutate("Edit Crop") { p in
+            var shared = p.drawingCrops
+            if let k = shared.firstIndex(where: { $0.id == crop.id }) { shared[k] = crop; shared[k].ofDrawing = nil; p.drawingCrops = shared; return }
+            if let i = p.pointCloudIndex(id), let k = p.pointClouds[i].crops.firstIndex(where: { $0.id == crop.id }) { p.pointClouds[i].crops[k] = crop }
+        }
     }
 
-    /// Removes the cloud's own last crop. The drawing's crop boxes are not its own: they are deleted as boxes.
-    func removeLastPointCloudCrop(_ id: UUID) {
-        guard let last = project.pointCloud(id: id)?.ownCrops.last else { return }
-        document.mutate("Uncrop Point Cloud") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].crops.removeAll { $0.id == last.id } } }
+    /// Removes the boundary made last. Crop boxes are deleted as boxes.
+    func removeLastCropBoundary() {
+        guard let last = project.cropBoundaries.last else { return }
+        document.mutate("Uncrop Point Clouds") { p in p.drawingCrops.removeAll { $0.id == last.id } }
     }
 
     func removePointCloudCrop(_ id: UUID, _ cropID: UUID) {
-        document.mutate("Remove Crop") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].crops.removeAll { $0.id == cropID } } }
+        document.mutate("Remove Crop") { p in
+            p.drawingCrops.removeAll { $0.id == cropID }
+            if let i = p.pointCloudIndex(id) { p.pointClouds[i].crops.removeAll { $0.id == cropID } }
+        }
     }
 
-    func clearPointCloudCrops(_ id: UUID) {
-        document.mutate("Uncrop Point Cloud") { p in if let i = p.pointCloudIndex(id) { p.pointClouds[i].crops.removeAll() } }
+    /// Removes every boundary of the drawing and, for a cloud, the pieces selected out of it. Crop boxes stay.
+    func clearPointCloudCrops(_ id: UUID?) {
+        document.mutate("Uncrop Point Clouds") { p in
+            p.cropBoundaries = []
+            if let id, let i = p.pointCloudIndex(id) { p.pointClouds[i].crops.removeAll() }
+        }
     }
 
     /// Show all points, ground only, non-ground only (Civil 3D's point cloud

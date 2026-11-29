@@ -245,13 +245,14 @@ final class AgentPointCloudToolsTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(h.project.cropBoxes[0].box).rotation, .pi / 6, accuracy: 1e-9)
         XCTAssertFalse(call(s, "crop_point_cloud", ["polygon": [[0, 0], [30, 0], [30, 12]], "keep_existing": true, "invert": true]).isError)
         XCTAssertEqual(h.project.pointClouds[0].crops.count, 2)
-        XCTAssertEqual(h.project.pointClouds[0].ownCrops.count, 1, "an outline is the cloud's own")
-        XCTAssertTrue(h.project.pointClouds[0].ownCrops[0].inverted)
+        XCTAssertEqual(h.project.cropBoundaries.count, 1, "an outline is the drawing's too: it crops every cloud")
+        XCTAssertTrue(h.project.cropBoundaries[0].inverted)
+        XCTAssertTrue(h.project.pointClouds[0].ownCrops.isEmpty)
         XCTAssertTrue(call(s, "crop_point_cloud").isError)
         XCTAssertTrue(call(s, "crop_point_cloud", ["bottom": 5, "top": 4]).isError)
         XCTAssertFalse(call(s, "crop_point_cloud", ["clear": true]).isError)
         XCTAssertTrue(h.project.pointClouds[0].crops.isEmpty)
-        XCTAssertTrue(h.project.cropBoxes.isEmpty)
+        XCTAssertTrue(h.project.drawingCrops.isEmpty)
 
         // Ground only: the bush is no longer read.
         XCTAssertFalse(call(s, "set_point_cloud_display", ["show": "ground", "color_by": "class"]).isError)

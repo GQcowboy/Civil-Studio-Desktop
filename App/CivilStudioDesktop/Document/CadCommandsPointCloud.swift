@@ -42,7 +42,7 @@ private func pickedCloud(_ ctx: CommandContext) -> UUID? {
 final class PointCloudCropCommand: CadCommand {
     static let names = ["POINTCLOUDCROP", "PCCROP"]
     static let title = "Crop Point Cloud"
-    static let help = "Crops a point cloud: Rectangular, Polygonal or Circular boundary, Invert the last crop, or turn crops ON/OFF"
+    static let help = "Crops the point clouds, all of them: Rectangular, Polygonal or Circular boundary, Invert the last crop, or turn crops ON/OFF"
     private var cloudID: UUID?
     private enum Stage { case select, option, rect1, rect2, polygon, center, radius, zmin, zmax }
     private var stage = Stage.select
@@ -56,8 +56,11 @@ final class PointCloudCropCommand: CadCommand {
     }
 
     func begin(_ ctx: CommandContext) -> CommandStep {
-        if let id = pickedCloud(ctx) { cloudID = id; return afterSelect() }
-        return .prompt(Prompt(message: "Select point cloud to crop", kind: .pick))
+        // A boundary crops every cloud, so there is none to choose: one that is selected only says where the
+        // elevations to offer come from.
+        guard !ctx.project.pointClouds.isEmpty else { ctx.error("No point cloud to crop."); return .done }
+        cloudID = pickedCloud(ctx)
+        return afterSelect()
     }
 
     private func afterSelect() -> CommandStep {
@@ -84,7 +87,10 @@ final class PointCloudCropCommand: CadCommand {
         case (.option, .keyword("E")): return kind("E")
         case (.zmin, .number(let z)): zLow = z; stage = .zmax; return .prompt(Prompt(message: "Specify maximum elevation to keep", kind: .distance(base: nil)))
         case (.zmax, .number(let z)):
-            guard let id = cloudID, let c = ctx.project.pointCloud(id: id), let b = c.bounds(drawingUnit: ctx.project.linearUnit) else { return .done }
+            // Elevation limits over everything: a rectangle round all the clouds, with the limits.
+            var all: Bounds2D?
+            for c in ctx.project.pointClouds { all = Bounds2D.union(all, c.bounds(drawingUnit: ctx.project.linearUnit)) }
+            guard let b = all?.expanded(by: 1) else { return .done }
             let lo = min(zLow, z), hi = max(zLow, z)
             add(PointCloudCrop(name: "Elevation", vertices: [Point2D(x: b.minX, y: b.minY), Point2D(x: b.maxX, y: b.minY), Point2D(x: b.maxX, y: b.maxY), Point2D(x: b.minX, y: b.maxY)], minZ: lo, maxZ: hi), ctx); return .done
         case (.option, .keyword("I")): invert(ctx); return .done
@@ -126,53 +132,56 @@ final class PointCloudCropCommand: CadCommand {
     }
 
     private func add(_ crop: PointCloudCrop, _ ctx: CommandContext) {
-        guard let id = cloudID else { return }
-        ctx.document.commands.addPointCloudCrop(id, crop)
-        ctx.log("Point cloud cropped (\(crop.name.lowercased()), \(crop.vertices.count) vertices). POINTCLOUDUNCROP removes it.")
+        ctx.document.commands.addCropBoundary(crop)
+        let n = ctx.project.pointClouds.count
+        ctx.log("\(n == 1 ? "Point cloud" : "All \(n) point clouds") cropped (\(crop.name.lowercased()), \(crop.vertices.count) vertices). POINTCLOUDUNCROP removes it.")
     }
 
     private func invert(_ ctx: CommandContext) {
-        guard let id = cloudID, let c = ctx.project.pointCloud(id: id), var last = c.ownCrops.last else { ctx.error("No crop to invert."); return }
+        guard var last = ctx.project.cropBoundaries.last else { ctx.error("No crop boundary to invert."); return }
         last.inverted.toggle()
-        ctx.document.commands.updatePointCloudCrop(id, last)
+        ctx.document.commands.updatePointCloudCrop(last.id, last)
         ctx.log("Crop inverted: showing points \(last.inverted ? "outside" : "inside") the boundary.")
     }
 
     private func toggle(_ on: Bool, _ ctx: CommandContext) {
-        guard let id = cloudID, let c = ctx.project.pointCloud(id: id) else { return }
-        for var crop in c.ownCrops { crop.isEnabled = on; ctx.document.commands.updatePointCloudCrop(id, crop) }
-        ctx.log(on ? "Crops on." : "Crops off (all points shown).")
+        ctx.edit { p in
+            var all = p.drawingCrops
+            for k in all.indices where all[k].box == nil { all[k].isEnabled = on }
+            p.drawingCrops = all
+        }
+        ctx.log(on ? "Crop boundaries on." : "Crop boundaries off.")
     }
 }
 
 final class PointCloudUncropCommand: CadCommand {
     static let names = ["POINTCLOUDUNCROP", "PCUNCROP"]
-    static let title = "Uncrop Point Cloud"
-    static let help = "Removes the last crop boundary of a point cloud (All removes every crop)"
+    static let title = "Uncrop Point Clouds"
+    static let help = "Removes the last crop boundary (All removes every boundary, and the pieces selected out of a selected cloud); crop boxes are deleted as boxes"
     private var cloudID: UUID?
 
     func begin(_ ctx: CommandContext) -> CommandStep {
-        if let id = pickedCloud(ctx) { cloudID = id; return option() }
-        return .prompt(Prompt(message: "Select point cloud to uncrop", kind: .pick))
+        guard !ctx.project.pointClouds.isEmpty else { ctx.error("No point clouds in the drawing."); return .done }
+        cloudID = pickedCloud(ctx)
+        return .prompt(Prompt(message: "Remove", kind: .keyword, options: [PromptOption("L", "Last"), PromptOption("A", "All")], defaultValue: "Last"))
     }
 
-    private func option() -> CommandStep { .prompt(Prompt(message: "Remove", kind: .keyword, options: [PromptOption("L", "Last"), PromptOption("A", "All")], defaultValue: "Last")) }
-
-    /// Crop boxes are the drawing's, not a cloud's: uncropping a cloud leaves them.
+    /// Crop boxes are objects of their own: uncropping leaves them.
     private func boxesNote(_ ctx: CommandContext) -> String {
         let n = ctx.project.cropBoxes.count
-        return n == 0 ? "" : " The drawing's \(n) crop box\(n == 1 ? "" : "es") still crop\(n == 1 ? "s" : "") it: select a box and press Delete to remove it."
+        return n == 0 ? "" : " The drawing's \(n) crop box\(n == 1 ? "" : "es") still crop\(n == 1 ? "s" : ""): select a box and press Delete to remove it."
     }
 
     func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
         switch input {
-        case .pick(.pointCloud(let id), _): cloudID = id; return option()
-        case .pick: ctx.error("That is not a point cloud."); return .done
-        case .keyword("A"): if let id = cloudID { ctx.document.commands.clearPointCloudCrops(id); ctx.log("All of the cloud's crops removed." + boxesNote(ctx)) }; return .done
+        case .keyword("A"):
+            let n = ctx.project.cropBoundaries.count, own = ctx.project.pointCloud(id: cloudID)?.ownCrops.count ?? 0
+            ctx.document.commands.clearPointCloudCrops(cloudID)
+            ctx.log("\(n) crop boundar\(n == 1 ? "y" : "ies") removed" + (own > 0 ? ", and \(own) piece\(own == 1 ? "" : "s") selected out of the cloud." : ".") + boxesNote(ctx))
+            return .done
         case .keyword("L"), .enter:
-            guard let id = cloudID else { return .done }
-            if ctx.project.pointCloud(id: id)?.ownCrops.isEmpty == false { ctx.document.commands.removeLastPointCloudCrop(id); ctx.log("Last crop removed." + boxesNote(ctx)) }
-            else { ctx.log("The cloud has no crops of its own." + boxesNote(ctx)) }
+            if ctx.project.cropBoundaries.isEmpty { ctx.log("There are no crop boundaries." + boxesNote(ctx)) }
+            else { ctx.document.commands.removeLastCropBoundary(); ctx.log("Last crop boundary removed." + boxesNote(ctx)) }
             return .done
         default: return .done
         }

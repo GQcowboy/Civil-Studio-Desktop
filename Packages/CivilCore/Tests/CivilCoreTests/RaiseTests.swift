@@ -85,32 +85,41 @@ final class RaiseTests: XCTestCase {
         XCTAssertEqual(p.pointClouds[0].toDrawing(q, drawingUnit: p.linearUnit).z, before.z, accuracy: 1e-9)
     }
 
-    /// Crop boxes are the drawing's: each crops every cloud, and several narrow what shows to what is in all of them.
-    func testCropBoxesOfTheDrawingCropEveryCloud() throws {
+    /// Crops are the drawing's: a box or a boundary crops every cloud, and several narrow what shows to
+    /// what is in all of them. Only a piece selected out of a cloud is that cloud's own.
+    func testCropsOfTheDrawingCropEveryCloud() throws {
         var p = Project()
         var a = PointCloud(name: "a", path: "/a.copc.laz", minimum: Point3D(x: 0, y: 0, z: 0), maximum: Point3D(x: 100, y: 100, z: 50))
-        let outline = PointCloudCrop(name: "Crop", vertices: [Point2D(x: 0, y: 0), Point2D(x: 90, y: 0), Point2D(x: 90, y: 90), Point2D(x: 0, y: 90)])
-        a.crops = [outline]
+        let piece = PointCloudCrop(name: "Deleted points", vertices: [], inverted: true, volume: PointCloudVolume.prism([Point2D(x: 90, y: 90), Point2D(x: 100, y: 90), Point2D(x: 100, y: 100), Point2D(x: 90, y: 100)]))
+        a.crops = [piece]
         let b = PointCloud(name: "b", path: "/b.copc.laz", minimum: Point3D(x: 0, y: 0, z: 0), maximum: Point3D(x: 100, y: 100, z: 50))
         p.pointClouds = [a, b]
         p.syncCropBoxes()
-        XCTAssertEqual(p.pointClouds[0].crops, [outline], "with no box nothing changes")
+        XCTAssertEqual(p.pointClouds[0].crops, [piece], "with no crop of the drawing's nothing changes")
         XCTAssertTrue(p.pointClouds[1].crops.isEmpty)
+        func shows(_ c: PointCloud, _ x: Double, _ y: Double) -> Bool { c.crops.filter(\.isUsable).allSatisfy { $0.shapeContains(Point3D(x: x, y: y, z: 10)) != $0.inverted } }
 
-        // Two boxes that overlap from x 10 to 20: what shows is inside both.
+        // A boundary (POINTCLOUDCROP) crops both clouds.
+        let outline = PointCloudCrop(name: "Rectangular", vertices: [Point2D(x: 0, y: 0), Point2D(x: 85, y: 0), Point2D(x: 85, y: 30), Point2D(x: 0, y: 30)])
+        p.drawingCrops = [outline]
+        p.syncCropBoxes()
+        for c in p.pointClouds { XCTAssertTrue(shows(c, 50, 10)); XCTAssertFalse(shows(c, 50, 40), "outside the boundary, in either cloud") }
+        XCTAssertEqual(p.cropBoundaries, [outline]); XCTAssertTrue(p.cropBoxes.isEmpty)
+
+        // Two boxes that overlap from x 10 to 20: with the boundary, what shows is inside all three.
         let west = PointCloudCrop(name: "Crop Box", box: CropBox(around: Bounds2D(minX: 0, minY: 0, maxX: 20, maxY: 20), z: 0...50))
         let east = PointCloudCrop(name: "Crop Box 2", box: CropBox(around: Bounds2D(minX: 10, minY: 0, maxX: 80, maxY: 20), z: 0...50))
         p.cropBoxes = [west, east]
         p.syncCropBoxes()
-        func shows(_ c: PointCloud, _ x: Double, _ y: Double) -> Bool { c.crops.filter(\.isUsable).allSatisfy { $0.shapeContains(Point3D(x: x, y: y, z: 10)) != $0.inverted } }
+        XCTAssertEqual(p.cropBoundaries, [outline], "setting the boxes leaves the boundaries")
         for c in p.pointClouds {
             XCTAssertTrue(shows(c, 15, 10), "inside both boxes")
             XCTAssertFalse(shows(c, 5, 10), "inside the first only"); XCTAssertFalse(shows(c, 70, 10), "inside the second only")
             XCTAssertFalse(shows(c, 90, 10), "inside neither")
         }
-        XCTAssertEqual(p.pointClouds[0].ownCrops, [outline], "the cloud's own crop is still its own")
+        XCTAssertEqual(p.pointClouds[0].ownCrops, [piece], "the piece selected out of a cloud is still its own")
         XCTAssertTrue(p.pointClouds[1].ownCrops.isEmpty)
-        XCTAssertEqual(p.pointClouds[1].crops.map(\.id), [west.id, east.id], "the cloud carries a copy of each box")
+        XCTAssertEqual(p.pointClouds[1].crops.map(\.id), [outline.id, west.id, east.id], "the cloud carries a copy of each of the drawing's crops")
         XCTAssertTrue(p.pointClouds[1].crops.allSatisfy { $0.ofDrawing == true })
 
         // An inverted box cuts a hole in what the others keep; one switched off does nothing.
@@ -123,41 +132,50 @@ final class RaiseTests: XCTestCase {
         p.syncCropBoxes()
         XCTAssertTrue(shows(p.pointClouds[1], 15, 6))
 
-        // A cloud that is moved does not take the boxes with it, and one attached later is cropped too.
+        // A cloud that is moved does not take the crops with it, and one attached later is cropped too.
         p.transformPointClouds([b.id], by: .translation(Vector2D(dx: 500, dy: 0)))
         p.pointClouds.append(PointCloud(name: "c", path: "/c.copc.laz", minimum: Point3D(x: 0, y: 0, z: 0), maximum: Point3D(x: 100, y: 100, z: 50)))
         p.syncCropBoxes()
-        XCTAssertEqual(p.cropBoxes[0].box, west.box)
-        XCTAssertTrue(shows(p.pointClouds[1], 15, 10)); XCTAssertFalse(shows(p.pointClouds[1], 515, 10), "the boxes stayed where they were in the drawing")
+        XCTAssertEqual(p.cropBoxes[0].box, west.box); XCTAssertEqual(p.cropBoundaries[0].vertices, outline.vertices)
+        XCTAssertTrue(shows(p.pointClouds[1], 15, 10)); XCTAssertFalse(shows(p.pointClouds[1], 515, 10), "the crops stayed where they were in the drawing")
         XCTAssertTrue(shows(p.pointClouds[2], 15, 10)); XCTAssertFalse(shows(p.pointClouds[2], 70, 10))
 
-        // A box deleted from the drawing is gone from every cloud, and does not come back from a cloud's copy.
+        // A crop deleted from the drawing is gone from every cloud, and does not come back from a cloud's copy.
         p.cropBoxes.removeAll { $0.id == east.id }
         p.syncCropBoxes()
         XCTAssertEqual(p.cropBoxes.map(\.name), ["Crop Box", "Hole"])
         XCTAssertTrue(shows(p.pointClouds[2], 5, 10))
-        p.cropBoxes.insert(east, at: 1)
+        p.cropBoundaries = []
         p.syncCropBoxes()
+        XCTAssertTrue(p.cropBoundaries.isEmpty); XCTAssertEqual(p.cropBoxes.count, 2)
+        XCTAssertTrue(shows(p.pointClouds[2], 5, 10)); XCTAssertFalse(shows(p.pointClouds[2], 50, 10), "the box still crops")
 
-        // Saved with the drawing; deleting the boxes uncrops every cloud.
+        // Saved with the drawing; with the drawing's crops gone every cloud is whole, bar its own pieces.
         var back = try ProjectCodec.decode(try ProjectCodec.encode(p))
-        XCTAssertEqual(back.cropBoxes.map(\.name), ["Crop Box", "Crop Box 2", "Hole"])
-        back.cropBoxes = []
+        XCTAssertEqual(back.drawingCrops.map(\.name), ["Crop Box", "Hole"])
+        back.drawingCrops = []
         back.syncCropBoxes()
-        XCTAssertEqual(back.pointClouds[0].crops, [outline]); XCTAssertTrue(back.pointClouds[1].crops.isEmpty)
+        XCTAssertEqual(back.pointClouds[0].crops, [piece]); XCTAssertTrue(back.pointClouds[1].crops.isEmpty)
     }
 
-    /// An older drawing kept a crop box on the cloud it was made for: opened now, the box is the drawing's.
-    func testABoxFoundOnACloudBecomesTheDrawings() {
+    /// An older drawing kept a crop on the cloud it was made for: opened now, a box or a boundary is the
+    /// drawing's and crops every cloud. A piece selected out of the cloud stays its own.
+    func testACropFoundOnACloudBecomesTheDrawings() {
         var p = Project()
         var a = PointCloud(name: "a", path: "/a.copc.laz", minimum: Point3D(x: 0, y: 0, z: 0), maximum: Point3D(x: 100, y: 100, z: 50))
         let box = PointCloudCrop(name: "Crop Box", box: CropBox(around: Bounds2D(minX: 0, minY: 0, maxX: 20, maxY: 20), z: 0...50))
-        a.crops = [box]
+        let outline = PointCloudCrop(name: "Polygonal", vertices: [Point2D(x: 0, y: 0), Point2D(x: 90, y: 0), Point2D(x: 90, y: 90)])
+        let piece = PointCloudCrop(name: "Kept points", vertices: [], volume: PointCloudVolume.prism([Point2D(x: 0, y: 0), Point2D(x: 50, y: 0), Point2D(x: 50, y: 50), Point2D(x: 0, y: 50)]))
+        a.crops = [outline, box, piece]
         p.pointClouds = [a, PointCloud(name: "b", path: "/b.copc.laz", minimum: Point3D(x: 0, y: 0, z: 0), maximum: Point3D(x: 100, y: 100, z: 50))]
-        XCTAssertTrue(p.cropBoxes.isEmpty)
+        XCTAssertTrue(p.drawingCrops.isEmpty)
         p.syncCropBoxes()
-        XCTAssertEqual(p.cropBoxes, [box])
-        XCTAssertTrue(p.pointClouds.allSatisfy { $0.ownCrops.isEmpty && $0.crops.count == 1 && $0.crops[0].id == box.id && $0.crops[0].ofDrawing == true })
+        XCTAssertEqual(p.drawingCrops, [outline, box])
+        XCTAssertEqual(p.cropBoxes, [box]); XCTAssertEqual(p.cropBoundaries, [outline])
+        XCTAssertEqual(p.pointClouds[0].ownCrops, [piece]); XCTAssertTrue(p.pointClouds[1].ownCrops.isEmpty)
+        XCTAssertEqual(p.pointClouds[0].crops.map(\.id), [piece.id, outline.id, box.id])
+        XCTAssertEqual(p.pointClouds[1].crops.map(\.id), [outline.id, box.id])
+        XCTAssertTrue(p.pointClouds[1].crops.allSatisfy { $0.ofDrawing == true })
         let once = p
         p.syncCropBoxes()
         XCTAssertEqual(p, once, "in step already: nothing changes")

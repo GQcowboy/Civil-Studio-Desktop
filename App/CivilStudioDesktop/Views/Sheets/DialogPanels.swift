@@ -50,6 +50,7 @@ extension SheetKind {
         case "classifyPointCloud": return "Classify Ground from a Surface"
         case "autoClassifyPointCloud": return "Auto Classify"
         case "fitPointClouds": return "Cloud to Cloud"
+        case "pointCloudCrops": return "Point Cloud Crops"
         case "drapeToCloud": return "Drape to Cloud"
         case "floorFlatness": return "Floor Flatness"
         case "hardscapeReport": return "Hardscape Quantities"

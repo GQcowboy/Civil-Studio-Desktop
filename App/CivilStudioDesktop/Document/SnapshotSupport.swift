@@ -52,6 +52,7 @@ enum SnapshotSupport {
         case "placePdf": if let path = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_PDF"]?.split(separator: ",").first { document.commands.present(.placePdf(URL(fileURLWithPath: String(path)), p.pdfUnderlays.first?.id)) }
         case "attachXref": if let x = p.xrefs.first, let u = document.xrefs.resolved(x).url { document.commands.present(.attachXref(u, .attach)) }
         case "pointCloudManager": document.commands.present(.pointCloudManager)
+        case "pointCloudCrops": document.commands.present(.pointCloudCrops)
         case "createSurfaceFromPointCloud": document.commands.present(.createSurfaceFromPointCloud(p.pointClouds.first?.id))
         case "exportPointCloud": document.commands.present(.exportPointCloud(p.pointClouds.first?.id))
         case "classifyPointCloud": document.commands.present(.classifyPointCloud(p.pointClouds.first?.id))

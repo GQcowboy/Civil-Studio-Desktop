@@ -347,7 +347,7 @@ final class DocumentAgentHost: AgentHost {
 
     /// The 3D model drawn offscreen by the app's own 3D view, on white: everything, or a box of the drawing,
     /// seen from a compass direction and a tilt above the horizon.
-    func renderModel(azimuth: Double, tilt: Double, bounds: Bounds2D?, elevations: ClosedRange<Double>?, pixelWidth: Int) throws -> Data {
+    func renderModel(azimuth: Double, tilt: Double, bounds: Bounds2D?, elevations: ClosedRange<Double>?, pixelWidth: Int, parallel: Bool) throws -> Data {
         guard let document else { throw AgentToolError(MCPBridge.offline) }
         guard document.xrefs.bounds != nil else { throw AgentToolError("The drawing is empty: there is nothing to look at yet.") }
         // The view draws at the screen's pixel density, so its size in points is the picture's width over that.
@@ -367,12 +367,14 @@ final class DocumentAgentHost: AgentHost {
             let target = Point3D(x: b.center.x, y: b.center.y, z: (z.lowerBound + z.upperBound) / 2)
             // The view tilts in the scene, where heights are exaggerated; the eye's height is given back in drawing terms.
             let eye = Point3D(x: target.x + sin(a) * cos(t) * distance, y: target.y + cos(a) * cos(t) * distance, z: target.z + sin(t) * distance / max(ex, 1e-9))
-            camera = SheetCamera(eye: eye, target: target, fieldOfView: 50, aspect: Double(w / h))
+            // A parallel view shows a height of the model, not an angle: enough for the box to fit both ways.
+            let aspect = Double(w / h)
+            camera = SheetCamera(eye: eye, target: target, fieldOfView: 50, aspect: aspect, parallelHeight: parallel ? 2 * radius * max(1, 1 / aspect) * 1.05 : nil)
         }
         let model = ModelSCNView(frame: NSRect(x: 0, y: 0, width: w, height: h))
         model.document = document
         // Scene axes: x east, z south; the view's yaw is measured from south toward east.
-        model.configureForPlot(yaw: .pi - a, pitch: t, camera: camera)
+        model.configureForPlot(yaw: .pi - a, pitch: t, camera: camera, parallel: parallel)
         var image = model.offscreenSnapshot()
         if !document.project.pointClouds.isEmpty {
             // Point cloud pieces stream in: draw again until none are pending, for a few seconds at most.

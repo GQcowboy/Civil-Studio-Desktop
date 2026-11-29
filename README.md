@@ -129,18 +129,40 @@ points, and build the existing ground and the storm network from it."*
 
 ![Agent Connector](docs/screenshots/agent-connector.png)
 
-**What an agent can do** (46 tools, in `CivilCore/Agent`):
+**What an agent can do** (51 tools, in `CivilCore/Agent`):
 
 | | |
 |---|---|
 | The drawing | `get_drawing`, `set_unit` (feet or metres, and the volume unit), `list_points`, `delete_objects`, `undo` |
+| Changing what is there | `get_breakline` (a breakline vertex by vertex: station, elevation, grade ahead; and what it is at any point along it), `edit_breakline` (set elevations and grades, raise the line, add a vertex at a station or a place on it; a hardscape built on it follows), `move_objects` (points, breaklines, hardscapes, pipe networks, layers, point clouds and PDF sheets, by `[dx, dy, dz]` or from one `[x, y, z]` to another), `set_visibility` (the Prospector's eyes: a name, a site's name for its breaklines, a kind, or `*`) |
 | Points and surfaces | `add_points`, `add_polylines` (contours at an elevation), `add_breaklines`, `create_surface`, `get_surface`, `sample_surface` |
 | Pipe networks | `list_catalog` (pipe and structure types, pavement sections, formwork templates), `create_pipe_network`, `add_structures`, `add_pipes`, `get_pipe_network`, `remove_from_network` |
 | Sitework | `create_hardscape` (from breaklines by name or from vertices; a pavement section, courses, or a material and thickness; finish surface, finish grade and subgrade surfaces; `replace` updates), `get_hardscape`, `hardscape_surfaces` (the three levels of one hardscape or all of them as surfaces), `save_sealant_tube` (a Sikaflex tube size and the joint it seals), `save_formwork_template`, `export_ifc` (pipes and hardscapes) |
 | PDF sheets | `pdf_info`, `pdf_render`, `pdf_text`, `pdf_linework`, `pdf_crossings`, `place_pdf`, `import_pdf_linework` |
-| Point clouds | `get_point_cloud`, `attach_point_cloud`, `render_point_cloud` (the scan from above, as a picture), `point_cloud_section` (a cut through it: picture and table), `sample_point_cloud`, `drape_to_point_cloud` (lines to 3D breaklines), `extract_point_cloud_feature` (an edge, followed; a corner; a pipe's centre line), `auto_classify_point_cloud`, `register_point_cloud`, `fit_point_clouds`, `crop_point_cloud`, `set_point_cloud_display` |
+| Point clouds | `get_point_cloud`, `attach_point_cloud`, `render_point_cloud` (the scan from above, as a picture), `point_cloud_section` (a cut through it: picture and table), `sample_point_cloud`, `drape_to_point_cloud` (lines to 3D breaklines), `extract_point_cloud_feature` (an edge, followed; a corner; a pipe's centre line), `auto_classify_point_cloud`, `register_point_cloud`, `fit_point_clouds`, `crop_point_cloud`, `set_point_cloud_crop` (one crop switched off, inverted, resized or removed), `set_point_cloud_display` |
 | Reports | `create_report`: volumes, takeoff, trench, corridor, parcel, alignment, hardscape or formwork, as text, and as a PDF or CSV file when asked |
-| The app itself | `run_command` (the whole command line), `render_plan` (a picture of the plan view), `render_3d` (a picture of the 3D model from a compass direction and tilt, of everything or a box of the drawing) |
+| The app itself | `run_command` (the whole command line), `render_plan` (a picture of the plan view), `render_3d` (a picture of the 3D model from a compass direction and tilt, of everything or a box of the drawing, in perspective or orthographic) |
+
+**Changing what is there.** What the app does by hand since the point cloud tools went in is on the
+connector too:
+
+- **Grades.** `get_breakline` is the Elevation Editor's table, and with `at` it is Quick Elevation Edit's
+  readout: the station, the elevation the line has at that spot and the grade of that stretch.
+  `edit_breakline` is what a hardscape's Properties and Quick Elevation Edit do: elevations by vertex, a
+  grade ahead (the vertex holds, the next one moves), the whole line raised, and a new vertex at a station
+  or at the place nearest a point. `get_hardscape` then shows the slab's slope as it now is.
+- **Moves in height.** `move_objects` moves in plan and in height in one step. On the command line
+  (`run_command`), MOVE and COPY take points as `x,y,z` and `@dx,dy,dz` says the rise.
+- **Eyes.** `set_visibility` hides and shows what the Prospector's eyes do, superlines included (one by
+  name, a site's by the site's name). `get_drawing` lists what is hidden.
+- **Crops.** `crop_point_cloud` makes a crop that is the drawing's and crops every cloud;
+  `set_point_cloud_crop` is the Point Cloud Crops dialog: a crop switched off or on, inverted, removed, or
+  a crop box resized by its numbers, by name or `all`. `get_drawing` lists them (`point_cloud_crops`).
+- **Orthographic.** `render_3d` takes `projection: "orthographic"`.
+
+`docs/scripts/agent-edit-demo.py` runs them end to end against the running app (a pad's breaklines, a
+hardscape on them, the edits, a move, hiding, a crop box, both projections, an undo);
+`docs/screenshots/agent-edit-orthographic.png` is its orthographic picture. `AgentEditToolsTests` (6).
 
 **Working from a PDF.** The point of the PDF tools is that numbers are read,
 not guessed from a picture:
@@ -1099,18 +1121,33 @@ clouds (the selected ones, else all that show), or round a window dragged in pla
   and on (off, it stays in the drawing and crops nothing).
 
 The box stands upright (it turns about the vertical, it does not lean), and it stays where it is in the
-drawing when a cloud is moved or registered. A cloud's own crops (the boundaries of `POINTCLOUDCROP`, pieces
-selected out of it) are still that cloud's, listed in its Properties; *Uncrop* removes those and leaves the
-boxes. A drawing saved when a box belonged to one cloud opens with that box as the drawing's.
+drawing when a cloud is moved or registered.
 
-Underneath, `Project.cropBoxes` is the list and `Project.syncCropBoxes()` puts a copy of each box that is
-on onto every cloud after each change (marked `ofDrawing`, so it is not taken for the cloud's own), and the
+**Boundaries crop every cloud too.** `POINTCLOUDCROP` (a rectangle, polygon or circle in plan, or elevation
+limits) no longer asks which cloud: the boundary is the drawing's and crops all of them, with the boxes.
+*Invert* and *ON* / *OFF* in that command, and `POINTCLOUDUNCROP` (*Last*, *All*), work on the drawing's
+boundaries; crop boxes are left alone by Uncrop and deleted as boxes. Only a **piece selected out of one
+cloud** (Select Points ▸ Delete, Keep or Split) is that cloud's own. A drawing saved when a box or a
+boundary belonged to one cloud opens with it as the drawing's, cropping them all.
+
+**Point Cloud Crops** (Prospector ▸ Point Clouds ▸ Crops ▸ *Manage Crops…*, Point Cloud ▸ Crop ▸ *Crops*,
+`POINTCLOUDCROPS`) is every crop in one small dialog that floats beside the drawing: each box, boundary
+and selected piece with a **switch** (off, it stays and crops nothing), **Invert**, *Select* for a box, and
+a bin. Below: *Crop Box*, *New Boundary* (Rectangular, Polygonal, Circular, Elevation Limits), *Show crop
+boxes*, *All On*, *All Off*, *Uncrop Last* and *Uncrop All* (every box, boundary and piece, one step to
+undo). The Prospector's Crops branch lists the same boxes and boundaries with an eye each.
+
+![Point Cloud Crops](docs/screenshots/pointcloud-crops-dialog.png)
+
+Underneath, `Project.drawingCrops` is the list (`cropBoxes` and `cropBoundaries` are its two kinds) and
+`Project.syncCropBoxes()` puts a copy of each crop that is on onto every cloud after each change (marked `ofDrawing`, so it is not taken for the cloud's own), and the
 renderer, picking, sections, surfaces and export read the clouds as before. `CropBoxTests` (4): what a turned box holds, each grip's arithmetic, a box surviving a
 save; `RaiseTests`: two boxes showing what is in both, an inverted one, one switched off, a moved cloud, a
 deleted box, an older drawing.
 Headless: `@cropgrip plan,grip,x,y`, `@cropgrip 3d,grip,dx,dy`, `@cropcount` (points showing in each
 cloud), `@croppick plan[,n]` and `@croppick 3d[,n]` (a click on the n-th idle box's outline),
-`@presskey delete` (`docs/scripts/pointcloud-crop-box-demo.txt`, `pointcloud-crop-box-select-demo.txt`;
+`@presskey delete` (`docs/scripts/pointcloud-crop-box-demo.txt`, `pointcloud-crop-box-select-demo.txt`,
+`pointcloud-crops-demo.txt` for boundaries across two clouds and the dialog;
 `docs/screenshots/pointcloud-crop-box-select.png` is one box across two clouds, selected, with its
 Properties).
 

@@ -281,8 +281,11 @@ struct ToolspaceView: View {
                     if p.pointClouds.isEmpty { Text("No point clouds — Attach Point Cloud… indexes a LAS/LAZ file").foregroundStyle(.secondary).font(.caption) }
                     // The drawing's crop boxes: each crops every cloud. A click selects one (its grips and its
                     // Properties show); its eye switches it off and on.
-                    if !p.cropBoxes.isEmpty {
+                    if !p.pointClouds.isEmpty {
                         DisclosureGroup {
+                            Button { commands.present(.pointCloudCrops) } label: { Label("Manage Crops…", systemImage: "checklist").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
+                                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                                .help("Every crop in one place: switch each off and on, invert it, remove it, or uncrop")
                             ForEach(p.cropBoxes) { crop in
                                 HStack(spacing: 4) {
                                     Button { commands.pickCropBox(crop.id) } label: {
@@ -299,7 +302,29 @@ struct ToolspaceView: View {
                                     Button("Delete", role: .destructive) { commands.pickCropBox(crop.id); commands.deleteCropBox() }
                                 }
                             }
-                        } label: { Label("Crop Boxes (\(p.cropBoxes.count))", systemImage: "cube.transparent") }
+                            // Boundaries (POINTCLOUDCROP): they crop every cloud too. Not objects to select; the eye switches one off.
+                            ForEach(p.cropBoundaries) { crop in
+                                HStack(spacing: 4) {
+                                    Label(crop.name + (crop.inverted ? "  (inverted)" : ""), systemImage: "skew").frame(maxWidth: .infinity, alignment: .leading).opacity(crop.isEnabled ? 1 : 0.45)
+                                    Button { var n = crop; n.isEnabled.toggle(); commands.updatePointCloudCrop(crop.id, n) } label: { Image(systemName: crop.isEnabled ? "eye" : "eye.slash") }
+                                        .buttonStyle(.borderless).foregroundStyle(.secondary).opacity(crop.isEnabled ? 0.55 : 0.9)
+                                        .help(crop.isEnabled ? "Switch this boundary off: it stays in the drawing and crops nothing" : "Switch this boundary on")
+                                }
+                                .contextMenu {
+                                    Button(crop.isEnabled ? "Switch Off" : "Switch On") { var n = crop; n.isEnabled.toggle(); commands.updatePointCloudCrop(crop.id, n) }
+                                    Button(crop.inverted ? "Keep the Inside" : "Invert") { var n = crop; n.inverted.toggle(); commands.updatePointCloudCrop(crop.id, n) }
+                                    Button("Delete", role: .destructive) { commands.removePointCloudCrop(crop.id, crop.id) }
+                                }
+                            }
+                        } label: {
+                            Label("Crops (\(p.drawingCrops.count))", systemImage: "cube.transparent")
+                                .contextMenu {
+                                    Button("Manage Crops…") { commands.present(.pointCloudCrops) }
+                                    Button("Crop Box") { commands.run("POINTCLOUDCROPBOX") }
+                                    Button("Crop…") { commands.run("POINTCLOUDCROP") }
+                                    Button("Uncrop") { commands.run("POINTCLOUDUNCROP") }
+                                }
+                        }
                     }
                     ForEach(p.pointClouds) { c in
                         eyeRow(c.id, "Point cloud \(c.name)") { Label(c.name + (c.isUnloaded ? "  (unloaded)" : ""), systemImage: "aqi.medium") }.tag(Selection.pointCloud(c.id))

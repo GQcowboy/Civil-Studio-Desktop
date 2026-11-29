@@ -1,0 +1,53 @@
+# Crop boundaries crop every cloud, and the Point Cloud Crops dialog (feet; run on a drawing with two small
+# point clouds attached by CIVILSTUDIO_SNAPSHOT_POINTCLOUD and CIVILSTUDIO_SNAPSHOT_POINTCLOUD2, here two
+# pads of points side by side: one from 175,250 to 195,262, the other from 205,250 to 225,262;
+# CIVILSTUDIO_SNAPSHOT_SHEET=pointCloudCrops captures the dialog).
+#
+# POINTCLOUDCROP no longer asks for a cloud: a rectangle across both pads crops both (@cropcount gives the
+# points showing in each). A circle inside the first pad is a second boundary: what shows is inside both,
+# so the second pad shows nothing; inverted (POINTCLOUDCROP ▸ Invert works on the last boundary) it is a
+# hole in the first pad instead. A crop box a little inside the rectangle joins them and trims both pads
+# again. POINTCLOUDUNCROP ▸ Last then takes the circle away and leaves the rectangle and the box (the
+# circle is put back for the capture).
+#
+# The dialog (Prospector ▸ Point Clouds ▸ Crops ▸ Manage Crops…, Point Cloud ▸ Crop ▸ Crops, POINTCLOUDCROPS)
+# lists them all: a switch for each, Invert, Select for a box, a bin, and Crop Box, New Boundary, All On,
+# All Off, Uncrop Last and Uncrop All below.
+@zoom
+@wait
+@wait
+@wait
+ZOOM
+W
+165,238
+235,274
+POINTCLOUDCROP
+R
+180,252
+220,260
+@cropcount
+POINTCLOUDCROP
+C
+186,256
+3
+@cropcount
+POINTCLOUDCROP
+I
+@cropcount
+POINTCLOUDCROPBOX
+182,253
+218,259
+POINTCLOUDCROPBOX
+X
+@cropcount
+POINTCLOUDUNCROP
+L
+@cropcount
+POINTCLOUDCROP
+C
+186,256
+3
+POINTCLOUDCROP
+I
+@wait
+@cropcount

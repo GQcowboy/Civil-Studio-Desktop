@@ -83,7 +83,7 @@ extension AgentToolbox {
                         "has_color": .bool(source.hasColor), "colored_by": .string(c.style.colorMode.rawValue),
                         "shows": .string(c.style.classFilter == .custom ? "classes " + (0..<256).filter { counts[$0] != nil && c.style.shows(class: $0) }.map(String.init).joined(separator: ", ") : c.style.classFilter.rawValue.lowercased()),
                         "classes": .array(counts.sorted { $0.key < $1.key }.map { ["class": .number(Double($0.key)), "name": .string(p.pointCloudClassName($0.key)), "share": .string(String(format: "%.1f %%", Double($0.value) / Double(total) * 100))] }),
-                        "crops": .array((c.ownCrops + p.cropBoxes).map { crop in
+                        "crops": .array((c.ownCrops + p.drawingCrops).map { crop in
                             var d: [String: JSONValue] = ["name": .string(crop.name), "inverted": .bool(crop.inverted), "on": .bool(crop.isEnabled)]
                             if let b = crop.box {
                                 d["kind"] = "box"
@@ -494,7 +494,7 @@ extension AgentToolbox {
             }),
 
             AgentTool(name: "crop_point_cloud", title: "Crop a point cloud",
-                      description: "Sets what part of a cloud shows; everything that reads the cloud (pictures, sections, sampling, draping, classifying, fitting) then reads only that. A box (box, around, or bottom and top alone) is a crop box of the drawing: it crops every cloud in it, not only the one named, and the user can select it in the drawing to move, resize or delete it. A polygon is the named cloud's own. box is an upright box: a center [x, y], a length along its rotation and a width across it, with bottom and top elevations (the cloud's whole height if left out). around is the same for an unrotated [min x, min y, max x, max y]. polygon is a plan outline, with optional bottom and top. invert shows what is outside instead. The new crop replaces the cloud's crops unless keep_existing. clear removes every crop. The user sees the box in the app and can drag its grips. Use it to cut a scan down to the site, to take a slice by elevation (a floor, a ceiling), or to hide a tree canopy before draping.",
+                      description: "Sets what part of a cloud shows; everything that reads the cloud (pictures, sections, sampling, draping, classifying, fitting) then reads only that. A crop is the drawing's: it crops every cloud in it, not only the one named. A box (box, around, or bottom and top alone) is a crop box the user can select in the drawing to move, resize or delete; a polygon is a boundary. box is an upright box: a center [x, y], a length along its rotation and a width across it, with bottom and top elevations (the cloud's whole height if left out). around is the same for an unrotated [min x, min y, max x, max y]. polygon is a plan outline, with optional bottom and top. invert shows what is outside instead. The new crop replaces the cloud's crops unless keep_existing. clear removes every crop. The user sees the box in the app and can drag its grips. Use it to cut a scan down to the site, to take a slice by elevation (a floor, a ceiling), or to hide a tree canopy before draping.",
                       inputSchema: Schema.object(["cloud": cloudArgument,
                                                   "box": Schema.object(["center": Schema.numbers("[x, y]"), "length": Schema.number("Size along the rotation."), "width": Schema.number("Size across it."),
                                                                         "rotation": Schema.number("Degrees counter-clockwise from east (default 0).")], required: ["center", "length", "width"]),
@@ -502,19 +502,19 @@ extension AgentToolbox {
                                                   "polygon": Schema.points("[[x, y], …]: a plan outline of at least three vertices."),
                                                   "bottom": Schema.number("Lowest elevation shown."), "top": Schema.number("Highest elevation shown."),
                                                   "invert": Schema.bool("Show what is outside the crop instead of what is inside."),
-                                                  "keep_existing": Schema.bool("Keep the crops there are (the cloud's own outlines and the drawing's crop boxes) instead of replacing them. What shows is then inside all of them (and outside any inverted one)."),
+                                                  "keep_existing": Schema.bool("Keep the crops there are (the drawing's boxes and boundaries, and the pieces selected out of this cloud) instead of replacing them. What shows is then inside all of them (and outside any inverted one)."),
                                                   "clear": Schema.bool("Remove every crop: the whole cloud shows.")]),
                       readOnly: false) { a in
                 let p = host.project, unit = p.linearUnit
                 let c = try cloud(named: a["cloud"]?.string, in: p)
                 if a["clear"]?.bool == true, a["box"] == nil, a["around"] == nil, a["polygon"] == nil {
-                    let boxes = p.cropBoxes.count, own = c.ownCrops.count
+                    let shared = p.drawingCrops.count, own = c.ownCrops.count
                     host.mutate("Agent: Uncrop Point Cloud") { p in
                         if let i = p.pointCloudIndex(c.id) { p.pointClouds[i].crops.removeAll() }
-                        p.cropBoxes = []
+                        p.drawingCrops = []
                         p.syncCropBoxes()
                     }
-                    return AgentToolResult("Removed \(own) crop\(own == 1 ? "" : "s") from \"\(c.name)\" and the drawing's \(boxes) crop box\(boxes == 1 ? "" : "es"): the whole cloud shows.")
+                    return AgentToolResult("Removed the drawing's \(shared) crop\(shared == 1 ? "" : "s") and \(own) of \"\(c.name)\"'s own: the whole cloud shows.")
                 }
                 let whole = c.elevationRange(drawingUnit: unit)
                 let margin = max((whole.upperBound - whole.lowerBound) * 0.01, 0.01)
@@ -545,16 +545,16 @@ extension AgentToolbox {
                     said = String(format: "a slice from elevation %.2f to %.2f", lo, hi)
                 } else { throw AgentToolError("Give box, around, polygon, bottom and/or top, or clear.") }
                 let keep = a["keep_existing"]?.bool ?? false
-                // A box is the drawing's: it crops every cloud. An outline is this cloud's own.
-                let others = c.ownCrops.count + p.cropBoxes.count
-                if keep { crop.name = p.uniqueName(crop.name, existing: c.ownCrops.map(\.name) + p.cropBoxes.map(\.name)) }
+                // A crop is the drawing's: it crops every cloud.
+                let others = c.ownCrops.count + p.drawingCrops.count
+                if keep { crop.name = p.uniqueName(crop.name, existing: c.ownCrops.map(\.name) + p.drawingCrops.map(\.name)) }
                 host.mutate("Agent: Crop Point Cloud") { p in
                     guard let i = p.pointCloudIndex(c.id) else { return }
-                    if !keep { p.pointClouds[i].crops.removeAll(); p.cropBoxes = [] }
-                    if crop.box != nil { p.cropBoxes.append(crop) } else { p.pointClouds[i].crops.append(crop) }
+                    if !keep { p.pointClouds[i].crops.removeAll(); p.drawingCrops = [] }
+                    p.drawingCrops.append(crop)
                     p.syncCropBoxes()
                 }
-                return AgentToolResult("\"\(c.name)\" now shows only what is \(inverted ? "outside" : "inside") \(said)" + (crop.box != nil && p.pointClouds.count > 1 ? " (a box crops every cloud in the drawing)" : "") + (keep && others > 0 ? " and the \(others) other crop\(others == 1 ? "" : "s")" : "") + ". render_point_cloud shows the result; crop_point_cloud with clear brings the whole cloud back.")
+                return AgentToolResult("\"\(c.name)\" now shows only what is \(inverted ? "outside" : "inside") \(said)" + (p.pointClouds.count > 1 ? " (a crop is the drawing's: it crops every cloud in it)" : "") + (keep && others > 0 ? " and the \(others) other crop\(others == 1 ? "" : "s")" : "") + ". render_point_cloud shows the result; crop_point_cloud with clear brings the whole cloud back.")
             },
 
             AgentTool(name: "set_point_cloud_display", title: "Choose what a point cloud shows",

@@ -275,6 +275,7 @@ struct SheetRouter: View {
         case .placePdf(let url, let id): PlacePdfSheet(document: document, commands: commands, url: url, existing: id)
         case .attachPointCloud(let url): AttachPointCloudSheet(document: document, commands: commands, url: url)
         case .pointCloudManager: PointCloudManagerSheet(document: document, commands: commands)
+        case .pointCloudCrops: PointCloudCropsSheet(document: document, viewState: viewState, commands: commands)
         case .pointCloudStyle(let id): PointCloudStyleSheet(document: document, commands: commands, cloudID: id)
         case .createSurfaceFromPointCloud(let id): CreateSurfaceFromPointCloudSheet(document: document, commands: commands, preselected: id)
         case .exportPointCloud(let id): ExportPointCloudSheet(document: document, commands: commands, preselected: id)

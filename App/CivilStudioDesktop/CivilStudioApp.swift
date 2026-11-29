@@ -211,6 +211,7 @@ struct DrawMenu: View {
             item("Style…", "POINTCLOUDSTYLE")
             item("Crop…", "POINTCLOUDCROP")
             item("Uncrop", "POINTCLOUDUNCROP")
+            item("Crops…", "POINTCLOUDCROPS")
             item("Create Surface from Point Cloud…", "CREATESURFACEFROMPOINTCLOUD")
             Divider()
             item("Points from Cloud", "POINTCLOUDCREATEPOINT")

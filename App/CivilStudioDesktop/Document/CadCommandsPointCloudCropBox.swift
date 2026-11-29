@@ -21,10 +21,10 @@ extension AppCommands {
     func shown(_ c: PointCloud) -> PointCloud {
         let vs = document.viewState
         guard let draft = vs.cropBoxDraft, let id = vs.activeCropBox else { return c }
-        var boxes = document.project.cropBoxes
-        guard let k = boxes.firstIndex(where: { $0.id == id }) else { return c }
-        boxes[k].setBox(draft)
-        return c.cropped(by: boxes)
+        var crops = document.project.drawingCrops
+        guard let k = crops.firstIndex(where: { $0.id == id }) else { return c }
+        crops[k].setBox(draft)
+        return c.cropped(by: crops)
     }
 
     /// The clouds a new crop box is fitted round: the ones selected, else every one that shows.
@@ -328,5 +328,140 @@ struct CropBoxEditor: View {
                     .font(.caption2).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// POINTCLOUDCROPS: the dialog that lists every crop, to switch each off and on, invert it or remove it.
+final class PointCloudCropsCommand: CadCommand {
+    static let names = ["POINTCLOUDCROPS", "PCCROPS", "CROPS", "CROPMANAGER"]
+    static let title = "Point Cloud Crops"
+    static let help = "Lists the crop boxes and crop boundaries: switch each off and on, invert it, remove it, or remove them all"
+    func begin(_ ctx: CommandContext) -> CommandStep { ctx.document.commands.present(.pointCloudCrops); return .done }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep { .done }
+}
+
+/// Point Cloud Crops: every crop in one place. The drawing's crop boxes and boundaries (each crops every
+/// cloud), and the pieces selected out of single clouds, each with a switch, Invert and a bin; new crops
+/// and the uncrop buttons below. It floats beside the drawing and follows it.
+struct PointCloudCropsSheet: View {
+    @ObservedObject var document: ProjectDocument
+    @ObservedObject var viewState: ViewState
+    @ObservedObject var commands: AppCommands
+    @Environment(\.closeDialog) private var dismiss
+
+    private var p: Project { document.project }
+
+    /// Starts a command in the drawing, with the keyboard handed back to it for the points to pick.
+    private func start(_ lines: [String]) {
+        FloatingPanelController.focusDrawing()
+        guard let first = lines.first else { return }
+        document.engine.run(first)
+        for l in lines.dropFirst() { document.engine.inputText = l; document.engine.submit() }
+    }
+
+    private func what(_ crop: PointCloudCrop) -> String {
+        let u = p.linearUnit.abbreviation
+        if let b = crop.box { return String(format: "Box, %.1f × %.1f × %.1f %@", b.length, b.width, b.height, u) }
+        if let v = crop.volume { return "Selected piece, \(v.pieces.count) shape\(v.pieces.count == 1 ? "" : "s")" }
+        var s = "Boundary, \(crop.vertices.count) vertices"
+        if crop.minZ != nil || crop.maxZ != nil { s += String(format: ", Z %@ to %@", crop.minZ.map { String(format: "%.2f", $0) } ?? "bottom", crop.maxZ.map { String(format: "%.2f", $0) } ?? "top") }
+        return s
+    }
+
+    /// One crop: its switch, what it is, Invert, and (a box) Select, then the bin.
+    @ViewBuilder private func row(_ crop: PointCloudCrop, cloud: UUID?) -> some View {
+        HStack(spacing: 8) {
+            Toggle("", isOn: Binding(get: { crop.isEnabled }, set: { on in var n = crop; n.isEnabled = on; commands.updatePointCloudCrop(cloud ?? crop.id, n) }))
+                .labelsHidden().toggleStyle(.switch).controlSize(.mini).help(crop.isEnabled ? "Switch this crop off: it stays, and crops nothing" : "Switch this crop on")
+            Image(systemName: crop.box != nil ? "cube.transparent" : (crop.volume != nil ? "scissors" : "skew")).foregroundStyle(.secondary).frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(crop.name).fontWeight(viewState.activeCropBox == crop.id ? .semibold : .regular)
+                Text(what(crop)).font(.caption).foregroundStyle(.secondary)
+            }
+            .opacity(crop.isEnabled ? 1 : 0.5)
+            Spacer(minLength: 8)
+            Toggle("Invert", isOn: Binding(get: { crop.inverted }, set: { v in var n = crop; n.inverted = v; commands.updatePointCloudCrop(cloud ?? crop.id, n) }))
+                .toggleStyle(.checkbox).controlSize(.small).help("Hide what is inside instead of what is outside")
+            if crop.box != nil {
+                Button("Select") { commands.pickCropBox(crop.id) }.controlSize(.small).help("Select the box in the drawing: its grips come out and Properties is its own")
+            }
+            Button(role: .destructive) { commands.removePointCloudCrop(cloud ?? crop.id, crop.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless).help("Remove this crop")
+        }
+    }
+
+    var body: some View {
+        let shared = p.cropBoxes + p.cropBoundaries
+        let pieces = p.pointClouds.flatMap { c in c.ownCrops.map { (cloud: c, crop: $0) } }
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Point Cloud Crops").font(.title3).fontWeight(.semibold)
+            Text(p.pointClouds.count == 1 ? "What shows of the cloud is what is inside every crop that is on, less what is inside an inverted one."
+                 : "Boxes and boundaries crop all \(p.pointClouds.count) point clouds. What shows is what is inside every crop that is on, less what is inside an inverted one.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if shared.isEmpty && pieces.isEmpty {
+                Text("No crops. Crop Box puts a box with grips round the clouds; a boundary is a rectangle, polygon or circle in plan, or elevation limits.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.vertical, 8)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(shared) { crop in row(crop, cloud: nil) }
+                        if !pieces.isEmpty {
+                            Divider()
+                            Text("Pieces selected out of one cloud").font(.caption).foregroundStyle(.secondary)
+                            ForEach(pieces, id: \.crop.id) { item in
+                                VStack(alignment: .leading, spacing: 1) {
+                                    row(item.crop, cloud: item.cloud.id)
+                                    Text("of \(item.cloud.name)").font(.caption2).foregroundStyle(.tertiary).padding(.leading, 62)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .frame(minHeight: 60, maxHeight: 300)
+            }
+            Divider()
+            HStack {
+                Button("Crop Box") { start(["POINTCLOUDCROPBOX"]) }.help("A new box round the clouds (Return), or round a window picked in the plan view")
+                Menu("New Boundary") {
+                    Button("Rectangular") { start(["POINTCLOUDCROP", "R"]) }
+                    Button("Polygonal") { start(["POINTCLOUDCROP", "P"]) }
+                    Button("Circular") { start(["POINTCLOUDCROP", "C"]) }
+                    Button("Elevation Limits") { start(["POINTCLOUDCROP", "E"]) }
+                }.fixedSize()
+                Spacer()
+                Toggle("Show crop boxes", isOn: $viewState.showCropBoxes).toggleStyle(.checkbox).help("The boxes' outlines in the plan and 3D views. Hidden, they still crop")
+            }
+            HStack {
+                Button("All On") { setAll(true) }.disabled(shared.allSatisfy(\.isEnabled) && pieces.allSatisfy(\.crop.isEnabled))
+                Button("All Off") { setAll(false) }.disabled(!shared.contains(where: \.isEnabled) && !pieces.contains(where: \.crop.isEnabled))
+                    .help("Every crop stays in the drawing and crops nothing: the whole of every cloud shows")
+                Spacer()
+                Button("Uncrop Last") { commands.removeLastCropBoundary() }.disabled(p.cropBoundaries.isEmpty).help("Removes the boundary made last")
+                Button("Uncrop All", role: .destructive) { uncropAll() }.disabled(shared.isEmpty && pieces.isEmpty).help("Removes every box, boundary and selected piece: the whole of every cloud shows. One step to undo")
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(16)
+        .frame(width: 520)
+    }
+
+    private func setAll(_ on: Bool) {
+        document.mutate(on ? "Crops On" : "Crops Off") { p in
+            var all = p.drawingCrops
+            for k in all.indices { all[k].isEnabled = on }
+            p.drawingCrops = all
+            for i in p.pointClouds.indices { for k in p.pointClouds[i].crops.indices { p.pointClouds[i].crops[k].isEnabled = on } }
+        }
+    }
+
+    private func uncropAll() {
+        viewState.cropBoxDraft = nil
+        if viewState.activeCropBox != nil { viewState.activeCropBox = nil }
+        document.mutate("Uncrop All") { p in
+            p.drawingCrops = []
+            for i in p.pointClouds.indices { p.pointClouds[i].crops.removeAll() }
+        }
+        let message = "Every crop removed: the whole of every cloud shows."
+        viewState.log(message); document.engine.log(message)
     }
 }

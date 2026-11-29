@@ -12,7 +12,8 @@ public protocol AgentHost: AnyObject {
     func renderPlan(bounds: Bounds2D?, pixelWidth: Int) throws -> Data
     /// A picture of the 3D model from `azimuth` (the compass direction the eye stands in, degrees clockwise
     /// from north) and `tilt` degrees above the horizon, of everything or of a box of the drawing.
-    func renderModel(azimuth: Double, tilt: Double, bounds: Bounds2D?, elevations: ClosedRange<Double>?, pixelWidth: Int) throws -> Data
+    /// `parallel` draws it as an orthographic view (no perspective: parallel lines stay parallel).
+    func renderModel(azimuth: Double, tilt: Double, bounds: Bounds2D?, elevations: ClosedRange<Double>?, pixelWidth: Int, parallel: Bool) throws -> Data
     func undo() throws -> String
     /// The surfaces a tool can read or compare: the drawing's, the ones hardscapes list, and in the app the
     /// ones corridors and gradings make.
@@ -22,7 +23,7 @@ public protocol AgentHost: AnyObject {
 public extension AgentHost {
     var isAvailable: Bool { true }
     var reportSurfaces: [TinSurface] { project.surfaces + project.hardscapeSurfaces }
-    func renderModel(azimuth: Double, tilt: Double, bounds: Bounds2D?, elevations: ClosedRange<Double>?, pixelWidth: Int) throws -> Data { throw AgentToolError("A picture of the 3D model needs the drawing open in Civil Studio Desktop; this connector is working on a file.") }
+    func renderModel(azimuth: Double, tilt: Double, bounds: Bounds2D?, elevations: ClosedRange<Double>?, pixelWidth: Int, parallel: Bool) throws -> Data { throw AgentToolError("A picture of the 3D model needs the drawing open in Civil Studio Desktop; this connector is working on a file.") }
     func runCommands(_ lines: [String], keepOpen: Bool) throws -> String { throw AgentToolError("The command line needs the drawing open in Civil Studio Desktop; this connector is working on a file.") }
     func renderPlan(bounds: Bounds2D?, pixelWidth: Int) throws -> Data { throw AgentToolError("A picture of the plan needs the drawing open in Civil Studio Desktop; this connector is working on a file.") }
     func undo() throws -> String { throw AgentToolError("Undo needs the drawing open in Civil Studio Desktop; this connector is working on a file.") }
@@ -67,8 +68,13 @@ public enum AgentToolbox {
     3. Check it with get_hardscape (areas, slope range, each course's volume, warnings) and look at it with render_plan or render_3d. A hardscape has three levels: the finish surface (the top of the hardscape), finish grade (the top of the base, under the concrete, asphalt or pavers) and subgrade (the bottom of the base). With finish_surface, finish_grade_surface or subgrade_surface, or afterwards with hardscape_surfaces for one hardscape or all of them, each is also a surface: create_report "volumes" compares it with the ground.
     4. create_report "hardscape" gives quantities, with curbs, joints and reinforcement; "formwork" gives the form boards, stakes and a cut list for the concrete ones (islands and both faces of curbs included), from a formwork template (save_formwork_template makes or changes one, and can price it and reuse forms from pour to pour). export_ifc writes pipes, hardscapes and curbs to an IFC file.
 
+    Changing what is there:
+    - Grades: get_breakline lists a breakline vertex by vertex (station, elevation, grade ahead) and reads it at any point along it; edit_breakline sets elevations and grades, raises the line, or adds a vertex at a station or a place on it. A hardscape or a surface built on the breakline follows, so adjust a slab's slope on its edge and grade breaks and check with get_hardscape.
+    - Moving: move_objects shifts points, breaklines, hardscapes, pipe networks, layers, point clouds and PDF sheets by [dx, dy, dz], or from one [x, y, z] to another (the difference in z is the rise). On the command line (run_command), MOVE and COPY take points as x,y,z the same way.
+    - Hiding: set_visibility switches objects off and on as the eyes in the Prospector do; hidden things are left out of render_plan and render_3d but stay in the drawing.
+
     Working from a point cloud (a laser scan or photogrammetry attached to the drawing):
-    1. get_point_cloud says what it holds: extents, elevations, point spacing, classes, crops. If its points have no classes (all 0 or 1), auto_classify_point_cloud finds the ground, vegetation and buildings. crop_point_cloud cuts it down to the area of interest, and set_point_cloud_display can show ground only; every tool reads only what the cloud shows.
+    1. get_point_cloud says what it holds: extents, elevations, point spacing, classes, crops. If its points have no classes (all 0 or 1), auto_classify_point_cloud finds the ground, vegetation and buildings. crop_point_cloud cuts it down to the area of interest (a crop is the drawing's and crops every cloud in it; set_point_cloud_crop switches one off, inverts, resizes or removes it), and set_point_cloud_display can show ground only; every tool reads only what the cloud shows.
     2. Look before drawing: render_point_cloud is the scan from above (relief or elevation with shade shows curbs, walls and banks as lines of light and dark; color or intensity shows paint and pavement). Start with the whole cloud, then give extents to look closer: the reply says what a pixel measures and how to turn a pixel into coordinates. point_cloud_section cuts across a feature and shows its shape (a curb's face, a ditch) with elevations at stations.
     3. Make the linework: trace a feature as [x, y] vertices from the picture and drape_to_point_cloud turns it into a breakline with the scan's elevations (rule lowest for a flow line or ground under grass, highest for the top of a curb or wall, median for clean pavement, ground on a classified cloud). extract_point_cloud_feature with kind edge and follow traces a sharp edge by itself from one place on it. sample_point_cloud reads single elevations.
     4. Check it: render_point_cloud draws breaklines in yellow over the scan; cut point_cloud_section across a line to see that it sits on the feature. Then create_surface from the breaklines (and points), or create_hardscape from a closed one.
@@ -79,7 +85,7 @@ public enum AgentToolbox {
 
     /// Every tool, working on `host`.
     public static func tools(host: AgentHost) -> [AgentTool] {
-        var list = drawingTools(host: host) + pipeTools(host: host) + siteworkTools(host: host) + reportTools(host: host) + pointCloudTools(host: host)
+        var list = drawingTools(host: host) + editTools(host: host) + pipeTools(host: host) + siteworkTools(host: host) + reportTools(host: host) + pointCloudTools(host: host)
         #if canImport(PDFKit)
         list += pdfTools(host: host)
         #endif
@@ -200,6 +206,8 @@ public enum AgentToolbox {
                         return .object(d)
                     })
                 }
+                // The drawing's point cloud crops: each crops every cloud.
+                if !p.drawingCrops.isEmpty { o["point_cloud_crops"] = .array(p.drawingCrops.map(cropSummary)) }
                 // Long work started for an agent: what is still going, and what finished after its caller stopped waiting.
                 for (k, v) in AgentJobs.shared.report() { o[k] = v }
                 // What the user has switched off with the eye in the Prospector: still in the drawing, not drawn (render_plan leaves it out).
@@ -461,15 +469,19 @@ public enum AgentToolbox {
                                                   "tilt": Schema.number("Degrees above the horizon, 5 to 89 (default 30)."),
                                                   "extents": Schema.numbers("[min x, min y, max x, max y] to frame."),
                                                   "elevations": Schema.numbers("[lowest, highest] elevation of what to frame within extents."),
+                                                  "projection": Schema.string("perspective (the default) or orthographic: no vanishing point, so parallel lines stay parallel and sizes can be compared across the picture."),
                                                   "width": Schema.integer("Picture width in pixels (default 1400, at most 2000).")]),
                       readOnly: true) { a in
                 var area: Bounds2D?
                 if let e = a["extents"]?.numbers, e.count >= 4 { area = Bounds2D(minX: min(e[0], e[2]), minY: min(e[1], e[3]), maxX: max(e[0], e[2]), maxY: max(e[1], e[3])) }
+                let projection = (a["projection"]?.string ?? "perspective").lowercased()
+                guard projection.hasPrefix("p") || projection.hasPrefix("o") else { throw AgentToolError("projection is perspective or orthographic.") }
+                let parallel = projection.hasPrefix("o") || projection.hasPrefix("par")
                 var heights: ClosedRange<Double>?
                 if let z = a["elevations"]?.numbers, z.count >= 2 { heights = min(z[0], z[1])...max(z[0], z[1]) }
                 let azimuth = a["from"]?.double ?? 135, tilt = max(5, min(89, a["tilt"]?.double ?? 30))
-                let png = try host.renderModel(azimuth: azimuth, tilt: tilt, bounds: area, elevations: heights, pixelWidth: max(400, min(2000, a["width"]?.int ?? 1400)))
-                return AgentToolResult(String(format: "3D model seen from azimuth %.0f°, %.0f° above the horizon", azimuth, tilt) + (area.map { String(format: ", framing x %.2f to %.2f, y %.2f to %.2f", $0.minX, $0.maxX, $0.minY, $0.maxY) } ?? "") + ".", images: [(png, "image/png")])
+                let png = try host.renderModel(azimuth: azimuth, tilt: tilt, bounds: area, elevations: heights, pixelWidth: max(400, min(2000, a["width"]?.int ?? 1400)), parallel: parallel)
+                return AgentToolResult(String(format: "3D model%@ seen from azimuth %.0f°, %.0f° above the horizon", parallel ? " (orthographic)" : "", azimuth, tilt) + (area.map { String(format: ", framing x %.2f to %.2f, y %.2f to %.2f", $0.minX, $0.maxX, $0.minY, $0.maxY) } ?? "") + ".", images: [(png, "image/png")])
             },
 
             AgentTool(name: "undo", title: "Undo",

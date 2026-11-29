@@ -231,7 +231,7 @@ struct PointCloudManagerSheet: View {
                 TableColumn("Unit") { c in Text((c.unit ?? p.linearUnit).rawValue) }
                 TableColumn("Layer") { c in Text(c.layer) }
                 TableColumn("Style") { c in Text(c.style.colorMode.rawValue) }
-                TableColumn("Crops") { c in Text("\(c.ownCrops.count)") }
+                TableColumn("Crops") { c in Text("\(c.crops.count)") }
             }
             .frame(minHeight: 180)
             if let c = current {
@@ -420,13 +420,17 @@ struct PointCloudEditor: View {
                     Button("Remove All") { commands.clearPointCloudClassRegions(c.id) }.disabled(c.classRegions.isEmpty)
                 }
             }
-            Section("Crops (\(c.ownCrops.count))") {
+            let listed = document.project.cropBoundaries + c.ownCrops
+            Section("Crops (\(listed.count))") {
                 let boxes = document.project.cropBoxes
                 if !boxes.isEmpty {
                     Text("\(boxes.count) crop box\(boxes.count == 1 ? "" : "es") in the drawing crop\(boxes.count == 1 ? "s" : "") this cloud with every other. Click a box's outline to select it: its numbers are its own Properties.").font(.caption).foregroundStyle(.secondary)
                 }
-                if c.ownCrops.isEmpty { Text("No crops — Crop Box puts a box with grips round the cloud; POINTCLOUDCROP adds a rectangular, polygonal or circular boundary.").font(.caption).foregroundStyle(.secondary) }
-                ForEach(c.ownCrops) { crop in
+                if !document.project.cropBoundaries.isEmpty, document.project.pointClouds.count > 1 {
+                    Text("Boundaries crop every cloud in the drawing; a selected piece is this cloud's own.").font(.caption).foregroundStyle(.secondary)
+                }
+                if listed.isEmpty { Text("No crops — Crop Box puts a box with grips round the cloud; POINTCLOUDCROP adds a rectangular, polygonal or circular boundary.").font(.caption).foregroundStyle(.secondary) }
+                ForEach(listed) { crop in
                     HStack {
                         Toggle(crop.name + (crop.box != nil ? "" : crop.volume.map { " (selected piece, \($0.pieces.count) shape\($0.pieces.count == 1 ? "" : "s"))" } ?? " (\(crop.vertices.count) vertices)"), isOn: Binding(get: { crop.isEnabled }, set: { v in var n = crop; n.isEnabled = v; commands.updatePointCloudCrop(c.id, n) }))
                         Toggle("Invert", isOn: Binding(get: { crop.inverted }, set: { v in var n = crop; n.inverted = v; commands.updatePointCloudCrop(c.id, n) }))
@@ -442,7 +446,7 @@ struct PointCloudEditor: View {
                 HStack {
                     Button("Crop Box") { document.viewState.selectedRefs = [.pointCloud(c.id)]; commands.run("POINTCLOUDCROPBOX") }
                     Button("Crop…") { commands.run("POINTCLOUDCROP") }
-                    Button("Remove All") { commands.clearPointCloudCrops(c.id) }.disabled(c.ownCrops.isEmpty)
+                    Button("Remove All") { commands.clearPointCloudCrops(c.id) }.disabled(listed.isEmpty)
                     Button("Create Surface…") { commands.present(.createSurfaceFromPointCloud(c.id)) }
                 }
             }
