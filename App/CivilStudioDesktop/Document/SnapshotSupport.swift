@@ -288,6 +288,17 @@ enum SnapshotSupport {
                         }
                         continue
                     }
+                    if line.hasPrefix("@listopen ") || line.hasPrefix("@listclose ") || line.hasPrefix("@listselectgroup ") {
+                        // "@listopen Trees" / "@listclose Trees": a point group's folder in the Prospector opened or
+                        // shut, and how many points it lists. "@listselectgroup Trees": Select its Points from its menu.
+                        let name = line.drop { $0 != " " }.trimmingCharacters(in: .whitespaces)
+                        guard let g = document.project.pointGroups.first(where: { $0.name == name }) else { document.engine.log("script: no point group \(name)"); continue }
+                        if line.hasPrefix("@listselectgroup") { document.commands.selectPoints(of: g); continue }
+                        if line.hasPrefix("@listopen") { document.viewState.openPointGroups.insert(g.id) } else { document.viewState.openPointGroups.remove(g.id) }
+                        let pts = document.pointMembers(in: g)
+                        document.engine.log("script: \(line.hasPrefix("@listopen") ? "listopen" : "listclose") \(g.name): \(pts.count) point(s): \(pts.prefix(12).map { String($0.number) }.joined(separator: " "))\(pts.count > 12 ? " …" : "")")
+                        continue
+                    }
                     if line.hasPrefix("@listselect") || line == "@listdelete" {
                         // "@listselect 1,3,group:Trees": the Prospector's rows selected together, as shift and ⌘ clicks
                         // leave them (survey points by number, point groups and surfaces by name), and what the
@@ -348,7 +359,7 @@ enum SnapshotSupport {
                         if parts.count >= 2, let plan {
                             plan.scriptedClick(at: Point2D(x: parts[0], y: parts[1]), count: parts.count > 2 ? Int(parts[2]) : 1, shift: shiftClick, command: commandClick)
                             let sel = document.viewState.selection.map { "\($0)" } ?? "nothing"
-                            document.engine.log("script: clickplan \(parts[0]),\(parts[1]) selected \(sel.prefix(40)), \(document.viewState.selectedRefs.count) ref(s)\(document.viewState.selectedRefs.isEmpty ? "" : " (" + document.viewState.selectedRefs.map { CommandSupport.shortLabel($0, document) }.joined(separator: ", ") + ")"), pending \(document.engine.pendingSelection.count), sheet \(document.commands.dialogs.front.map { "\($0)".prefix(24) } ?? "none"); \(plan.pickChoiceSummary)")
+                            document.engine.log("script: clickplan \(parts[0]),\(parts[1]) selected \(sel.prefix(40)), \(document.viewState.selectedRefs.count) ref(s)\(document.viewState.selectedRefs.isEmpty ? "" : " (" + document.viewState.selectedRefs.map { CommandSupport.shortLabel($0, document) }.joined(separator: ", ") + ")"), pending \(document.engine.pendingSelection.count), sheet \(document.commands.dialogs.front.map { "\($0)".prefix(24) } ?? "none"); \(plan.pickChoiceSummary)\(plan.gatheredSummary.hasPrefix("0") ? "" : "; " + plan.gatheredSummary)")
                         } else { document.engine.log("script: @clickplan needs x,y and the plan view") }
                         continue
                     }
@@ -599,8 +610,26 @@ enum SnapshotSupport {
                         }
                         if let p {
                             let r = c.click(at: p, shift: shift)
-                            document.engine.log(String(format: "script: click3d %@ at %.0f,%.0f of %.0f×%.0f → %@", spec, p.x, p.y, c.bounds.width, c.bounds.height, r.isEmpty ? "(none)" : r.components(separatedBy: "\n")[0]))
+                            document.engine.log(String(format: "script: click3d %@ at %.0f,%.0f of %.0f×%.0f → %@", spec, p.x, p.y, c.bounds.width, c.bounds.height, r.isEmpty ? "(none)" : r.components(separatedBy: "\n")[0]) + "; " + c.pickListSummary)
                         }
+                        continue
+                    }
+                    if line.hasPrefix("@choose3d ") || line.hasPrefix("@presskey3d ") {
+                        // "@choose3d n[,hover]": row n (from 1) of the 3D view's list of objects under the last click,
+                        // taken or only pointed at. "@presskey3d tab|escape": that key in the 3D view.
+                        func view(in v: NSView?) -> ModelSCNView? {
+                            guard let v else { return nil }
+                            if let c = v as? ModelSCNView { return c }
+                            for s in v.subviews { if let c = view(in: s) { return c } }
+                            return nil
+                        }
+                        guard let c = NSApp.windows.filter({ $0.isVisible && $0.sheetParent == nil }).compactMap({ view(in: $0.contentView) }).first else { document.engine.log("script: \(line) needs the 3D view"); continue }
+                        let words = line.drop { $0 != " " }.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+                        if line.hasPrefix("@choose3d "), let n = words.first.flatMap({ Int($0) }) { c.scriptedChoose(n - 1, hoverOnly: words.contains("hover")) }
+                        else if words.first == "tab" { c.scriptedKey(48) } else if words.first == "escape" { c.scriptedKey(53) }
+                        let vs = document.viewState
+                        let sel = vs.selectedRefs.isEmpty ? (vs.selection.map { c.describe($0, in: document) } ?? "nothing") : vs.selectedRefs.map { CommandSupport.shortLabel($0, document) }.joined(separator: ", ")
+                        document.engine.log("script: \(line.dropFirst()) → selected: \(sel); pending \(document.engine.pendingSelection.count); lit \(c.pickListLit.map { EntityRef($0).map { CommandSupport.shortLabel($0, document) } ?? c.describe($0, in: document) } ?? "nothing"); \(c.pickListSummary)")
                         continue
                     }
                     if line.hasPrefix("@surface") {
@@ -625,6 +654,19 @@ enum SnapshotSupport {
                             let map = MapSource(rawValue: ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_MAP"] ?? "") ?? .esriImagery
                             document.commands.setLocation(GeoLocation(projection: .local(anchorX: c.x, anchorY: c.y, latitude: v[0], longitude: v[1], rotation: v.count > 2 ? v[2] : 0)), map: map, opacity: 0.85)
                         }
+                        continue
+                    }
+                    if line.hasPrefix("@dragplan ") {
+                        // "@dragplan x1,y1 x2,y2[ shift]": the mouse pressed at the first point of the drawing, dragged
+                        // and let go at the second (a grip dragged, or the gathered grips stretched together).
+                        let parts = line.dropFirst(10).split(separator: " ").map(String.init)
+                        func canvas(in v: NSView?) -> PlanNSView? { guard let v else { return nil }; if let c = v as? PlanNSView { return c }; for s in v.subviews { if let c = canvas(in: s) { return c } }; return nil }
+                        if parts.count >= 2, let a = Optional(parts[0].split(separator: ",").compactMap { Double($0) }), a.count == 2,
+                           let b = Optional(parts[1].split(separator: ",").compactMap { Double($0) }), b.count == 2,
+                           let c = NSApp.windows.filter({ $0.isVisible && $0.sheetParent == nil }).compactMap({ canvas(in: $0.contentView) }).first {
+                            c.scriptedDrag(from: Point2D(x: a[0], y: a[1]), to: Point2D(x: b[0], y: b[1]), shift: parts.contains("shift"))
+                            document.engine.log("script: dragplan \(parts[0]) → \(parts[1]); \(c.gatheredSummary)")
+                        } else { document.engine.log("script: @dragplan needs x1,y1 x2,y2 and the plan view") }
                         continue
                     }
                     if line.hasPrefix("@grip ") {

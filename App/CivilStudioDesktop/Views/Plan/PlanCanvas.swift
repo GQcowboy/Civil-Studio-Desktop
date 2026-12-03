@@ -129,6 +129,10 @@ final class PlanNSView: NSView {
     private var regionDrag = false
     private var regionPoints: [Point2D] = []
     private var hotGrip: Grip?
+    /// Grips gathered with shift-clicks, to be stretched together by dragging one of them (AutoCAD's hot grips).
+    private var gatheredGrips: [Grip] = []
+    /// The drag under way moves every gathered grip, not only the one under the pointer.
+    private var stretchingGathered = false
     /// The grip of the crop box being dragged.
     private var cropGrip: CropBox.Handle?
     /// The multifunctional mode of the hot grip (defaults to the grip's own kind).
@@ -1167,7 +1171,28 @@ final class PlanNSView: NSView {
             }
         }
         // Live grip stretch preview.
-        if let g = hotGrip, let cur = gripCurrent {
+        if stretchingGathered, let g = hotGrip, let cur = gripCurrent {
+            // Every gathered grip goes the way the dragged one does.
+            let d = cur - g.point
+            let edits = stretchEdits(liveGathered(doc), all: grips(doc))
+            ctx.setStrokeColor(ghost.cgColor); ctx.setLineWidth(1)
+            var seen: [EntityRef] = []
+            for e in edits where !seen.contains(e.ref) {
+                seen.append(e.ref)
+                let mine = edits.filter { $0.ref == e.ref }
+                var shape = CommandSupport.ghost(e.ref, doc)
+                for m in mine { shape = shape.flatMap { PlanNSView.applyGrip(m, to: m.point + d, entity: $0) } }
+                if let shape { addEntityPath(ctx, shape); ctx.strokePath() }
+                else {
+                    ctx.setLineDash(phase: 0, lengths: [4, 3])
+                    for m in mine { ctx.move(to: toView(m.point)); ctx.addLine(to: toView(m.point + d)) }
+                    ctx.strokePath(); ctx.setLineDash(phase: 0, lengths: [])
+                }
+            }
+            let v = toView(cur)
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: theme.foreground]
+            NSAttributedString(string: String(format: "Stretch %d grips  Δ %.3f, %.3f", liveGathered(doc).count, d.dx, d.dy), attributes: attrs).draw(at: CGPoint(x: v.x + 14, y: v.y + 14))
+        } else if let g = hotGrip, let cur = gripCurrent {
             var mode = g; mode.kind = hotKind
             ctx.setStrokeColor(ghost.cgColor); ctx.setLineWidth(1)
             if let e = CommandSupport.ghost(g.ref, doc), let moved = PlanNSView.applyGrip(mode, to: cur, entity: e) {
@@ -1306,9 +1331,12 @@ final class PlanNSView: NSView {
 
     private func drawGrips(_ ctx: CGContext, _ doc: ProjectDocument) {
         guard engine?.isActive != true else { return }
-        for g in grips(doc) {
+        let all = grips(doc)
+        // Gathered grips that are no longer grips where they were (the object moved, or is not selected) are let go.
+        if !gatheredGrips.isEmpty { gatheredGrips.removeAll { !all.contains($0) } }
+        for g in all {
             let v = toView(g.point)
-            let hot = hotGrip == g
+            let hot = hotGrip == g || gatheredGrips.contains(g)
             ctx.setFillColor((hot ? NSColor.systemRed : NSColor.systemBlue).cgColor)
             ctx.setStrokeColor(NSColor.black.cgColor); ctx.setLineWidth(0.8)
             let rect = CGRect(x: v.x - 4, y: v.y - 4, width: 8, height: 8)
@@ -1384,12 +1412,99 @@ final class PlanNSView: NSView {
         return out
     }
 
+    // MARK: Gathered grips (shift-click several, drag one)
+
+    /// A grip that reshapes its object, which is what is gathered: an end, a vertex, a segment, a radius.
+    /// A grip that moves the whole object is not (a survey point is one: shift on it is for the selection).
+    private static func stretches(_ k: Grip.Kind) -> Bool {
+        switch k {
+        case .vertex, .arcEnd, .arcMid, .segmentMid, .radius: return true
+        default: return false
+        }
+    }
+
+    /// The gathered grips that are still grips of the selection where they were.
+    private func liveGathered(_ doc: ProjectDocument) -> [Grip] {
+        guard !gatheredGrips.isEmpty else { return [] }
+        let all = grips(doc)
+        return gatheredGrips.filter { all.contains($0) }
+    }
+
+    /// Shift on a grip: every reshaping grip at that place (the ends of two lines that meet are two grips)
+    /// goes in the gathered set, or out of it when it is in it.
+    private func toggleGathered(at v: CGPoint, _ doc: ProjectDocument) -> Bool {
+        let here = grips(doc).filter { PlanNSView.stretches($0.kind) && hypot(toView($0.point).x - v.x, toView($0.point).y - v.y) <= 6 }
+        guard !here.isEmpty else { return false }
+        gatheredGrips = liveGathered(doc)
+        if here.allSatisfy({ gatheredGrips.contains($0) }) { gatheredGrips.removeAll { here.contains($0) } }
+        else { for g in here where !gatheredGrips.contains(g) { gatheredGrips.append(g) } }
+        let n = gatheredGrips.count
+        engine?.log(n == 0 ? "<No grips gathered>" : "<\(n) grip\(n == 1 ? "" : "s") gathered: drag one of them to stretch \(n == 1 ? "it" : "them together"); shift-click takes one out, Esc lets them go>")
+        return true
+    }
+
+    /// The gathered grips as edits that do not overlap: each vertex once (a segment grip is its two ends),
+    /// and an object with a grip that moves it whole only moved.
+    private func stretchEdits(_ gathered: [Grip], all: [Grip]) -> [Grip] {
+        var out: [Grip] = []
+        var done: [EntityRef] = []
+        for g in gathered where !done.contains(g.ref) {
+            done.append(g.ref)
+            let mine = gathered.filter { $0.ref == g.ref }
+            if let whole = mine.first(where: { $0.kind == .move }) { out.append(whole); continue }
+            let corners = all.filter { if $0.ref == g.ref, case .vertex = $0.kind { return true } else { return false } }
+            var indices: [Int] = []
+            for m in mine {
+                switch m.kind {
+                case .vertex(let i): if !indices.contains(i) { indices.append(i) }
+                case .segmentMid(let i) where !corners.isEmpty:
+                    for k in [i, (i + 1) % corners.count] where !indices.contains(k) { indices.append(k) }
+                default: out.append(m)
+                }
+            }
+            out += indices.compactMap { i in corners.first { $0.kind == .vertex(i) } }
+        }
+        return out
+    }
+
+    /// Moves every gathered grip by the same amount, as one undo step. The grip that was dragged takes the
+    /// height of what it was dropped on, as a single grip does.
+    private func commitGrips(_ gathered: [Grip], by d: Vector2D, base: Grip, elevation: Double?) {
+        guard let doc = document else { return }
+        let edits = stretchEdits(gathered, all: grips(doc))
+        guard !edits.isEmpty else { return }
+        var took: Double?
+        doc.mutate(edits.count == 1 ? "Grip Edit" : "Stretch \(gathered.count) Grips") { proj in
+            for e in edits {
+                let z = e.ref == base.ref && e.kind == base.kind ? elevation : nil
+                if let t = PlanNSView.applyGripEdit(e, to: e.point + d, elevation: z, in: &proj) { took = t }
+            }
+        }
+        let objects = Set(edits.map(\.ref)).count
+        engine?.log(String(format: "%d grip%@ of %d object%@ stretched by %.3f, %.3f.", gathered.count, gathered.count == 1 ? "" : "s", objects, objects == 1 ? "" : "s", d.dx, d.dy))
+        if let z = took { doc.viewState.log(String(format: "Elevation %.4f from the snap.", z)) }
+    }
+
+    /// For scripts: the gathered grips, as "n gathered (x,y x,y …)".
+    var gatheredSummary: String {
+        guard let doc = document else { return "" }
+        let live = liveGathered(doc)
+        return "\(live.count) grip(s) gathered" + (live.isEmpty ? "" : " (" + live.map { String(format: "%.2f,%.2f", $0.point.x, $0.point.y) }.joined(separator: " ") + ")")
+    }
+
     /// `elevation` is the height of what the grip was snapped onto, when that has one: a COGO point, a
     /// superline vertex and an entity moved whole take it, as MOVE does between two such points.
     private func commitGrip(_ g: Grip, to p: Point2D, elevation: Double? = nil) {
         guard let doc = document else { return }
         var took: Double?
-        doc.mutate("Grip Edit") { proj in
+        doc.mutate("Grip Edit") { proj in took = PlanNSView.applyGripEdit(g, to: p, elevation: elevation, in: &proj) }
+        if let z = took { doc.viewState.log(String(format: "Elevation %.4f from the snap.", z)) }
+    }
+
+    /// One grip's edit, in the drawing. Returns the elevation the object took from the snap, when it took one.
+    private static func applyGripEdit(_ g: Grip, to p: Point2D, elevation: Double?, in proj: inout Project) -> Double? {
+        var took: Double?
+        do {
             switch g.ref {
             case .drawing(let id):
                 if let i = proj.entityIndex(id), let e = PlanNSView.applyGrip(g, to: p, entity: proj.entities[i]) {
@@ -1404,7 +1519,7 @@ final class PlanNSView: NSView {
             case .parcel(let sid, let pid):
                 if case .vertex(let k) = g.kind, let si = proj.sites.firstIndex(where: { $0.id == sid }), let pi = proj.sites[si].parcels.firstIndex(where: { $0.id == pid }), k < proj.sites[si].parcels[pi].vertices.count { proj.sites[si].parcels[pi].vertices[k] = p }
             case .featureLine(let sid, let lid):
-                guard let si = proj.sites.firstIndex(where: { $0.id == sid }), let li = proj.sites[si].featureLines.firstIndex(where: { $0.id == lid }) else { return }
+                guard let si = proj.sites.firstIndex(where: { $0.id == sid }), let li = proj.sites[si].featureLines.firstIndex(where: { $0.id == lid }) else { return took }
                 var pts = proj.sites[si].featureLines[li].points
                 PlanNSView.applyVertexGrip(g, to: p, points: &pts)
                 if case .vertex(let k) = g.kind, k < pts.count, let z = elevation, pts[k].z != z { pts[k].z = z; took = z }
@@ -1414,22 +1529,22 @@ final class PlanNSView: NSView {
             case .structure(let nid, let sid):
                 if let ni = proj.pipeNetworks.firstIndex(where: { $0.id == nid }) { proj.pipeNetworks[ni].moveStructure(sid, to: p) }
             case .pipeRun(let nid, let rid):
-                guard let ni = proj.pipeNetworks.firstIndex(where: { $0.id == nid }), let ri = proj.pipeNetworks[ni].runs.firstIndex(where: { $0.id == rid }) else { return }
-                if case .vertex(let k) = g.kind { proj.pipeNetworks[ni].moveVertex(run: rid, index: k, to: p); return }
+                guard let ni = proj.pipeNetworks.firstIndex(where: { $0.id == nid }), let ri = proj.pipeNetworks[ni].runs.firstIndex(where: { $0.id == rid }) else { return took }
+                if case .vertex(let k) = g.kind { proj.pipeNetworks[ni].moveVertex(run: rid, index: k, to: p); return took }
                 var pts = proj.pipeNetworks[ni].runs[ri].points
                 PlanNSView.applyVertexGrip(g, to: p, points: &pts)
                 proj.pipeNetworks[ni].runs[ri].points = pts
             case .xref(let id):
                 proj.transformXrefs([id], by: .translation(p - g.point))
             case .pdf(let id):
-                guard let i = proj.pdfUnderlayIndex(id) else { return }
+                guard let i = proj.pdfUnderlayIndex(id) else { return took }
                 if case .vertex(let k) = g.kind, k < proj.pdfUnderlays[i].worldPoints.count { proj.pdfUnderlays[i].worldPoints[k] = p }
                 else { proj.pdfUnderlays[i] = proj.pdfUnderlays[i].applying(.translation(p - g.point)) }
             case .pointCloud(let id):
                 proj.transformPointClouds([id], by: .translation(p - g.point))
             }
         }
-        if let z = took { doc.viewState.log(String(format: "Elevation %.4f from the snap.", z)) }
+        return took
     }
 
     /// Vertex-list edits shared by superlines and pipe runs (elevations interpolate).
@@ -2318,9 +2433,6 @@ final class PlanNSView: NSView {
         get { offeredChoices.flatMap { $0.generation == document?.projectGeneration ? $0 : nil } }
         set { offeredChoices = newValue }
     }
-    private static let pickRowHeight: CGFloat = 21, pickHeaderHeight: CGFloat = 19
-    private static let pickFont = NSFont.systemFont(ofSize: 11.5), pickHeaderFont = NSFont.systemFont(ofSize: 10)
-
     private func offerChoices(_ found: [EntityRef], taken: Int = 0, at v: CGPoint, world w: Point2D, mode: PickChoices.Mode, before: [EntityRef]) {
         guard let doc = document, engine?.selectionCycling == true, found.count > 1 else { pickChoices = nil; return }
         let shown = Array(found.prefix(max(8, taken + 1)))
@@ -2342,20 +2454,8 @@ final class PlanNSView: NSView {
         offerChoices(found, taken: taken, at: v, world: w, mode: shift ? .toggle : .replace, before: before)
     }
 
-    /// The list's box and its rows, in view coordinates: beside the pointer, to the right and below, or on
-    /// the other side where the view ends.
-    private func pickChoiceLayout(_ c: PickChoices) -> (box: CGRect, rows: [CGRect]) {
-        let widest = c.labels.map { NSAttributedString(string: $0, attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold)]).size().width }.max() ?? 0
-        let width = min(max(widest + 44, 206), 340)
-        let height = Self.pickHeaderHeight + CGFloat(c.refs.count) * Self.pickRowHeight + (c.more > 0 ? 16 : 0) + 6
-        var x = c.anchor.x + 18, top = c.anchor.y - 12
-        if x + width > bounds.maxX - 4 { x = c.anchor.x - 18 - width }
-        if top - height < bounds.minY + 4 { top = min(bounds.maxY - 4, c.anchor.y + 12 + height) }
-        x = max(bounds.minX + 4, x)
-        let box = CGRect(x: x, y: top - height, width: width, height: height)
-        let rows = c.refs.indices.map { i in CGRect(x: x + 3, y: top - Self.pickHeaderHeight - CGFloat(i + 1) * Self.pickRowHeight, width: width - 6, height: Self.pickRowHeight) }
-        return (box, rows)
-    }
+    private func pickBox(_ c: PickChoices) -> PickChoiceBox { PickChoiceBox(labels: c.labels, more: c.more, current: c.current, hover: c.hover, anchor: c.anchor) }
+    private func pickChoiceLayout(_ c: PickChoices) -> (box: CGRect, rows: [CGRect]) { pickBox(c).layout(in: bounds) }
 
     /// Has the click that offered the list take row `i` instead.
     private func takeChoice(_ i: Int, close: Bool) {
@@ -2392,40 +2492,13 @@ final class PlanNSView: NSView {
                 addEntityPath(ctx, g); ctx.strokePath()
             }
         }
-        let (box, rows) = pickChoiceLayout(c)
-        let path = CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil)
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 8, color: NSColor.black.withAlphaComponent(0.28).cgColor)
-        ctx.setFillColor(NSColor.windowBackgroundColor.withAlphaComponent(0.97).cgColor)
-        ctx.addPath(path); ctx.fillPath()
-        ctx.restoreGState()
-        ctx.setStrokeColor(NSColor.separatorColor.cgColor); ctx.setLineWidth(1); ctx.setLineDash(phase: 0, lengths: [])
-        ctx.addPath(path); ctx.strokePath()
-        let header = "\(c.refs.count + c.more) objects here  ·  Tab for the next"
-        NSAttributedString(string: header, attributes: [.font: Self.pickHeaderFont, .foregroundColor: NSColor.secondaryLabelColor]).draw(at: CGPoint(x: box.minX + 10, y: box.maxY - Self.pickHeaderHeight + 2))
-        for (i, r) in rows.enumerated() {
-            let hovered = c.hover == i
-            if hovered {
-                ctx.setFillColor(NSColor.controlAccentColor.cgColor)
-                ctx.addPath(CGPath(roundedRect: r, cornerWidth: 4, cornerHeight: 4, transform: nil)); ctx.fillPath()
-            }
-            let color: NSColor = hovered ? .white : .labelColor
-            if i == c.current { NSAttributedString(string: "✓", attributes: [.font: Self.pickFont, .foregroundColor: color]).draw(at: CGPoint(x: r.minX + 7, y: r.minY + 3)) }
-            let label = NSMutableAttributedString(string: c.labels[i], attributes: [.font: i == c.current ? NSFont.systemFont(ofSize: 11.5, weight: .semibold) : Self.pickFont, .foregroundColor: color])
-            let style = NSMutableParagraphStyle(); style.lineBreakMode = .byTruncatingTail
-            label.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: label.length))
-            label.draw(in: CGRect(x: r.minX + 24, y: r.minY + 2, width: r.width - 30, height: r.height - 3))
-        }
-        if c.more > 0 {
-            NSAttributedString(string: "and \(c.more) more: zoom in to pick among them", attributes: [.font: Self.pickHeaderFont, .foregroundColor: NSColor.secondaryLabelColor]).draw(at: CGPoint(x: box.minX + 10, y: box.minY + 5))
-        }
+        pickBox(c).draw(ctx, in: bounds)
     }
 
     /// For scripts: the list as it stands, row `i` taken as a click on it would, or only pointed at.
     var pickChoiceSummary: String {
         guard let c = pickChoices else { return "no list" }
-        let (box, _) = pickChoiceLayout(c)
-        return "list of \(c.refs.count + c.more) at \(Int(box.minX)),\(Int(box.minY)) \(Int(box.width))×\(Int(box.height)): " + c.labels.enumerated().map { ($0.offset == c.current ? "✓ " : "") + $0.element }.joined(separator: " | ")
+        return pickBox(c).summary(in: bounds)
     }
     func scriptedChoose(_ i: Int, hoverOnly: Bool) {
         guard pickChoices != nil else { return }
@@ -2515,7 +2588,15 @@ final class PlanNSView: NSView {
             }
             // Idle: the crop box's grips, object grips, object selection, window selection.
             if let h = cropHandle(at: v, doc) { cropGrip = h; return }
-            if let g = grip(at: v, doc) { hotGrip = g; hotKind = g.kind; gripCurrent = g.point; return }
+            if let g = grip(at: v, doc) {
+                // One of several gathered grips, pressed without shift: the drag stretches them all. Any
+                // other grip is on its own, and lets the gathered ones go.
+                let live = liveGathered(doc)
+                let mine = live.first { $0.point == g.point }
+                if !shift, let mine, live.count > 1 { hotGrip = mine; hotKind = mine.kind; gripCurrent = mine.point; stretchingGathered = true; return }
+                if !shift, !event.modifierFlags.contains(.command) { gatheredGrips = [] }
+                hotGrip = g; hotKind = g.kind; gripCurrent = g.point; return
+            }
             // The outline of a crop box that is not being edited: its grips come out.
             if !shift, let box = cropOutline(at: v, doc) { doc.commands.pickCropBox(box); needsDisplay = true; return }
             // The object the click means: a point or a structure before a line passing over it. Where there
@@ -2638,6 +2719,13 @@ final class PlanNSView: NSView {
                 if sub.items.isEmpty { sub.addItem(withTitle: "No point groups yet", action: nil, keyEquivalent: "") }
                 let item = NSMenuItem(title: n == 1 ? "Add to Point Group" : "Add \(n) Points to Point Group", action: nil, keyEquivalent: "")
                 menu.addItem(item); menu.setSubmenu(sub, for: item)
+                let holding = cmd.pointGroupsToRemoveFrom
+                if !holding.isEmpty {
+                    let out = NSMenu()
+                    for g in holding { let it = out.addItem(withTitle: g.name, action: #selector(menuRemoveFromPointGroup(_:)), keyEquivalent: ""); it.representedObject = g.id.uuidString; it.target = self }
+                    let outItem = NSMenuItem(title: n == 1 ? "Remove from Point Group" : "Remove \(n) Points from Point Group", action: nil, keyEquivalent: "")
+                    menu.addItem(outItem); menu.setSubmenu(out, for: outItem)
+                }
                 menu.addItem(.separator())
             }
             menu.addItem(withTitle: "Deselect All", action: #selector(menuDeselect), keyEquivalent: "")
@@ -2689,11 +2777,16 @@ final class PlanNSView: NSView {
         guard let cmd = commands, let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
         cmd.addSelectedPoints(toGroup: id)
     }
+    @objc private func menuRemoveFromPointGroup(_ sender: NSMenuItem) {
+        guard let cmd = commands, let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
+        cmd.removeSelectedPoints(fromGroup: id)
+    }
     /// For scripts: the titles of the right-click menu's entries about point groups, as they would read now.
     var pointGroupMenuSummary: String {
         guard let cmd = commands else { return "" }
         let n = cmd.selectedPointNumbers.count
         return n == 0 ? "no point group entries" : "Create Point Group from \(n == 1 ? "this Point" : "\(n) Points")… | Add \(n == 1 ? "" : "\(n) Points ")to Point Group ▸ " + cmd.pointGroupsToAddTo.map(\.name).joined(separator: ", ")
+            + (cmd.pointGroupsToRemoveFrom.isEmpty ? "" : " | Remove \(n == 1 ? "" : "\(n) Points ")from Point Group ▸ " + cmd.pointGroupsToRemoveFrom.map(\.name).joined(separator: ", "))
     }
     @objc private func menuAddToSurface(_ sender: NSMenuItem) {
         guard let cmd = commands, let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
@@ -2748,10 +2841,21 @@ final class PlanNSView: NSView {
         if panStart != nil { panStart = nil; return }
         if cropGrip != nil { cropGrip = nil; if let box = doc.viewState.cropBoxDraft { doc.commands.commitCropBox(box) }; needsDisplay = true; return }
         if gripSticky { return }
+        if let g = hotGrip, stretchingGathered {
+            hotGrip = nil; stretchingGathered = false
+            // Let go where it was pressed, the gathered grips stay gathered.
+            if let cur = gripCurrent, cur.distance(to: g.point) > 1e-9 {
+                let live = liveGathered(doc)
+                gatheredGrips = []
+                commitGrips(live, by: cur - g.point, base: g, elevation: eng.snapFlat ? nil : currentSnap?.elevation)
+            }
+            gripCurrent = nil; currentSnap = nil; needsDisplay = true
+            return
+        }
         if let g = hotGrip {
             hotGrip = nil
             var mode = g; mode.kind = hotKind
-            if let cur = gripCurrent, cur.distance(to: g.point) > 1e-9 || mode.isImmediate { commitGrip(mode, to: cur, elevation: eng.snapFlat ? nil : currentSnap?.elevation) }
+            if let cur = gripCurrent, cur.distance(to: g.point) > 1e-9 || mode.isImmediate { gatheredGrips = []; commitGrip(mode, to: cur, elevation: eng.snapFlat ? nil : currentSnap?.elevation) }
             else {
                 // A grip clicked and let go where it was moves nothing: the click is for the object it would
                 // have taken had the grip not been there, when that one is not selected yet (the survey point
@@ -2759,7 +2863,12 @@ final class PlanNSView: NSView {
                 let v = convert(event.locationInWindow, from: nil), w = toWorld(v)
                 let found = CommandSupport.hits(at: w, tolerance: pickTolerance, doc)
                 let toggles = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
+                // Shift on a grip gathers it for a stretch of several, unless a survey point or a structure is
+                // what the click means (they come first, as in picking: shift puts one in the selection or
+                // takes it out).
+                let spot: Bool = { if case .cogoPoint = found.first { return true }; if case .structure = found.first { return true }; return false }()
                 if event.clickCount != 1 {
+                } else if event.modifierFlags.contains(.shift), !spot, toggleGathered(at: v, doc) {
                 } else if toggles {
                     // Shift or ⌘ on a selected object's grip (a survey point is all grip): out of the selection
                     // it goes, or in comes the unselected object lying there.
@@ -2887,7 +2996,7 @@ final class PlanNSView: NSView {
     private var controlWasDown = false
     override func flagsChanged(with event: NSEvent) {
         let down = event.modifierFlags.contains(.control)
-        if down, !controlWasDown, let g = hotGrip, let doc = document {
+        if down, !controlWasDown, !stretchingGathered, let g = hotGrip, let doc = document {
             let opts = gripOptions(g, doc)
             if opts.count > 1, let i = opts.firstIndex(of: hotKind) {
                 hotKind = opts[(i + 1) % opts.count]
@@ -2936,7 +3045,8 @@ final class PlanNSView: NSView {
             eng.enter()
         case 53:  // Escape
             if cropGrip != nil { cropGrip = nil; doc.viewState.cropBoxDraft = nil }   // the drag is dropped: the box is as it was
-            else if hotGrip != nil { hotGrip = nil; gripSticky = false; gripCurrent = nil; currentSnap = nil }
+            else if hotGrip != nil { hotGrip = nil; gripSticky = false; stretchingGathered = false; gripCurrent = nil; currentSnap = nil }
+            else if !eng.isActive, eng.inputText.isEmpty, !liveGathered(doc).isEmpty { gatheredGrips = []; eng.log("<No grips gathered>") }   // the grips go first, the selection stays
             else if eng.isActive || !eng.inputText.isEmpty { eng.cancel() } else { doc.commands.endCropBox(); doc.viewState.selectedRefs = []; doc.viewState.selection = nil; doc.viewState.cloudSelection = PointCloudVolume(); doc.viewState.tool = .select; if !doc.viewState.measure3D.isEmpty { doc.viewState.measure3D = [] } }
         case 51:  // Backspace
             if !eng.inputText.isEmpty { eng.inputText.removeLast() }
@@ -3127,6 +3237,23 @@ final class PlanNSView: NSView {
             s.draw(at: CGPoint(x: rect.minX + 6, y: rect.minY + 2.5))
         }
         ctx.restoreGState()
+    }
+
+    /// For scripts: a press at one point of the drawing, a drag and a release at another, through the mouse handlers.
+    func scriptedDrag(from a: Point2D, to b: Point2D, shift: Bool = false) {
+        guard let window else { return }
+        func send(_ type: NSEvent.EventType, _ w: Point2D) {
+            guard let e = NSEvent.mouseEvent(with: type, location: convert(toView(w), to: nil), modifierFlags: shift ? [.shift] : [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
+            switch type {
+            case .leftMouseDown: mouseDown(with: e)
+            case .leftMouseDragged: trackDrag(e)
+            default: mouseUp(with: e)
+            }
+        }
+        send(.leftMouseDown, a)
+        send(.leftMouseDragged, a.interpolated(to: b, t: 0.5))
+        send(.leftMouseDragged, b)
+        send(.leftMouseUp, b)
     }
 
     func scriptedClick(at w: Point2D, count: Int = 1, shift: Bool = false, command: Bool = false) {

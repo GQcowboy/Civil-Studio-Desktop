@@ -96,6 +96,8 @@ final class ModelSCNView: SCNView {
     /// A point cloud region being drawn for a region prompt (window drag or polygon corners), and the snap
     /// marker, rubber band, measurements and orbit pivot, all drawn by the overlay.
     let regionOverlay = ModelOverlayView()
+    /// The objects that lay under the last click, when there was more than one (ModelView3D+PickList).
+    var offeredPickList: PickList3D?
     private var regionPoints: [CGPoint] = []
     private var regionDragStart: CGPoint?
     private var cloudSelectionHash = 0
@@ -377,6 +379,8 @@ final class ModelSCNView: SCNView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let p = convert(event.locationInWindow, from: nil)
+        // A click on a row of the list takes that object; anywhere else puts the list away and is a click like any other.
+        if pickListClick(at: p) { downPoint = nil; return }
         if let pr = document?.engine.currentPrompt, case .region(let polygon) = pr.kind {
             if polygon {
                 if event.clickCount == 2 { finishRegionPolygon(shift: event.modifierFlags.contains(.shift)) }
@@ -461,6 +465,7 @@ final class ModelSCNView: SCNView {
         let p = convert(event.locationInWindow, from: nil)
         // Right-clicking an unselected object selects it first, like AutoCAD.
         if doc.viewState.selectedRefs.isEmpty, doc.viewState.selection == nil { _ = click(at: p, shift: false) }
+        closePickList()   // the menu is about what is selected now
         let menu = NSMenu()
         func add(_ title: String, _ command: String, to m: NSMenu = menu) {
             let it = m.addItem(withTitle: title, action: #selector(menuRun(_:)), keyEquivalent: ""); it.representedObject = command; it.target = self
@@ -530,6 +535,7 @@ final class ModelSCNView: SCNView {
                 eng.inputText = "X"; eng.submit(); return
             }
         }
+        if pickListKey(event) { return }
         switch event.keyCode {
         case 36, 76: eng.enter()
         case 53:
@@ -563,7 +569,11 @@ final class ModelSCNView: SCNView {
         let t = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(t); moveTracking = t
     }
-    override func mouseMoved(with event: NSEvent) { hover(at: convert(event.locationInWindow, from: nil)) }
+    override func mouseMoved(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        pickListHover(at: p)
+        hover(at: p)
+    }
     override func mouseExited(with event: NSEvent) { clearHover() }
 
     // MARK: Coordinate mapping (drawing E,N,Z → SceneKit x, y(up), z)
@@ -767,9 +777,33 @@ final class ModelSCNView: SCNView {
     /// the eye itself, not from the near clip plane, and lines are projected here rather than by SceneKit,
     /// so nothing is missed for being close.
     func pickDetail(at p: CGPoint, beyond: Double = 0) -> PickHit? {
+        let c = pickCandidates(at: p, beyond: beyond)
+        let best = c.fine.min { $0.off < $1.off }
+        // A solid exactly under the cursor wins unless a line or point is right there too.
+        if let s = c.solids.first, best == nil || best!.off > 1.5 { return s }
+        if let l = best { return l.hit }
+        return c.surfaces.first ?? c.clouds.first
+    }
+
+    /// Everything under a view point, the one a click means first: as `pickDetail` orders them, except
+    /// that a survey point within reach of the click comes before a line passing nearer (in the plan a
+    /// click does the same), and each object is there once.
+    func pickAll(at p: CGPoint) -> [PickHit] {
+        let c = pickCandidates(at: p, beyond: 0)
+        let ranked = PickRanking.ranked(c.fine.map { PickRanking.Candidate($0.hit, distance: $0.off, kind: $0.hit.kind == .point ? .spot : .line) }, tolerance: Double(Self.pickTolerance) + 1e-9)
+        let solidFirst = !c.solids.isEmpty && (c.fine.map(\.off).min() ?? .infinity) > 1.5
+        var out: [PickHit] = []
+        for h in (solidFirst ? c.solids + ranked : ranked + c.solids) + c.surfaces + c.clouds where !out.contains(where: { $0.target == h.target }) { out.append(h) }
+        return out
+    }
+
+    /// What lies under a view point, by kind: solids, surfaces and clouds in the order the ray meets them,
+    /// and lines and points within the aperture with how far off the click each is (each object once, at
+    /// its nearest). `beyond` leaves out whatever is nearer the eye than that.
+    private func pickCandidates(at p: CGPoint, beyond: Double) -> (solids: [PickHit], surfaces: [PickHit], clouds: [PickHit], fine: [(hit: PickHit, off: Double)]) {
         let hidden = document?.hiddenRefs ?? []
         func isHidden(_ s: Selection) -> Bool { EntityRef(s).map { hidden.contains($0) } ?? false }
-        var solid: PickHit?, surface: PickHit?, cloud: PickHit?
+        var solids: [PickHit] = [], surfaces: [PickHit] = [], clouds: [PickHit] = []
         let eye = cam.eye
         for h in rayHits(ray(at: p)) {
             guard let item = pickItem(for: h.node), !isHidden(item.target) else { continue }
@@ -777,9 +811,9 @@ final class ModelSCNView: SCNView {
             guard dist > beyond else { continue }
             let hit = PickHit(target: item.target, point: w, kind: item.kind, translucent: item.translucent, distance: dist)
             switch item.kind {
-            case .solid: if solid == nil { solid = hit }
-            case .surface: if surface == nil { surface = hit }
-            case .cloud: if cloud == nil { cloud = hit }
+            case .solid: if !solids.contains(where: { $0.target == hit.target }) { solids.append(hit) }
+            case .surface: if !surfaces.contains(where: { $0.target == hit.target }) { surfaces.append(hit) }
+            case .cloud: if !clouds.contains(where: { $0.target == hit.target }) { clouds.append(hit) }
             default: break
             }
         }
@@ -788,19 +822,25 @@ final class ModelSCNView: SCNView {
         let tol = Double(Self.pickTolerance), px = Double(p.x), py = Double(p.y)
         let near = max(Double(cameraNode.camera?.zNear ?? 1e-3), 1e-9)
         let forward = cam.forward
-        var best: (hit: PickHit, off: Double)?
+        var fine: [(hit: PickHit, off: Double)] = []
+        var slot: [Selection: Int] = [:]
+        func offer(_ hit: PickHit, _ d: Double) {
+            if let i = slot[hit.target] { if d < fine[i].off { fine[i] = (hit, d) } } else { slot[hit.target] = fine.count; fine.append((hit, d)) }
+        }
         for item in picks where (item.kind == .line || item.kind == .point) && !isHidden(item.target) {
+            let have = slot[item.target].map { fine[$0].off }
             if item.kind == .point {
                 guard let v = item.vertices.first.map(vec), let q = proj.project(v, near: near) else { continue }
                 let d = hypot(q.x - px, q.y - py)
-                guard d <= tol, best == nil || d < best!.off else { continue }
+                guard d <= tol, have == nil || d < have! else { continue }
                 let dist = range(of: v)
-                if dist > beyond { best = (PickHit(target: item.target, point: v, kind: .point, translucent: false, distance: dist), d) }
+                if dist > beyond { offer(PickHit(target: item.target, point: v, kind: .point, translucent: false, distance: dist), d) }
                 continue
             }
             let n = item.vertices.count
             guard n >= 2 else { continue }
             var a3 = vec(item.vertices[0]), da = simd_dot(a3 - eye, forward)
+            var mine = have
             for i in 1...(item.closed ? n : n - 1) {
                 let b3 = vec(item.vertices[i % n]), db = simd_dot(b3 - eye, forward)
                 defer { a3 = b3; da = db }
@@ -814,19 +854,14 @@ final class ModelSCNView: SCNView {
                 let len2 = dx * dx + dy * dy
                 let t = len2 > 1e-9 ? max(0, min(1, ((px - qa.x) * dx + (py - qa.y) * dy) / len2)) : 0
                 let d = hypot(qa.x + dx * t - px, qa.y + dy * t - py)
-                guard d <= tol, best == nil || d < best!.off else { continue }
+                guard d <= tol, mine == nil || d < mine! else { continue }
                 // Halfway along the line on screen is not halfway along it in space: the far half looks shorter.
                 let s = proj.along(t, qa.depth, qb.depth)
                 let at = u + (w - u) * s, dist = range(of: at)
-                if dist > beyond { best = (PickHit(target: item.target, point: at, kind: .line, translucent: false, distance: dist), d) }
+                if dist > beyond { offer(PickHit(target: item.target, point: at, kind: .line, translucent: false, distance: dist), d); mine = d }
             }
         }
-        // A solid exactly under the cursor wins unless a line or point is right there too.
-        if let s = solid, best == nil || best!.off > 1.5 { return s }
-        if let l = best { return l.hit }
-        if let s = surface { return s }
-        if let c = cloud { return c }
-        return nil
+        return (solids, surfaces, clouds, fine)
     }
 
     /// Where a view ray meets the level plane through what is being looked at (for point prompts over
@@ -860,19 +895,32 @@ final class ModelSCNView: SCNView {
             default: break
             }
         }
-        let hit = pick(at: p)
+        // Everything under the click, the one it means first: where there is more than one, the others are
+        // offered beside the pointer, as in the plan.
+        let all = pickAll(at: p)
         if let pr = eng.currentPrompt {
             switch pr.kind {
-            case .pick, .selection:
+            case .pick:
+                // A command that asks for one object of a kind it names itself is given the nearest.
+                let hit = pick(at: p)
                 let ref = hit.flatMap { EntityRef($0.0) }
                 let w = hit.map { unmap($0.1) }.map { Point2D(x: $0.x, y: $0.y) } ?? .zero
-                if case .selection = pr.kind, ref == nil { return "nothing" }
                 eng.clickObject(ref, at: w, shift: shift)
                 return ref.map { CommandSupport.describe($0, doc) } ?? "nothing"
+            case .selection:
+                let objects = all.filter { EntityRef($0.target) != nil }
+                guard let first = objects.first, let ref = EntityRef(first.target) else { return "nothing" }
+                let before = eng.pendingSelection
+                let w = unmap(scn(first.point))
+                eng.clickObject(ref, at: Point2D(x: w.x, y: w.y), shift: shift)
+                offerPickList(objects, at: p, mode: .command(remove: shift, world: Point2D(x: w.x, y: w.y)), before: before, selectionBefore: nil)
+                return CommandSupport.describe(ref, doc)
             default:
                 return ""
             }
         }
+        let hit = all.first.map { ($0.target, scn($0.point)) }
+        let before = vs.selectedRefs, selectionBefore = vs.selection
         // The edge of a crop box that is not being edited: its grips come out.
         if eng.currentPrompt == nil, !shift, let box = cropBoxEdge(at: p) {
             doc.commands.pickCropBox(box)
@@ -897,10 +945,11 @@ final class ModelSCNView: SCNView {
             text = describe(sel, in: doc)
         }
         vs.log(text)
+        offerPickList(all, at: p, mode: shift ? .toggle : .replace, before: before, selectionBefore: selectionBefore)
         return text
     }
 
-    private func describe(_ sel: Selection, in doc: ProjectDocument) -> String {
+    func describe(_ sel: Selection, in doc: ProjectDocument) -> String {
         switch sel {
         case .surface(let id): return "Surface \(doc.allSurfaces.first { $0.id == id }?.name ?? "")"
         case .corridor(let id): return "Corridor \(doc.corridor(id)?.name ?? "")"
@@ -912,11 +961,12 @@ final class ModelSCNView: SCNView {
     }
 
     /// Colours the selected objects blue (and restores the rest) in place.
-    private func applyHighlights() {
+    func applyHighlights() {
         // A view drawn for a sheet or for an agent's picture shows objects in their own colours, not the selection's.
         guard !isPlotting, let vs = document?.viewState else { return }
         var targets = Set(vs.selectedRefs.map(\.selection))
         if let s = vs.selection { targets.insert(s) }
+        if let lit = pickListLit { targets.insert(lit) }   // the row of the list the mouse is on
         pointHighlight?.removeFromParentNode(); pointHighlight = nil
         var selectedPoints: [SCNVector3] = []
         for item in picks {

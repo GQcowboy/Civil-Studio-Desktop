@@ -129,13 +129,13 @@ points, and build the existing ground and the storm network from it."*
 
 ![Agent Connector](docs/screenshots/agent-connector.png)
 
-**What an agent can do** (51 tools, in `CivilCore/Agent`):
+**What an agent can do** (52 tools, in `CivilCore/Agent`):
 
 | | |
 |---|---|
 | The drawing | `get_drawing`, `set_unit` (feet or metres, and the volume unit), `list_points`, `delete_objects`, `undo` |
 | Changing what is there | `get_breakline` (a breakline vertex by vertex: station, elevation, grade ahead; and what it is at any point along it), `edit_breakline` (set elevations and grades, raise the line, add a vertex at a station or a place on it; a hardscape built on it follows), `move_objects` (points, breaklines, hardscapes, pipe networks, layers, point clouds and PDF sheets, by `[dx, dy, dz]` or from one `[x, y, z]` to another), `set_visibility` (the Prospector's eyes: a name, a site's name for its breaklines, a kind, or `*`) |
-| Points and surfaces | `add_points`, `add_polylines` (contours at an elevation), `add_breaklines`, `create_surface`, `get_surface`, `sample_surface` |
+| Points and surfaces | `add_points`, `set_point_group` (make a point group or change one: points in or out by number, the description it looks for), `add_polylines` (contours at an elevation), `add_breaklines`, `create_surface`, `get_surface`, `sample_surface` |
 | Pipe networks | `list_catalog` (pipe and structure types, pavement sections, formwork templates), `create_pipe_network`, `add_structures`, `add_pipes`, `get_pipe_network`, `remove_from_network` |
 | Sitework | `create_hardscape` (from breaklines by name or from vertices; a pavement section, courses, or a material and thickness; finish surface, finish grade and subgrade surfaces; `replace` updates), `get_hardscape`, `hardscape_surfaces` (the three levels of one hardscape or all of them as surfaces), `save_sealant_tube` (a Sikaflex tube size and the joint it seals), `save_formwork_template`, `export_ifc` (pipes and hardscapes) |
 | PDF sheets | `pdf_info`, `pdf_render`, `pdf_text`, `pdf_linework`, `pdf_crossings`, `place_pdf`, `import_pdf_linework` |
@@ -2464,13 +2464,98 @@ through the Prospector's selection binding (`@listselect`); the
 Prospector's own Shift and ⌘ clicks and its right-click menu are
 SwiftUI's list and were not clicked by a script.
 
-Not done: the list in the 3D view (a click there still takes what the
-ray meets first); Shift+click on a grip to stretch several grips at
-once, which is what AutoCAD does with it; taking points out of a group
-from the menu (the group's dialog does it); the Prospector lists the
-first 500 points only, as before.
+The list in the 3D view, Shift on grips to stretch several at once and
+taking points out of a group from the menu came next: see the section
+below.
 
 Script: `docs/scripts/selection-cycling-demo.txt`.
+
+## Point groups as folders, grips stretched together, the list in 3D
+
+**Point groups open.** A point group in the Prospector is a folder: the
+triangle beside it (or **Show its Points** on its menu) lists the points
+it holds, those it finds by its description and those put in by number
+alike, in the drawing's order.
+
+![Two point groups open in the Prospector, listing their points](docs/screenshots/point-group-folders.png)
+
+- A point is the same selection wherever it is listed: selected under a
+  group it is selected in the drawing and under Points, and the same
+  right-click menu applies (a point group of them, add to one, zoom to,
+  delete). Shift and ⌘ select several within a group as they do under
+  Points.
+- **Select its Points** on a group's menu selects them all, in the
+  drawing too.
+- Only a group that is open is searched for its points, once per change
+  to the drawing, so a drawing with many groups costs nothing while they
+  are shut.
+- A list shows 500 points and then **… N more. Show 2000 more**, which
+  lengthens that list (under Points as well, which used to stop at 500).
+
+**Taking points out of a group.** With survey points selected, the
+right-click menu (Prospector and drawing) now has **Remove from Point
+Group ▸**, listing the groups that hold any of them by number.
+`REMOVEPOINTSFROMGROUP` (`REMOVEFROMGROUP`) does the same from the
+command line. A number only undoes a number: a point the group finds by
+its description stays in it, and the command line says so (`Point group
+Curb: the selected point is in it by description (TC*), not by number,
+so it stays.`). `_All Points` holds every point and gives none up.
+
+**Several grips, one stretch.** Shift on a grip of a selected object
+gathers it, as AutoCAD's Shift does: it turns red, and so does every
+other grip at the same place (the corner of a rectangle and the end of a
+line that meets it are two grips). Shift on a gathered grip lets it go.
+A drag on any gathered grip then moves them all by the same amount, as
+one undo step, with the usual object snap on the grip being dragged.
+
+![Three grips of two objects gathered, shown red](docs/screenshots/grips-gathered.png)
+
+- Ends, vertices, segment grips, arc grips and a circle's radius grips
+  gather. A segment's grip stands for its two ends, and a vertex
+  gathered twice (by itself and by a segment) moves once.
+- A grip that moves the whole object is not gathered: Shift on it is for
+  the selection, as before.
+- A survey point or a structure comes first, as in picking: Shift on the
+  end of a selected line that ends on a survey point puts the point in
+  the selection, or takes it out. ⌘ always means the selection.
+- Escape lets the gathered grips go and keeps the selection; a second
+  Escape clears the selection. A plain drag on a grip that is not
+  gathered stretches that grip alone and lets the others go.
+
+**The list in the 3D view.** A click in the 3D view where more than one
+object lies now lists them beside the pointer, as the plan does, with
+the same Tab, Shift+Tab, Escape, row click and pointing (the object a
+row points at lights up as the selected ones do). The click takes a
+survey point before a line passing nearer and before the surface it
+sits on, then solids, lines, surfaces and point clouds in the order the
+3D pick has always used. The list goes when the view is turned, panned
+or zoomed, and `SC` / `SELECTIONCYCLING` turns it off in both views.
+Inside a command's `Select objects:` it works on what the command is
+gathering.
+
+![A survey point and the surface under it, listed in the 3D view](docs/screenshots/pick-list-3d.png)
+
+**The Agent Connector** has `set_point_group`: it makes a point group or
+changes the one of that name (points in or out by number, the
+description it looks for, a new name), and names the points that stay in
+because their description fits. `list_points` with a group's name lists
+what it holds, and `get_drawing` now gives each group's description.
+
+Checked headless through the views' own mouse and key handling
+(`@clickplan x,y,shift`, `@dragplan x1,y1 x2,y2`, `@click3d`,
+`@presskey3d tab`, `@choose3d n[,hover]`) and the Prospector's own state
+(`@listopen Name`, `@listselectgroup Name`). The Prospector's triangles
+and its right-click menus are SwiftUI's and were not clicked by a
+script; a selected row draws as a black bar in an offscreen capture,
+which is the capture and not the app.
+
+Not done: gathered grips are a plan view matter (the 3D view has no
+object grips); a point cannot be shut out of a group that finds it by
+description (Civil 3D's Exclude tab).
+
+Scripts: `docs/scripts/point-group-folders-demo.txt`,
+`docs/scripts/grips-gathered-demo.txt`,
+`docs/scripts/pick-list-3d-demo.txt`.
 
 ## Showing and hiding objects
 

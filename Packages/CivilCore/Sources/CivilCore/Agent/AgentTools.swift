@@ -71,6 +71,7 @@ public enum AgentToolbox {
     Changing what is there:
     - Grades: get_breakline lists a breakline vertex by vertex (station, elevation, grade ahead) and reads it at any point along it; edit_breakline sets elevations and grades, raises the line, or adds a vertex at a station or a place on it. A hardscape or a surface built on the breakline follows, so adjust a slab's slope on its edge and grade breaks and check with get_hardscape.
     - Moving: move_objects shifts points, breaklines, hardscapes, pipe networks, layers, point clouds and PDF sheets by [dx, dy, dz], or from one [x, y, z] to another (the difference in z is the rise). On the command line (run_command), MOVE and COPY take points as x,y,z the same way.
+    - Point groups: set_point_group makes a group or changes one (points in or out by number, the description it looks for); list_points with a group's name lists what it holds, and get_drawing lists the groups.
     - Hiding: set_visibility switches objects off and on as the eyes in the Prospector do; hidden things are left out of render_plan and render_3d but stay in the drawing.
 
     Working from a point cloud (a laser scan or photogrammetry attached to the drawing):
@@ -186,7 +187,11 @@ public enum AgentToolbox {
                     "volume_unit": .string(p.volumeUnit.name.lowercased()),
                     "extents": bounds(p.bounds),
                     "points": .number(Double(p.points.count)),
-                    "point_groups": .array(p.pointGroups.map { ["name": .string($0.name), "points": .number(Double($0.members(in: p.points).count))] }),
+                    "point_groups": .array(p.pointGroups.map { g -> JSONValue in
+                        var row: [String: JSONValue] = ["name": .string(g.name), "points": .number(Double(g.members(in: p.points).count))]
+                        if let d = g.descriptionPattern, !d.isEmpty { row["description"] = .string(d) }
+                        return .object(row)
+                    }),
                     "surfaces": .array(p.surfaces.map(surfaceSummary)),
                     "pipe_networks": .array(p.pipeNetworks.map { ["name": .string($0.name), "pipes": .number(Double($0.runs.count)), "structures": .number(Double($0.structures.count))] }),
                     "hardscapes": .array(p.hardscapes.map { ["name": .string($0.name), "section": .string($0.section.name), "material": .string($0.section.surface?.material.label ?? "")] }),
@@ -287,6 +292,48 @@ public enum AgentToolbox {
                 }
                 let range = numbers.first.map { first in numbers.count > 1 ? "numbers \(first) to \(numbers.last!)" : "number \(first)" } ?? ""
                 return AgentToolResult("Added \(numbers.count) point\(numbers.count == 1 ? "" : "s"), \(range)" + (groupName.isEmpty ? "." : ", in point group \"\(groupName)\"."))
+            },
+
+            AgentTool(name: "set_point_group", title: "Make or change a point group",
+                      description: "Makes a point group, or changes the one of that name: puts survey points in it by number, takes points out, and sets the description it looks for (\"TC*\" holds every point whose description starts with TC). list_points with the group's name lists what it holds. A point the group holds by its description cannot be taken out by number: the reply names those, and the way out is to change the description the group looks for, or the point's.",
+                      inputSchema: Schema.object(["name": Schema.string("The point group (made if there is none by that name)."),
+                                                  "add": Schema.array(["type": "integer"], "Numbers of the points to put in it."),
+                                                  "remove": Schema.array(["type": "integer"], "Numbers of the points to take out of it."),
+                                                  "description": Schema.string("The description the group looks for, with * for any run of characters and ? for one; an empty string for none."),
+                                                  "rename": Schema.string("A new name for the group.")], required: ["name"]),
+                      readOnly: false) { a in
+                guard let name = a["name"]?.string?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { throw AgentToolError("Give the point group's name.") }
+                let p = host.project
+                let add = Set((a["add"]?.array ?? []).compactMap(\.int)), remove = Set((a["remove"]?.array ?? []).compactMap(\.int))
+                guard add.isDisjoint(with: remove) else { throw AgentToolError("These numbers are in both add and remove: \(add.intersection(remove).sorted().map(String.init).joined(separator: ", ")).") }
+                let known = Set(p.points.map(\.number))
+                let unknown = add.union(remove).subtracting(known).sorted()
+                guard unknown.isEmpty else { throw AgentToolError("There \(unknown.count == 1 ? "is no point" : "are no points") numbered \(unknown.map(String.init).joined(separator: ", ")).") }
+                var group = p.pointGroups.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } ?? PointGroup(name: name)
+                let made = !p.pointGroups.contains { $0.id == group.id }
+                guard !group.includeAll else { throw AgentToolError("\(group.name) holds every point and cannot be changed.") }
+                let before = Set(group.members(in: p.points).map(\.number))
+                if let newName = a["rename"]?.string?.trimmingCharacters(in: .whitespaces), !newName.isEmpty, newName.caseInsensitiveCompare(group.name) != .orderedSame {
+                    guard !p.pointGroups.contains(where: { $0.name.caseInsensitiveCompare(newName) == .orderedSame }) else { throw AgentToolError("There is a point group called \"\(newName)\" already.") }
+                    group.name = newName
+                }
+                if let pattern = a["description"]?.string { group.descriptionPattern = pattern.trimmingCharacters(in: .whitespaces).isEmpty ? nil : pattern.trimmingCharacters(in: .whitespaces) }
+                group.explicitPointNumbers.formUnion(add)
+                group.remove(numbers: remove, from: p.points)
+                let after = group.members(in: p.points).map(\.number).sorted()
+                let stay = remove.intersection(after).sorted()
+                host.mutate(made ? "Agent: Create Point Group" : "Agent: Change Point Group") { q in
+                    if let i = q.pointGroups.firstIndex(where: { $0.id == group.id }) { q.pointGroups[i] = group } else { q.pointGroups.append(group) }
+                }
+                var out: [String: JSONValue] = ["group": .string(group.name), "made": .bool(made), "points": .number(Double(after.count)),
+                                                "added": .number(Double(Set(after).subtracting(before).count)), "removed": .number(Double(before.subtracting(after).count)),
+                                                "by_number": .number(Double(group.explicitPointNumbers.count))]
+                if let d = group.descriptionPattern { out["description"] = .string(d) }
+                if !stay.isEmpty {
+                    out["still_in_by_description"] = .array(stay.map { .number(Double($0)) })
+                    out["note"] = .string("Points \(stay.map(String.init).joined(separator: ", ")) are in the group by their description (\(group.descriptionPattern ?? "")), which a number cannot undo.")
+                }
+                return AgentToolResult(json: .object(out))
             },
 
             AgentTool(name: "add_polylines", title: "Add polylines",

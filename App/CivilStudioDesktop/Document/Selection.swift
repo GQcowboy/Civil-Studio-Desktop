@@ -193,6 +193,8 @@ final class ViewState: ObservableObject {
             settingListSelection = false
         }
     }
+    /// The point groups whose folder is open in the Prospector, showing their points.
+    @Published var openPointGroups: Set<UUID> = []
     @Published var zoomRequest: ZoomRequest?
     @Published var zoomRequestSerial = 0
     /// Grip being dragged (for the inspector to refresh) and generic redraw ticks.

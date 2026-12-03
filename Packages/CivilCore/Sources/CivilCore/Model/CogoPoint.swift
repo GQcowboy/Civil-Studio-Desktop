@@ -87,7 +87,21 @@ public struct PointGroup: Identifiable, Hashable, Codable, Sendable {
     }
 
     public func members(in points: [CogoPoint]) -> [CogoPoint] {
-        points.filter(contains)
+        if includeAll { return points }
+        let m = PointGroupMatcher(self)
+        return points.filter { m.contains($0, description: m.matchesText ? $0.rawDescription.uppercased() : "") }
+    }
+
+    /// Takes the points with these numbers out of the group. A number only undoes a number: a point the
+    /// group finds by its description stays in it. Returns how many of `points` left the group, and how
+    /// many of those asked for are still in it.
+    @discardableResult
+    public mutating func remove(numbers: Set<Int>, from points: [CogoPoint]) -> (removed: Int, stay: Int) {
+        let asked = points.filter { numbers.contains($0.number) }
+        let before = members(in: asked).count
+        explicitPointNumbers.subtract(numbers)
+        let stay = members(in: asked).count
+        return (before - stay, stay)
     }
 
     /// Civil 3D style wildcard: `*` matches any run, `?` a single character.

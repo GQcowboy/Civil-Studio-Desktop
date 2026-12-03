@@ -166,6 +166,35 @@ final class AgentConnectorTests: XCTestCase {
         XCTAssertEqual(json(s, "list_points", ["group": "EG"])["total"]?.int, 4)
     }
 
+    func testPointGroupsAreMadeAndChanged() throws {
+        let host = AgentFileHost(project: Project(name: "Job"))
+        let s = server(host)
+        call(s, "add_points", ["points": [[0, 0, 100, "TC 1"], [10, 0, 100.2, "TC 2"], [10, 10, 100.5, "EP"], [0, 10, 100.4, "EP"], [5, 5, 100.3, "CB"]]])
+        // Made with a description to look for and two points by number.
+        let made = json(s, "set_point_group", ["name": "Curb", "description": "TC*", "add": [3, 5]])
+        XCTAssertEqual(made["made"]?.bool, true)
+        XCTAssertEqual(made["points"]?.int, 4)
+        XCTAssertEqual(made["added"]?.int, 4)
+        XCTAssertEqual(json(s, "list_points", ["group": "curb"])["total"]?.int, 4)
+        XCTAssertEqual(json(s, "get_drawing", [:])["point_groups"]?.array?.first { $0["name"]?.string == "Curb" }?["description"]?.string, "TC*")
+        // One comes out by number; one that is in by its description stays, and the reply says so.
+        let changed = json(s, "set_point_group", ["name": "Curb", "remove": [1, 3]])
+        XCTAssertEqual(changed["made"]?.bool, false)
+        XCTAssertEqual(changed["removed"]?.int, 1)
+        XCTAssertEqual(changed["points"]?.int, 3)
+        XCTAssertEqual(changed["still_in_by_description"]?.array?.compactMap(\.int), [1])
+        XCTAssertEqual(host.project.pointGroups.first { $0.name == "Curb" }?.explicitPointNumbers, [5])
+        // Renamed, the description dropped: only the point by number is left.
+        let renamed = json(s, "set_point_group", ["name": "curb", "rename": "Basins", "description": ""])
+        XCTAssertEqual(renamed["group"]?.string, "Basins")
+        XCTAssertEqual(renamed["points"]?.int, 1)
+        // What cannot be done is refused, and nothing changes.
+        XCTAssertTrue(call(s, "set_point_group", ["name": "Basins", "add": [99]]).isError)
+        XCTAssertTrue(call(s, "set_point_group", ["name": "Basins", "add": [2], "remove": [2]]).isError)
+        XCTAssertTrue(call(s, "set_point_group", ["name": "_All Points", "add": [2]]).isError)
+        XCTAssertEqual(json(s, "list_points", ["group": "Basins"])["total"]?.int, 1)
+    }
+
     func testFileHostSavesEveryChange() throws {
         let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("agent-\(UUID().uuidString).civil")
         defer { try? FileManager.default.removeItem(at: url) }

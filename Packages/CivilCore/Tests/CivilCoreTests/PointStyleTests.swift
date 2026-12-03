@@ -182,4 +182,26 @@ final class PointStyleTests: XCTestCase {
             XCTAssertEqual(p.points.map { m.contains($0, description: $0.rawDescription.uppercased()) }, p.points.map(g.contains), g.name)
         }
     }
+
+    func testPointGroupMembersAndRemovingByNumber() {
+        let pts = [CogoPoint(number: 1, location: Point3D(x: 0, y: 0, z: 0), rawDescription: "TC 1"),
+                   CogoPoint(number: 2, location: Point3D(x: 1, y: 0, z: 0), rawDescription: "tree oak"),
+                   CogoPoint(number: 3, location: Point3D(x: 2, y: 0, z: 0), rawDescription: "GND"),
+                   CogoPoint(number: 4, location: Point3D(x: 3, y: 0, z: 0), rawDescription: "TC 2")]
+        var curb = PointGroup(name: "Curb", descriptionPattern: "TC*", explicitPointNumbers: [2, 3])
+        // In the drawing's order, by description (whatever its case) or by number.
+        XCTAssertEqual(curb.members(in: pts).map(\.number), [1, 2, 3, 4])
+        XCTAssertEqual(PointGroup(name: "Trees", descriptionPattern: "TREE*").members(in: pts).map(\.number), [2])
+        XCTAssertEqual(PointGroup.allPoints().members(in: pts).count, 4)
+        // Points listed by number come out; one found by its description stays, and is reported.
+        let r = curb.remove(numbers: [1, 2, 9], from: pts)
+        XCTAssertEqual(r.removed, 1)
+        XCTAssertEqual(r.stay, 1)
+        XCTAssertEqual(curb.members(in: pts).map(\.number), [1, 3, 4])
+        XCTAssertEqual(curb.explicitPointNumbers, [3])
+        let again = curb.remove(numbers: [3], from: pts)
+        XCTAssertEqual(again.removed, 1)
+        XCTAssertEqual(again.stay, 0)
+        XCTAssertEqual(curb.members(in: pts).map(\.number), [1, 4])
+    }
 }

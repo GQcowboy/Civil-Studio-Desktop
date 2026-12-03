@@ -560,5 +560,6 @@ final class ModelOverlayView: NSView {
         } else if let p = points.first { ctx.fillEllipse(in: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)) }
         ctx.restoreGState()
         model?.drawOverlay(ctx)
+        model?.drawPickList(ctx)
     }
 }

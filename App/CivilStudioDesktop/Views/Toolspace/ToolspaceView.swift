@@ -30,6 +30,27 @@ struct ToolspaceView: View {
     @State private var superlinesOpen = ProcessInfo.processInfo.environment["CIVILSTUDIO_SNAPSHOT_EXPAND"]?.lowercased().contains("superlines") ?? false
     @State private var superlineSitesShut: Set<UUID> = []
 
+    /// How many points a list shows, by what it is under (a point group, or Points itself): 500 until more are asked for.
+    @State private var pointRowLimits: [UUID: Int] = [:]
+    private static let allPointsRows = UUID()
+    private struct PointRowID: Hashable { let list: UUID, point: UUID }
+
+    /// Survey points as rows, under Points or under a point group. The same point is the same selection
+    /// wherever it is listed, so selecting it under a group selects it in the drawing and under Points too.
+    @ViewBuilder private func pointRows(_ points: [CogoPoint], under list: UUID) -> some View {
+        let limit = pointRowLimits[list] ?? 500
+        if points.isEmpty { Text("No points").foregroundStyle(.secondary).font(.caption) }
+        ForEach(points.prefix(limit), id: \.id) { pt in
+            Label("\(pt.number)  \(pt.rawDescription)", systemImage: "circle.dotted").tag(Selection.point(pt.id))
+                .id(PointRowID(list: list, point: pt.id))
+        }
+        if points.count > limit {
+            let more = min(2000, points.count - limit)
+            Button("… \(points.count - limit) more. Show \(more == points.count - limit ? "them" : "\(more) more")") { pointRowLimits[list] = limit + more }
+                .buttonStyle(.link).font(.caption)
+        }
+    }
+
     /// A row with the eye that switches its object off and on (kept in the drawing, not drawn or picked).
     /// The surfaces the hardscapes list: finish surface, finish grade, subgrade.
     private var pavingSurfaces: [UUID] { p.hardscapes.flatMap { h in h.listedLevels.map { h.surfaceID($0) } } }
@@ -66,11 +87,7 @@ struct ToolspaceView: View {
         List(selection: Binding(get: { viewState.listSelection }, set: { viewState.listSelection = $0 })) {
             Section(p.name) {
                 DisclosureGroup {
-                    if p.points.isEmpty { Text("No points").foregroundStyle(.secondary).font(.caption) }
-                    ForEach(p.points.prefix(500)) { pt in
-                        Label("\(pt.number)  \(pt.rawDescription)", systemImage: "circle.dotted").tag(Selection.point(pt.id))
-                    }
-                    if p.points.count > 500 { Text("… \(p.points.count - 500) more").font(.caption).foregroundStyle(.secondary) }
+                    pointRows(p.points, under: Self.allPointsRows)
                 } label: {
                     Label("Points (\(p.points.count))", systemImage: "circle.grid.3x3")
                         .contextMenu {
@@ -87,18 +104,32 @@ struct ToolspaceView: View {
 
                 DisclosureGroup(isExpanded: $pointGroupsOpen) {
                     ForEach(p.pointGroups) { g in
-                        eyeRow(g.id, "Point group \(g.name)") { Label("\(g.name) (\(document.pointCount(in: g)))", systemImage: "folder") }.tag(Selection.pointGroup(g.id))
-                            .contextMenu {
-                                Button(p.isOff(g.id) ? "Show Points" : "Hide Points") { commands.setHidden([g.id], !p.isOff(g.id), what: "Point group \(g.name)") }
-                                Button("Show Only These Points") { commands.showOnlyPoints(of: g) }.disabled(g.includeAll)
-                                Divider()
-                                Button("Create Surface from Group…") { viewState.selection = .pointGroup(g.id); commands.present(.createSurface) }
-                                Menu("Add to Surface") {
-                                    ForEach(p.surfaces) { s in Button(s.name) { commands.addToSurface(s.id, items: [.pointGroup(g.id)]) } }
-                                    if p.surfaces.isEmpty { Text("No surfaces") }
+                        // A folder: open, it lists the group's points, which select as the ones under Points do.
+                        let open = viewState.openPointGroups.contains(g.id)
+                        DisclosureGroup(isExpanded: Binding(get: { viewState.openPointGroups.contains(g.id) }, set: { o in
+                            if o { viewState.openPointGroups.insert(g.id) } else { viewState.openPointGroups.remove(g.id) }
+                        })) {
+                            // Only an open group's points are looked for.
+                            if open { pointRows(document.pointMembers(in: g), under: g.id) }
+                        } label: {
+                            eyeRow(g.id, "Point group \(g.name)") { Label("\(g.name) (\(document.pointCount(in: g)))", systemImage: open ? "folder.fill" : "folder") }.tag(Selection.pointGroup(g.id))
+                                .contextMenu {
+                                    Button(open ? "Close Folder" : "Show its Points") {
+                                        if open { viewState.openPointGroups.remove(g.id) } else { viewState.openPointGroups.insert(g.id) }
+                                    }
+                                    Button("Select its Points") { commands.selectPoints(of: g) }
+                                    Divider()
+                                    Button(p.isOff(g.id) ? "Show Points" : "Hide Points") { commands.setHidden([g.id], !p.isOff(g.id), what: "Point group \(g.name)") }
+                                    Button("Show Only These Points") { commands.showOnlyPoints(of: g) }.disabled(g.includeAll)
+                                    Divider()
+                                    Button("Create Surface from Group…") { viewState.selection = .pointGroup(g.id); commands.present(.createSurface) }
+                                    Menu("Add to Surface") {
+                                        ForEach(p.surfaces) { s in Button(s.name) { commands.addToSurface(s.id, items: [.pointGroup(g.id)]) } }
+                                        if p.surfaces.isEmpty { Text("No surfaces") }
+                                    }
+                                    Button("Delete", role: .destructive) { commands.delete(.pointGroup(g.id)) }
                                 }
-                                Button("Delete", role: .destructive) { commands.delete(.pointGroup(g.id)) }
-                            }
+                        }
                     }
                 } label: { eyeHeading("Point Groups", systemImage: "folder.badge.gearshape", ids: p.pointGroups.map(\.id), what: "point group") }
 
@@ -377,6 +408,14 @@ struct ToolspaceView: View {
                 Menu(points.count == 1 ? "Add to Point Group" : "Add \(points.count) Points to Point Group") {
                     ForEach(commands.pointGroupsToAddTo) { g in Button(g.name) { viewState.listSelection = items; commands.addSelectedPoints(toGroup: g.id) } }
                     if commands.pointGroupsToAddTo.isEmpty { Text("No point groups yet") }
+                }
+                // Only the groups that hold one of them by number: that is what taking a point out undoes.
+                let ids = Set(points.compactMap { s -> UUID? in if case .point(let id) = s { return id } else { return nil } })
+                let holding = commands.pointGroupsToRemoveFrom(p.points.filter { ids.contains($0.id) }.map(\.number))
+                if !holding.isEmpty {
+                    Menu(points.count == 1 ? "Remove from Point Group" : "Remove \(points.count) Points from Point Group") {
+                        ForEach(holding) { g in Button(g.name) { viewState.listSelection = items; commands.removeSelectedPoints(fromGroup: g.id) } }
+                    }
                 }
                 Divider()
             }

@@ -1544,6 +1544,42 @@ final class AppCommands: ObservableObject {
         return new
     }
 
+    /// Selects every point of a point group, in the drawing and in the Prospector.
+    func selectPoints(of group: PointGroup) {
+        let pts = document.pointMembers(in: group)
+        vs.selectedRefs = pts.map { .cogoPoint($0.id) }
+        if pts.count == 1 { vs.selection = .point(pts[0].id) }
+        document.engine.log("Point group \(group.name): \(pts.count) point\(pts.count == 1 ? "" : "s") selected.")
+    }
+
+    /// The point groups that hold any of these points by number, which is what taking a point out undoes.
+    func pointGroupsToRemoveFrom(_ numbers: [Int]) -> [PointGroup] {
+        let asked = Set(numbers)
+        return asked.isEmpty ? [] : project.pointGroups.filter { !$0.includeAll && !$0.explicitPointNumbers.isDisjoint(with: asked) }
+    }
+    var pointGroupsToRemoveFrom: [PointGroup] { pointGroupsToRemoveFrom(selectedPointNumbers) }
+
+    /// Takes the selected survey points out of a point group. Only a point put in by number comes out: one
+    /// the group finds by its description stays, and the log says so.
+    @discardableResult func removeSelectedPoints(fromGroup id: UUID) -> Int {
+        let numbers = Set(selectedPointNumbers)
+        guard !numbers.isEmpty, var g = project.pointGroups.first(where: { $0.id == id }) else { return 0 }
+        guard !g.includeAll else { document.engine.log("\(g.name) holds every point: none can be taken out of it."); return 0 }
+        let r = g.remove(numbers: numbers, from: project.points)
+        let rule = g.descriptionPattern.flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
+        if r.removed > 0 {
+            document.mutate("Remove Points from Point Group") { p in
+                if let i = p.pointGroups.firstIndex(where: { $0.id == id }) { p.pointGroups[i].explicitPointNumbers.subtract(numbers) }
+            }
+        }
+        let left = project.pointGroups.first { $0.id == id }.map { document.pointCount(in: $0) } ?? 0
+        let stays = r.stay == 0 ? "" : " \(r.stay) \(r.stay == 1 ? "stays" : "stay") in it by description\(rule)."
+        document.engine.log(r.removed == 0
+            ? "Point group \(g.name): the selected point\(numbers.count == 1 ? " is" : "s are") in it by description\(rule), not by number, so \(numbers.count == 1 ? "it stays" : "they stay")."
+            : "Point group \(g.name): \(r.removed) point\(r.removed == 1 ? "" : "s") taken out, \(left) left.\(stays)")
+        return r.removed
+    }
+
     func delete(_ sel: Selection) { delete([sel]) }
 
     /// Deletes several objects as one undo step.

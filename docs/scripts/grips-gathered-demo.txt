@@ -1,0 +1,53 @@
+# Several grips stretched together (metres; run on the drawing of six imported points the selection demos
+# use: points 1 and 2 are at 5000,5000 and 5040,5000).
+#
+# Shift on a grip of a selected object gathers it: it turns red, and so does every other grip at the same
+# place (the corner of the rectangle and the end of the line that meets it are two grips). Shift on a
+# gathered grip lets it go. A drag on any gathered grip then moves them all by the same amount, as one undo
+# step ("@dragplan x1,y1 x2,y2"): a segment's grip is its two ends, and a vertex gathered twice moves once.
+# Escape lets the gathered grips go and keeps the selection.
+#
+# A survey point comes first, as in picking: shift on the end of a selected line that ends on a point puts
+# the point in the selection (or takes it out) instead of gathering the line's grip.
+PLINE
+5100,5000
+5140,5000
+5140,5060
+5100,5060
+C
+LINE
+5140,5060
+5180,5090
+
+LINE
+5000,5000
+5040,5000
+
+ZOOM
+W
+4975,4975
+5200,5115
+@wait
+@clickplan 5120,5000
+@clickplan 5160,5075,shift
+@clickplan 5140,5060,shift
+@clickplan 5140,5000,shift
+@clickplan 5120,5060,shift
+@clickplan 5120,5060,shift
+@dragplan 5140,5000 5150,5010
+LIST
+@wait
+@presskey escape
+@clickplan 5020,5000
+@clickplan 5040,5000,shift
+@clickplan 5040,5000,shift
+@presskey escape
+@presskey escape
+@clickplan 5125,5005
+@clickplan 5165,5080,shift
+@clickplan 5150,5070,shift
+@clickplan 5100,5060,shift
+@presskey escape
+@clickplan 5150,5070,shift
+@clickplan 5150,5010,shift
+@wait

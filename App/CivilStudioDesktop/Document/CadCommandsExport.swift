@@ -309,6 +309,30 @@ final class AddPointsToGroupCommand: CadCommand {
     }
 }
 
+/// REMOVEPOINTSFROMGROUP: takes the selected survey points out of a point group they were put in by number.
+final class RemovePointsFromGroupCommand: CadCommand {
+    static let names = ["REMOVEPOINTSFROMGROUP", "REMOVEFROMGROUP"]
+    static let title = "Remove Points from a Point Group"
+    static let help = "Takes the selected survey points out of the named point group; a point the group finds by its description stays in it"
+    required init() {}
+
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        guard !ctx.document.commands.selectedPointNumbers.isEmpty else { ctx.error("Select the survey points first, in the drawing or in the Prospector."); return .done }
+        return .prompt(Prompt(message: "Name of the point group", kind: .text))
+    }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        guard case .text(let text) = input, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return .done }
+        let name = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard let g = ctx.project.pointGroups.first(where: { $0.name.lowercased() == name }) else {
+            ctx.error("There is no point group called \"\(text)\". There are: " + ctx.project.pointGroups.map(\.name).joined(separator: ", ") + ".")
+            return .done
+        }
+        ctx.document.commands.removeSelectedPoints(fromGroup: g.id)
+        return .done
+    }
+}
+
 /// POINTGROUPONLY: leaves only one point group's points showing (the Prospector's Show Only These Points).
 final class PointGroupOnlyCommand: CadCommand {
     static let names = ["POINTGROUPONLY", "GROUPONLY"]

@@ -1,0 +1,20 @@
+# The list of objects under a click, in the 3D view (run on the drawing of six imported points the selection
+# demos use, with the 3D layout: CIVILSTUDIO_SNAPSHOT_LAYOUT=model).
+#
+# A click where more than one object lies takes the one it means (a survey point before the surface it sits
+# on, as a point comes before a line in the plan) and lists them all beside the pointer: Tab steps to the
+# next ("@presskey3d tab"), a click on a row takes that one ("@choose3d n"), pointing at a row lights its
+# object ("@choose3d n,hover"), and Escape puts the list away. The list goes when the view is turned or
+# moved. SELECTIONCYCLING 0 turns it off here as in the plan.
+@surface EG
+@wait
+@click3d 0.449,0.4483
+@presskey3d tab
+@presskey3d tab
+@presskey3d escape
+@click3d point,shift
+@click3d 0.449,0.4483,shift
+@choose3d 2
+@click3d 0.449,0.4483
+@choose3d 2,hover
+@wait

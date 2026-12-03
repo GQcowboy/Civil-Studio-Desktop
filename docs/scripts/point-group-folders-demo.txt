@@ -1,0 +1,37 @@
+# Point groups as folders in the Prospector, and taking points out of a group (metres; run on a drawing of
+# six imported points: 1 to 4 at the corners 5000,5000 5040,5000 5040,5060 5000,5060, 5 at 5020,5030 and
+# 6 at 5020,5090; with CIVILSTUDIO_SNAPSHOT_EXPAND=1 so the capture shows Point Groups open).
+#
+# A point group is a folder: opened ("@listopen Name", the triangle beside it in the app), it lists its
+# points, the ones it finds by description and the ones put in by number alike. A point is the same
+# selection wherever it is listed, so selecting it under a group selects it in the drawing and under Points.
+#
+# Points come out of a group the way they go in: right-click offers "Remove from Point Group" with the groups
+# that hold any of the selected points by number, and REMOVEPOINTSFROMGROUP is the same from the command
+# line. A point the group finds by its description stays (point 1 below is in Curb as TC*), and the command
+# line says so. "Select its Points" on a group's menu ("@listselectgroup Name") selects them all.
+-POINTGROUP
+Curb
+TC*
+@wait
+@listselect 3,4,5
+ADDPOINTSTOGROUP
+Curb
+@listselect 5,6
+ADDPOINTSTOGROUP
+Field
+@wait
+@listopen Curb
+@listopen Field
+@listselect 3,5
+REMOVEPOINTSFROMGROUP
+Curb
+@listselect 1
+REMOVEPOINTSFROMGROUP
+Curb
+@listopen Curb
+@listselectgroup Field
+@listselect 4,5
+@presskey escape
+@presskey escape
+@wait

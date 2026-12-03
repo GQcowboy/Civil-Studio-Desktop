@@ -204,6 +204,17 @@ final class ProjectDocument: ReferenceFileDocument, ObservableObject {
         return byID[group.id] ?? 0
     }
 
+    private var groupMemberMemo: (generation: Int, members: [UUID: [CogoPoint]]) = (-1, [:])
+    /// The points of a point group, in the drawing's order, found once per state of the drawing and only
+    /// for the groups that are asked about (the Prospector asks for the ones that are open).
+    func pointMembers(in group: PointGroup) -> [CogoPoint] {
+        if groupMemberMemo.generation != projectGeneration { groupMemberMemo = (projectGeneration, [:]) }
+        if let m = groupMemberMemo.members[group.id] { return m }
+        let found = group.members(in: project.points)
+        groupMemberMemo.members[group.id] = found
+        return found
+    }
+
     /// Everything not to draw or pick: hidden for now (Hide Objects, Isolate) and switched off in the Prospector.
     var hiddenRefs: Set<EntityRef> {
         let off = switchedOffRefs, now = viewState.hiddenRefs
