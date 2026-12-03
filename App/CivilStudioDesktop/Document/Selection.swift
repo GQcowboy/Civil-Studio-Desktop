@@ -136,6 +136,7 @@ final class ViewState: ObservableObject {
     /// The single object the Toolspace and properties palette work on.
     @Published var selection: Selection? {
         didSet {
+            if !settingListSelection, !listExtras.isEmpty { listExtras = [] }
             guard !syncingSelection else { return }
             syncingSelection = true
             if let s = selection, let r = EntityRef(s) { if selectedRefs != [r] { selectedRefs = [r] } }
@@ -149,6 +150,7 @@ final class ViewState: ObservableObject {
     /// `selection` in sync so the properties palette follows.
     @Published var selectedRefs: [EntityRef] = [] {
         didSet {
+            if !settingListSelection, !listExtras.isEmpty { listExtras = [] }
             guard !syncingSelection else { return }
             syncingSelection = true
             if selectedRefs.count == 1 { selection = selectedRefs[0].selection }
@@ -159,6 +161,38 @@ final class ViewState: ObservableObject {
         }
     }
     private var syncingSelection = false
+
+    /// Rows of the Prospector selected together with others (shift and ⌘ clicks) that are not objects of
+    /// the drawing's selection set: surfaces, point groups, sites. They last until the selection changes
+    /// anywhere else.
+    @Published private(set) var listExtras: Set<Selection> = []
+    private var settingListSelection = false
+    /// Everything selected, as the Prospector's list shows it: the selection set, or the one selected
+    /// object, and the other rows selected with them. Setting it is a click in that list: one row is the
+    /// selected object; several are the selection set (the points, lines and other objects among them).
+    var listSelection: Set<Selection> {
+        get {
+            let base = selectedRefs.count > 1 ? Set(selectedRefs.map(\.selection)) : Set([selection].compactMap { $0 })
+            return listExtras.isEmpty ? base : base.union(listExtras)
+        }
+        set {
+            guard newValue != listSelection else { return }
+            guard newValue.count > 1 else {
+                listExtras = []
+                selection = newValue.first
+                if newValue.isEmpty, !selectedRefs.isEmpty { selectedRefs = [] }
+                return
+            }
+            settingListSelection = true
+            // Those selected already keep their order; the new ones follow.
+            let kept = selectedRefs.filter { newValue.contains($0.selection) }
+            let added = newValue.subtracting(kept.map(\.selection)).compactMap { EntityRef($0) }
+            listExtras = newValue.filter { EntityRef($0) == nil }
+            selectedRefs = kept + added
+            if selectedRefs.isEmpty { selection = nil }
+            settingListSelection = false
+        }
+    }
     @Published var zoomRequest: ZoomRequest?
     @Published var zoomRequestSerial = 0
     /// Grip being dragged (for the inspector to refresh) and generic redraw ticks.

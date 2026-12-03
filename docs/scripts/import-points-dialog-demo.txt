@@ -1,0 +1,9 @@
+# Import Points as the button does it: the file panel, then the dialog with the format and a preview.
+# @importpoints takes the place of picking the file in the panel (give it a full path); @dialogs then
+# reports where the dialog is, which should be the middle of the drawing window and wholly on screen.
+@zoom
+@wait
+@importpoints /tmp/bench/p2000.txt
+@wait
+@wait
+@dialogs

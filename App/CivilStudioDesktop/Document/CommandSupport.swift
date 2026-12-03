@@ -350,12 +350,24 @@ enum CommandSupport {
     // MARK: Hit testing
 
     /// The selectable object nearest `w` within `tolerance` (drawing units).
+    /// The nearest object to a point: what a command is given that asks for one object of a kind it names
+    /// itself (a line to trim, a pipe to edit).
     static func hit(at w: Point2D, tolerance tol: Double, _ doc: ProjectDocument) -> EntityRef? {
+        PickRanking.nearest(candidates(at: w, tolerance: tol, doc), tolerance: tol)
+    }
+
+    /// Everything under a click, the object the click means first (`PickRanking`): a survey point or a
+    /// structure before a line that passes over it. What a click that selects is given.
+    static func hits(at w: Point2D, tolerance tol: Double, _ doc: ProjectDocument) -> [EntityRef] {
+        PickRanking.ranked(candidates(at: w, tolerance: tol, doc), tolerance: tol)
+    }
+
+    private static func candidates(at w: Point2D, tolerance tol: Double, _ doc: ProjectDocument) -> [PickRanking.Candidate<EntityRef>] {
         let p = doc.project
         let vs = doc.viewState
-        var best: (Double, EntityRef)? = nil
+        var found: [PickRanking.Candidate<EntityRef>] = []
         let hidden = doc.hiddenRefs
-        func consider(_ d: Double, _ r: EntityRef) { if d < tol, !hidden.contains(r), best == nil || d < best!.0 { best = (d, r) } }
+        func consider(_ d: Double, _ r: EntityRef, _ kind: PickRanking.Kind = .line) { if d < tol, !hidden.contains(r) { found.append(PickRanking.Candidate(r, distance: d, kind: kind)) } }
         // Drawing entities (visible, unlocked layers); text by its box.
         let visible = p.visibleLayerNames, locked = p.lockedLayerNames
         for e in p.entities where visible.contains(e.layer.lowercased()) && !locked.contains(e.layer.lowercased()) {
@@ -371,29 +383,31 @@ enum CommandSupport {
                     d = min(d, r.distance(to: w))
                 }
                 consider(d, .drawing(e.id))
+            case .point:
+                consider(e.distance(to: w), .drawing(e.id), .spot)
             default:
                 consider(e.distance(to: w), .drawing(e.id))
             }
         }
-        if vs.showPoints { for pt in p.points { consider(pt.location.plan.distance(to: w), .cogoPoint(pt.id)) } }
+        if vs.showPoints { for pt in p.points { consider(pt.location.plan.distance(to: w), .cogoPoint(pt.id), .spot) } }
         for x in p.xrefs where visible.contains(x.layer.lowercased()) && !locked.contains(x.layer.lowercased()) {
             let r = doc.xrefs.resolved(x)
             // A reference under the host content: slightly further away than anything of the host's.
-            consider(doc.xrefs.distance(from: w, to: r) + tol * 0.05, .xref(x.id))
+            consider(doc.xrefs.distance(from: w, to: r) + tol * 0.05, .xref(x.id), .underlay)
         }
         // PDF underlays select by their frame, so drawing on top of a sheet stays pickable.
         for u in p.pdfUnderlays where u.isOn && visible.contains(u.layer.lowercased()) && !locked.contains(u.layer.lowercased()) {
-            consider(PolygonGeometry.distance(from: w, toPolyline: u.worldCorners, closed: true) + tol * 0.1, .pdf(u.id))
+            consider(PolygonGeometry.distance(from: w, toPolyline: u.worldCorners, closed: true) + tol * 0.1, .pdf(u.id), .underlay)
         }
         // Point clouds select by their nearest loaded point (Civil 3D's node snap), under host content.
         for c in p.pointClouds where !c.isUnloaded && visible.contains(c.layer.lowercased()) && !locked.contains(c.layer.lowercased()) {
-            consider(doc.pointClouds.distance(from: w, to: c, tolerance: tol) + tol * 0.08, .pointCloud(c.id))
+            consider(doc.pointClouds.distance(from: w, to: c, tolerance: tol) + tol * 0.08, .pointCloud(c.id), .underlay)
         }
         if vs.showPipeNetworks {
             for n in p.pipeNetworks {
                 for s in n.structures {
                     let fp = p.structureCatalog.type(id: s.structureTypeID).map { p.structureCatalog.footprint(of: $0) }
-                    consider(max(0, s.location.distance(to: w) - (fp.map { max($0.length, $0.width) } ?? 0.6) / 2), .structure(network: n.id, structure: s.id))
+                    consider(max(0, s.location.distance(to: w) - (fp.map { max($0.length, $0.width) } ?? 0.6) / 2), .structure(network: n.id, structure: s.id), .spot)
                 }
                 for r in n.runs where r.points.count >= 2 {
                     let outer = p.pipeCatalog.type(id: r.pipeTypeID)?.outerDiameter ?? 0.3
@@ -411,7 +425,39 @@ enum CommandSupport {
         if vs.showParcels {
             for site in p.sites { for pc in site.parcels { consider(PolygonGeometry.distance(from: w, toPolyline: pc.vertices, closed: true), .parcel(site: site.id, parcel: pc.id)) } }
         }
-        return best?.1
+        return found
+    }
+
+    /// A line for a list of objects to choose from: what it is and which one.
+    static func shortLabel(_ ref: EntityRef, _ doc: ProjectDocument) -> String {
+        let p = doc.project
+        func named(_ kind: String, _ name: String?) -> String { (name ?? "").isEmpty ? kind : "\(kind)  \(name!)" }
+        switch ref {
+        case .drawing(let id):
+            guard let e = p.entity(id: id) else { return "Object" }
+            let kind = e.typeName == "LWPOLYLINE" ? "Polyline" : e.typeName.prefix(1) + e.typeName.dropFirst().lowercased()
+            switch e.geometry {
+            case .insert(let b, _, _): return named("Block", p.block(id: b)?.name) + "  ·  \(e.layer)"
+            case .text(_, _, _, let value): return "Text  \"\(value.count > 18 ? value.prefix(18) + "…" : value)\"  ·  \(e.layer)"
+            case .point: return "\(kind)  ·  \(e.layer)"
+            case .circle(_, let r): return "\(kind)  R \(String(format: "%.2f", r))  ·  \(e.layer)"
+            default:
+                // Two lines on one layer read alike: their lengths tell them apart.
+                let long = e.length
+                return (long > 0 && long.isFinite ? "\(kind)  L \(String(format: "%.2f", long))" : String(kind)) + "  ·  \(e.layer)"
+            }
+        case .cogoPoint(let id):
+            guard let pt = p.points.first(where: { $0.id == id }) else { return "Point" }
+            return "Point \(pt.number)" + (pt.rawDescription.isEmpty ? "" : "  \(pt.rawDescription)")
+        case .parcel(let sid, let pid): return named("Parcel", p.site(id: sid)?.parcels.first { $0.id == pid }?.name)
+        case .featureLine(let sid, let lid): return named("Superline", p.site(id: sid)?.featureLine(id: lid)?.name)
+        case .alignment(let id): return named("Alignment", p.alignment(id: id)?.name)
+        case .structure(let nid, let sid): return named("Structure", p.pipeNetwork(id: nid)?.structures.first { $0.id == sid }?.name)
+        case .pipeRun(let nid, let rid): return named("Pipe", p.pipeNetwork(id: nid)?.runs.first { $0.id == rid }?.name)
+        case .xref(let id): return named("Reference", p.xref(id: id)?.name)
+        case .pdf(let id): return named("PDF", p.pdfUnderlays.first { $0.id == id }?.name)
+        case .pointCloud(let id): return named("Point cloud", p.pointClouds.first { $0.id == id }?.name)
+        }
     }
 
     /// Every object that can be hidden or isolated (drawing entities, points,

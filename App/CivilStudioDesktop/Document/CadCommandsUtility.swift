@@ -621,6 +621,23 @@ final class OsnapZCommand: CadCommand {
     }
 }
 
+/// AutoCAD's SELECTIONCYCLING: whether a click where several objects lie offers the others.
+final class SelectionCyclingCommand: CadCommand {
+    static let names = ["SELECTIONCYCLING", "PICKLIST"]
+    static let title = "Selection Cycling"
+    static let help = "Whether a click on a spot where several objects lie lists them beside the pointer to pick another from (2, or 1), or just takes the first (0)"
+    static let isTransparent = true
+    func begin(_ ctx: CommandContext) -> CommandStep { .prompt(Prompt(message: "Enter new value for SELECTIONCYCLING", kind: .integer, defaultValue: ctx.engine.selectionCycling ? "2" : "0")) }
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        if case .number(let v) = input {
+            guard v == 0 || v == 1 || v == 2 else { ctx.error("SELECTIONCYCLING is 0 (off) or 2 (the list)."); return .done }
+            ctx.engine.selectionCycling = v != 0
+        }
+        ctx.log(ctx.engine.selectionCycling ? "SELECTIONCYCLING 2: where several objects lie under a click, they are listed beside the pointer; Tab steps through them." : "SELECTIONCYCLING 0: a click takes the first object under it.")
+        return .done
+    }
+}
+
 /// AutoCAD's PERSPECTIVE: 1 draws the 3D view in perspective, 0 as a parallel (orthographic) view.
 final class PerspectiveCommand: CadCommand {
     static let names = ["PERSPECTIVE", "PARALLEL", "ORTHOGRAPHIC"]

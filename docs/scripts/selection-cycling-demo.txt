@@ -1,0 +1,63 @@
+# Picking a survey point that lines lie over, and the list of what is under a click (metres; run on a drawing
+# of six imported points: 1 to 4 at the corners 5000,5000 5040,5000 5040,5060 5000,5060, 5 at 5020,5030 and
+# 6 at 5020,5090).
+#
+# Lines are drawn corner to corner, so each ends exactly on a point, and a polyline, a line and a circle all
+# pass through point 5. A click on a corner takes the point, not a line: a point or a structure within reach
+# of the click comes before any line over it. Where more than one object lies under the click they are listed
+# beside the pointer, the one taken ticked: Tab steps to the next ("@presskey tab"), a click on a row takes
+# that one ("@choose n"), pointing at a row lights its object in the drawing ("@choose n,hover"), and Escape
+# puts the list away. SELECTIONCYCLING 0 turns the list off (the SC button in the status bar).
+#
+# Shift or Command adds to the selection, and takes an object out of it when it is in it already
+# ("@clickplan x,y,shift"), on a survey point too, which is all grip. A click on the end grip of a selected
+# line that is let go where it was takes the point under it.
+#
+# Rows of the Prospector select together as files do ("@listselect 1,2,3" leaves points 1, 2 and 3 selected as
+# shift and Command clicks would); right-click then offers a point group of them or to add them to one, as
+# right-click in the drawing does. ADDPOINTSTOGROUP is the same from the command line.
+LINE
+5000,5000
+5040,5000
+5040,5060
+5000,5060
+C
+PLINE
+4990,5030
+5020,5030
+5050,5030
+
+LINE
+5020,5010
+5020,5050
+
+CIRCLE
+5010,5030
+10
+ZOOM
+W
+4975,4985
+5075,5105
+@wait
+@clickplan 5000,5000
+@presskey tab
+@presskey escape
+@clickplan 5020,5000
+@clickplan 5040,5000
+@clickplan 5040,5060,shift
+@clickplan 5000,5060,shift
+@clickplan 5040,5060,shift
+@presskey escape
+@presskey escape
+-POINTGROUP
+Curb
+TC*
+@wait
+@listselect 3,4,5
+ADDPOINTSTOGROUP
+Curb
+@wait
+@presskey escape
+@clickplan 5020,5030
+@choose 3,hover
+@wait

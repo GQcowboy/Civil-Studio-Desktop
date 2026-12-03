@@ -130,19 +130,60 @@ final class AppCommands: ObservableObject {
 
     // MARK: Import / export (Insert > Import, Output > Export)
 
-    func importPoints() {
+    /// `scripted` is the headless check's stand-in for the file a person picks: the panel is shown and put
+    /// away again as if that file had been chosen, so what follows the panel is what is checked.
+    func importPoints(scripted: URL? = nil) {
         let panel = NSOpenPanel()
         panel.title = "Import Points"
         panel.allowedContentTypes = [.plainText, .commaSeparatedText, UTType(filenameExtension: "txt") ?? .plainText, .data]
         panel.allowsMultipleSelection = false
         panel.message = "Choose a point file: the format is picked in the next step"
+        if let scripted {
+            // Put away once it is up (a busy drawing can keep it from showing for a while), and again until it has gone.
+            // A run with no screen may never show it at all: then the wait for it is ended instead. A timer,
+            // since the script itself runs as a block of the main queue, which runs no other block meanwhile.
+            var tries = 0
+            let timer = Timer(timeInterval: 0.4, repeats: true) { _ in
+                tries += 1
+                if panel.isVisible { panel.cancel(nil) } else if tries > 3 { NSApp.abortModal() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            _ = panel.runModal()
+            timer.invalidate()
+            DispatchQueue.main.async { [weak self] in self?.present(.importPoints(scripted)) }
+            return
+        }
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        present(.importPoints(url))
+        // Once the file panel has gone (it is still closing here): the dialog then opens over the drawing,
+        // in front, with the keyboard.
+        DispatchQueue.main.async { [weak self] in self?.present(.importPoints(url)) }
     }
 
-    func importPoints(from url: URL, format: PointFileFormat, intoNewGroup groupName: String?) {
+    /// A point file's text, whatever it was saved as: UTF-8 (with or without a byte order mark), UTF-16 from
+    /// a spreadsheet's "Unicode text", or the Windows and Mac encodings older data collectors write. A file
+    /// kept in a cloud folder is fetched first. Throws with the reason when it cannot be read at all.
+    static func pointFileText(_ url: URL) throws -> String {
+        var data: Data?
+        var failure: Error?
+        var coordinating: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinating) { u in
+            do { data = try Data(contentsOf: u) } catch { failure = error }
+        }
+        if let e = failure ?? coordinating { throw e }
+        guard var d = data else { throw CocoaError(.fileReadUnknown) }
+        if d.starts(with: [0xEF, 0xBB, 0xBF]) { d.removeFirst(3) }
+        if d.starts(with: [0xFF, 0xFE]) || d.starts(with: [0xFE, 0xFF]), let s = String(data: d, encoding: .utf16) { return s }
+        if let s = String(data: d, encoding: .utf8) { return s }
+        // Every other byte zero: UTF-16 with no mark.
+        if d.count >= 4, d[1] == 0, d[3] == 0, let s = String(data: d, encoding: .utf16LittleEndian) { return s }
+        if let s = String(data: d, encoding: .windowsCP1252) ?? String(data: d, encoding: .macOSRoman) { return s }
+        return String(decoding: d, as: UTF8.self)
+    }
+
+    func importPoints(from url: URL, format: PointFileFormat, intoNewGroup groupName: String?, text given: String? = nil) {
         do {
-            let text = try String(contentsOf: url, encoding: .utf8)
+            // The dialog hands over the text it read and showed, so what is imported is what was previewed.
+            let text = try given ?? Self.pointFileText(url)
             let result = format.parse(text, startingNumber: project.nextPointNumber)
             var group: PointGroup? = nil
             if let groupName, !groupName.isEmpty {
@@ -163,7 +204,8 @@ final class AppCommands: ObservableObject {
             document.engine.log("Imported \(result.points.count) points from \(url.lastPathComponent) as \(format.name); \(result.skippedLines) lines skipped.")
             vs.zoomExtentsRequested += 1
         } catch {
-            vs.log("Import failed: \(error.localizedDescription)")
+            let message = "Import failed: \(url.lastPathComponent) could not be read (\(error.localizedDescription))."
+            vs.log(message); document.engine.log(message)
         }
     }
 
@@ -1474,10 +1516,47 @@ final class AppCommands: ObservableObject {
         document.mutate("Rename Block") { p in if let i = p.blockIndex(id) { p.blocks[i].name = n } }
     }
 
-    func delete(_ sel: Selection) {
-        document.mutate("Delete") { p in
+    /// The numbers of the survey points in the selection set.
+    var selectedPointNumbers: [Int] {
+        let ids = Set(vs.selectedRefs.compactMap { r -> UUID? in if case .cogoPoint(let id) = r { return id } else { return nil } })
+        return ids.isEmpty ? [] : project.points.filter { ids.contains($0.id) }.map(\.number)
+    }
+
+    /// The point groups points can be put in by hand: every one but _All Points.
+    var pointGroupsToAddTo: [PointGroup] { project.pointGroups.filter { !$0.includeAll } }
+
+    /// Puts the selected survey points in a point group, by number, beside whatever its description
+    /// pattern already finds.
+    @discardableResult func addSelectedPoints(toGroup id: UUID) -> Int {
+        let numbers = selectedPointNumbers
+        guard !numbers.isEmpty, let g = project.pointGroups.first(where: { $0.id == id }), !g.includeAll else { return 0 }
+        let m = PointGroupMatcher(g)
+        let chosen = Set(numbers)
+        let new = project.points.filter { chosen.contains($0.number) && !m.contains($0, description: $0.rawDescription.uppercased()) }.count
+        if new > 0 {
+            document.mutate("Add Points to Point Group") { p in
+                if let i = p.pointGroups.firstIndex(where: { $0.id == id }) { p.pointGroups[i].explicitPointNumbers.formUnion(numbers) }
+            }
+        }
+        let total = project.pointGroups.first { $0.id == id }.map { document.pointCount(in: $0) } ?? 0
+        document.engine.log(new == 0 ? "Point group \(g.name): the \(numbers.count) selected point\(numbers.count == 1 ? " is" : "s are") in it already."
+            : "Point group \(g.name): \(new) point\(new == 1 ? "" : "s") added\(new < numbers.count ? " (\(numbers.count - new) in it already)" : ""), \(total) in all.")
+        return new
+    }
+
+    func delete(_ sel: Selection) { delete([sel]) }
+
+    /// Deletes several objects as one undo step.
+    func delete(_ sels: [Selection]) {
+        guard !sels.isEmpty else { return }
+        let points = Set(sels.compactMap { s -> UUID? in if case .point(let id) = s { return id } else { return nil } })
+        let entities = Set(sels.compactMap { s -> UUID? in if case .entity(let id) = s { return id } else { return nil } })
+        document.mutate(sels.count == 1 ? "Delete" : "Delete \(sels.count) Objects") { p in
+            if !points.isEmpty { p.points.removeAll { points.contains($0.id) } }
+            if !entities.isEmpty { p.entities.removeAll { entities.contains($0.id) } }
+            for sel in sels {
             switch sel {
-            case .point(let id): p.points.removeAll { $0.id == id }
+            case .point: break
             case .pointGroup(let id): p.pointGroups.removeAll { $0.id == id && !$0.includeAll }
             case .surface(let id): p.surfaces.removeAll { $0.id == id }
             case .alignment(let id):
@@ -1507,13 +1586,14 @@ final class AppCommands: ObservableObject {
                 if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeStructure(sid) }
             case .pipe(let nid, let pid):
                 if let i = p.pipeNetworks.firstIndex(where: { $0.id == nid }) { p.pipeNetworks[i].removeRun(pid) }
-            case .entity(let id): p.entities.removeAll { $0.id == id }
+            case .entity: break
             case .block(let id):
-                guard p.insertCount(of: id) == 0 else { return }
+                guard p.insertCount(of: id) == 0 else { continue }
                 p.blocks.removeAll { $0.id == id }
             case .xref(let id): p.xrefs.removeAll { $0.id == id }
             case .pdfUnderlay(let id): p.pdfUnderlays.removeAll { $0.id == id }
             case .pointCloud(let id): p.pointClouds.removeAll { $0.id == id }
+            }
             }
         }
         vs.selection = nil

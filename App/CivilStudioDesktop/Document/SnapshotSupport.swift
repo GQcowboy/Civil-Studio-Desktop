@@ -257,6 +257,13 @@ enum SnapshotSupport {
                         if parts.count == 2 { document.engine.cursor = Point2D(x: parts[0], y: parts[1]) }
                         continue
                     }
+                    if line.hasPrefix("@importpoints ") {
+                        // @importpoints path: Import Points as the button does it, the file panel shown and put away as
+                        // if that file had been picked in it. The dialog should be open after (@dialogs says).
+                        document.commands.importPoints(scripted: URL(fileURLWithPath: String(line.dropFirst(14)).trimmingCharacters(in: .whitespaces)))
+                        document.engine.log("script: importpoints: dialogs open: " + document.commands.dialogs.open.map { $0.family }.joined(separator: ", "))
+                        continue
+                    }
                     if line.hasPrefix("@readout ") {
                         // @readout x,y: what Quick Elevation Edit's box beside the cursor would read at that point of the
                         // plan view: the station, elevation and grade of the superline or pipe run there.
@@ -281,9 +288,55 @@ enum SnapshotSupport {
                         }
                         continue
                     }
+                    if line.hasPrefix("@listselect") || line == "@listdelete" {
+                        // "@listselect 1,3,group:Trees": the Prospector's rows selected together, as shift and ⌘ clicks
+                        // leave them (survey points by number, point groups and surfaces by name), and what the
+                        // drawing's selection is then. "@listdelete": Delete from the menu on those rows.
+                        let vs = document.viewState
+                        if line == "@listdelete" {
+                            let n = vs.listSelection.count
+                            document.commands.delete(Array(vs.listSelection))
+                            document.engine.log("script: listdelete of \(n): \(document.project.points.count) point(s), \(document.project.pointGroups.count) point group(s), \(document.project.entities.count) entit(ies) left")
+                            continue
+                        }
+                        var rows = Set<Selection>()
+                        for word in line.dropFirst(11).split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+                            if let n = Int(word), let pt = document.project.points.first(where: { $0.number == n }) { rows.insert(.point(pt.id)) }
+                            else if word.hasPrefix("group:"), let g = document.project.pointGroups.first(where: { $0.name == word.dropFirst(6) }) { rows.insert(.pointGroup(g.id)) }
+                            else if word.hasPrefix("surface:"), let s = document.project.surfaces.first(where: { $0.name == word.dropFirst(8) }) { rows.insert(.surface(s.id)) }
+                        }
+                        vs.listSelection = rows
+                        func planIn(_ v: NSView?) -> PlanNSView? {
+                            guard let v else { return nil }
+                            if let p = v as? PlanNSView { return p }
+                            for c in v.subviews { if let p = planIn(c) { return p } }
+                            return nil
+                        }
+                        let plan = NSApp.windows.filter { $0.isVisible && $0.sheetParent == nil }.compactMap { planIn($0.contentView) }.first
+                        document.engine.log("script: listselect \(rows.count) row(s) → list shows \(vs.listSelection.count), selection set \(vs.selectedRefs.count), single \(vs.selection.map { "\($0)".prefix(12) } ?? "none"), other rows \(vs.listExtras.count); menu: \(plan?.pointGroupMenuSummary ?? "")")
+                        continue
+                    }
+                    if line.hasPrefix("@choose ") {
+                        // "@choose n[,hover]": row n (from 1) of the list of objects under the last click, taken as a
+                        // click on it would, or only pointed at.
+                        let words = line.dropFirst(8).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                        func planIn(_ v: NSView?) -> PlanNSView? {
+                            guard let v else { return nil }
+                            if let p = v as? PlanNSView { return p }
+                            for c in v.subviews { if let p = planIn(c) { return p } }
+                            return nil
+                        }
+                        if let n = words.first.flatMap({ Int($0) }), let plan = NSApp.windows.filter({ $0.isVisible && $0.sheetParent == nil }).compactMap({ planIn($0.contentView) }).first {
+                            let had = plan.pickChoiceSummary
+                            plan.scriptedChoose(n - 1, hoverOnly: words.contains("hover"))
+                            document.engine.log("script: choose \(n)\(words.contains("hover") ? " (pointed at)" : "") of \(had) → \(document.viewState.selectedRefs.count) selected: \(document.viewState.selectedRefs.map { CommandSupport.shortLabel($0, document) }.joined(separator: ", ")); pending \(document.engine.pendingSelection.count); \(plan.pickChoiceSummary)")
+                        } else { document.engine.log("script: @choose needs a row number and the plan view") }
+                        continue
+                    }
                     if line.hasPrefix("@clickplan ") {
-                        // "@clickplan x,y[,2]": a plain click (or a double-click) at that point of the drawing in the plan
-                        // view, through the same mouse handling as a real one, and what it selected.
+                        // "@clickplan x,y[,2][,shift]": a plain click (or a double-click, or a shift-click) at that point
+                        // of the drawing in the plan view, through the same mouse handling as a real one, and what it selected.
+                        let shiftClick = line.contains("shift"), commandClick = line.contains("cmd")
                         let parts = line.dropFirst(11).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
                         func planIn(_ v: NSView?) -> PlanNSView? {
                             guard let v else { return nil }
@@ -293,9 +346,9 @@ enum SnapshotSupport {
                         }
                         let plan = NSApp.windows.filter { $0.isVisible && $0.sheetParent == nil }.compactMap { planIn($0.contentView) }.first
                         if parts.count >= 2, let plan {
-                            plan.scriptedClick(at: Point2D(x: parts[0], y: parts[1]), count: parts.count > 2 ? Int(parts[2]) : 1)
+                            plan.scriptedClick(at: Point2D(x: parts[0], y: parts[1]), count: parts.count > 2 ? Int(parts[2]) : 1, shift: shiftClick, command: commandClick)
                             let sel = document.viewState.selection.map { "\($0)" } ?? "nothing"
-                            document.engine.log("script: clickplan \(parts[0]),\(parts[1]) selected \(sel.prefix(40)), \(document.viewState.selectedRefs.count) ref(s), sheet \(document.commands.dialogs.front.map { "\($0)".prefix(24) } ?? "none")")
+                            document.engine.log("script: clickplan \(parts[0]),\(parts[1]) selected \(sel.prefix(40)), \(document.viewState.selectedRefs.count) ref(s)\(document.viewState.selectedRefs.isEmpty ? "" : " (" + document.viewState.selectedRefs.map { CommandSupport.shortLabel($0, document) }.joined(separator: ", ") + ")"), pending \(document.engine.pendingSelection.count), sheet \(document.commands.dialogs.front.map { "\($0)".prefix(24) } ?? "none"); \(plan.pickChoiceSummary)")
                         } else { document.engine.log("script: @clickplan needs x,y and the plan view") }
                         continue
                     }
@@ -956,7 +1009,7 @@ enum SnapshotSupport {
                     }
                     if line.hasPrefix("@presskey ") {
                         // @presskey delete|backspace|escape: that key pressed in the plan view, as from the keyboard.
-                        let codes: [String: UInt16] = ["delete": 117, "backspace": 51, "escape": 53]
+                        let codes: [String: UInt16] = ["delete": 117, "backspace": 51, "escape": 53, "tab": 48]
                         func planIn(_ v: NSView?) -> PlanNSView? {
                             guard let v else { return nil }
                             if let p = v as? PlanNSView { return p }
@@ -967,7 +1020,7 @@ enum SnapshotSupport {
                         if let code = codes[name], let plan = NSApp.windows.filter({ $0.isVisible && $0.sheetParent == nil }).compactMap({ planIn($0.contentView) }).first, let window = plan.window,
                            let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) {
                             plan.keyDown(with: e)
-                            document.engine.log("script: presskey \(name): \(document.project.cropBoxes.count) crop box(es), \(document.viewState.selectedRefs.count) object(s) selected, crop box selected: \(document.viewState.activeCropBox != nil)")
+                            document.engine.log("script: presskey \(name): \(document.project.cropBoxes.count) crop box(es), \(document.viewState.selectedRefs.count) object(s) selected\(document.viewState.selectedRefs.first.map { " (" + CommandSupport.shortLabel($0, document) + ")" } ?? ""), crop box selected: \(document.viewState.activeCropBox != nil); \(plan.pickChoiceSummary)")
                         } else { document.engine.log("script: @presskey needs delete, backspace or escape, and the plan view") }
                         continue
                     }

@@ -247,14 +247,15 @@ struct ImportPointsSheet: View {
 
     var body: some View {
         SheetFrame(title: "Import Points", primary: "Import \(total) points", canSubmit: total > 0 && format.problem == nil, onSubmit: {
-            commands.importPoints(from: url, format: format, intoNewGroup: groupName)
+            commands.importPoints(from: url, format: format, intoNewGroup: groupName, text: text)
         }) {
             LabeledContent("File", value: url.lastPathComponent)
             // A standard format, one of the user's, or Custom… to set the columns up for this file.
             PointFormatPicker(format: $format, exporting: false)
                 .onChange(of: format) { _, _ in reparse() }
             LabeledContent("Add the points to a new group") { TextField("Group name", text: $groupName, prompt: Text("optional")).labelsHidden().frame(maxWidth: 280) }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+            else if total == 0, !text.isEmpty { Text("No points were read with this format. Pick another above, or Custom… to say which column is which.").foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             Text("Preview (\(total) points, \(skipped) lines skipped)").font(.caption).foregroundStyle(.secondary)
             Table(preview) {
                 TableColumn("Number") { Text("\($0.number)") }.width(60)
@@ -269,9 +270,10 @@ struct ImportPointsSheet: View {
         .frame(minWidth: 680)
         .onAppear {
             do {
-                text = try String(contentsOf: url, encoding: .utf8)
+                text = try AppCommands.pointFileText(url)
+                if text.isEmpty { self.error = "\(url.lastPathComponent) is empty." }
             } catch {
-                if let d = try? Data(contentsOf: url) { text = String(decoding: d, as: UTF8.self) } else { self.error = error.localizedDescription }
+                self.error = "\(url.lastPathComponent) could not be read: \(error.localizedDescription)"
             }
             // The format that reads the file best, the user's own included.
             format = PointFileFormat.detect(text, among: PointFormatStore.shared.custom)

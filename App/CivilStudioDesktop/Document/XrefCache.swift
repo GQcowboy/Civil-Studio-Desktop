@@ -65,13 +65,20 @@ final class XrefCache: ObservableObject {
         return p.xrefs.filter { p.isLayerVisible($0.layer) }.map { resolved($0) }.filter { $0.status.isLoaded }
     }
 
-    /// Extents of the host drawing and its references.
+    /// Extents of the host drawing and its references. Worked out once per change of the drawing or of a
+    /// reference: every block reference is resolved for them, and the plan view asks on every redraw,
+    /// mouse moves included.
     var bounds: Bounds2D? {
+        let key = BoundsKey(drawing: document.projectGeneration, references: generation, file: document.fileURL)
+        if let m = boundsMemo, m.key == key { return m.bounds }
         var b = Bounds2D.union(document.project.bounds, document.project.pdfBounds)
         b = Bounds2D.union(b, document.project.pointCloudBounds)
         for r in visible() { b = Bounds2D.union(b, r.bounds) }
+        boundsMemo = (key, b)
         return b
     }
+    private struct BoundsKey: Equatable { var drawing: Int; var references: Int; var file: URL? }
+    private var boundsMemo: (key: BoundsKey, bounds: Bounds2D?)?
 
     // MARK: Reload and change tracking
 

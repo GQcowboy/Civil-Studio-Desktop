@@ -126,7 +126,14 @@ final class DialogPanelController: NSObject, NSWindowDelegate {
     func present(_ kind: SheetKind) {
         if let p = panels[kind.id] {
             raise(kind.id)
+            // Asked for again, it has to be seen: one that is up but on no screen (a display since unplugged,
+            // a place it was dragged to) is brought back over the drawing.
+            if !unmeasured.contains(kind.id), let host = hostWindow ?? p.parent ?? Self.guessHost() {
+                let seen = NSScreen.screens.contains { s in let r = s.visibleFrame.intersection(p.frame); return r.width > 80 && r.height > 60 }
+                if !seen { lastOrigin[kind.family] = nil; place(p, family: kind.family, over: host, size: p.frame.size) }
+            }
             p.makeKeyAndOrderFront(nil)
+            ensureShown(id: kind.id, final: true)
             return
         }
         guard let host = hostWindow ?? Self.guessHost(), let content else { waiting.append(kind); return }
@@ -159,6 +166,26 @@ final class DialogPanelController: NSObject, NSWindowDelegate {
         host.addChildWindow(p, ordered: .above)
         p.makeKeyAndOrderFront(nil)
         DispatchQueue.main.async { [weak self] in self?.refit(id: id) }
+        // Until it has been measured the window is a title bar of no width: nothing to see. Measuring takes
+        // two passes of the run loop and can come up empty-handed (the view not laid out yet), so it is tried
+        // again, and a dialog still unmeasured after a second is shown at a plain size instead of not at all.
+        for delay in [0.05, 0.15, 0.4] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.ensureShown(id: id, final: false) } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.ensureShown(id: id, final: true) }
+    }
+
+    private func ensureShown(id: String, final: Bool) {
+        guard let p = panels[id] else { return }
+        if unmeasured.contains(id) { refit(id: id) }
+        guard final, let host = hostWindow ?? p.parent ?? Self.guessHost(), let kind = kinds[id] else { return }
+        if unmeasured.contains(id) || p.frame.width < 80 || p.frame.height < 60 {
+            let plain = p.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 480, height: 320)).size
+            unmeasured.remove(id)
+            place(p, family: kind.family, over: host, size: p.frame.width > 80 && p.frame.height > 60 ? p.frame.size : plain)
+        }
+        if !p.isVisible {
+            if p.parent == nil { host.addChildWindow(p, ordered: .above) }
+            p.makeKeyAndOrderFront(nil)
+        }
     }
 
     func dismiss(_ kind: SheetKind) { dismiss(id: kind.id) }
@@ -190,7 +217,14 @@ final class DialogPanelController: NSObject, NSWindowDelegate {
         guard let p = panels[id], let view = p.contentViewController?.view, p.attachedSheet == nil, let sizing = sizings[id] else { return }
         view.layoutSubtreeIfNeeded()
         let size = view.fittingSize
-        guard size.width > 10, size.height > 10 else { return }
+        guard size.width > 10, size.height > 10 else {
+            // Some dialogs report no fitting size at all (Import Points, with its table, is one), while their
+            // window still takes the size they need. Such a dialog is placed by the size its window has taken:
+            // left alone it stayed where the empty window was put, its top left corner in the middle of the
+            // drawing, and ran off the screen from there when the drawing's window was small or to one side.
+            if unmeasured.contains(id), p.frame.width > 80, p.frame.height > 60 { settle(id, p, size: p.frame.size) }
+            return
+        }
         if sizing.width == nil {
             // Step one: the least width. The height comes once the dialog has been laid out at it.
             sizing.width = size.width
@@ -199,14 +233,16 @@ final class DialogPanelController: NSObject, NSWindowDelegate {
         }
         let now = p.contentRect(forFrameRect: p.frame).size
         if abs(now.width - size.width) > 0.5 || abs(now.height - size.height) > 0.5 { p.setContentSize(size) }
-        if unmeasured.contains(id) { settle(id, p) }
+        if unmeasured.contains(id) { settle(id, p, size: p.frameRect(forContentRect: NSRect(origin: .zero, size: size)).size) }
     }
 
     /// A dialog's window has its true size for the first time: only now can it be put in the middle of the
     /// drawing (or wholly on screen).
-    private func settle(_ id: String, _ p: NSPanel) {
+    private func settle(_ id: String, _ p: NSPanel, size: NSSize) {
         guard unmeasured.remove(id) != nil, let host = hostWindow ?? p.parent, let kind = kinds[id] else { return }
-        place(p, family: kind.family, over: host)
+        // The window may not have taken its new size yet (it is given it in the same pass): the place is
+        // worked out from the size it is going to have, and the frame set whole.
+        place(p, family: kind.family, over: host, size: size)
     }
 
     private func forget(_ id: String, panel p: NSPanel) {
@@ -225,20 +261,21 @@ final class DialogPanelController: NSObject, NSWindowDelegate {
     /// Where a dialog first appears: where its kind was last left, else the middle of the drawing's window,
     /// stepped down and across from any dialog already there so they do not hide each other. Always wholly
     /// on the screen the drawing is on.
-    private func place(_ p: NSPanel, family: String, over host: NSWindow) {
+    private func place(_ p: NSPanel, family: String, over host: NSWindow, size given: NSSize? = nil) {
+        let size = given ?? p.frame.size
         var origin: NSPoint
-        if let last = lastOrigin[family] { origin = NSPoint(x: last.x, y: last.y - p.frame.height) } else {
+        if let last = lastOrigin[family] { origin = NSPoint(x: last.x, y: last.y - size.height) } else {
             let f = host.frame
-            origin = NSPoint(x: f.midX - p.frame.width / 2, y: f.midY - p.frame.height / 2 + 20)
+            origin = NSPoint(x: f.midX - size.width / 2, y: f.midY - size.height / 2 + 20)
             let step = CGFloat(max((order.firstIndex { panels[$0] === p } ?? 0), 0)) * 26
             origin.x += step; origin.y -= step
         }
         if let screen = (host.screen ?? NSScreen.main)?.visibleFrame {
-            origin.x = max(screen.minX + 4, min(origin.x, screen.maxX - p.frame.width - 4))
-            origin.y = max(screen.minY + 4, min(origin.y, screen.maxY - p.frame.height - 4))
+            origin.x = max(screen.minX + 4, min(origin.x, screen.maxX - size.width - 4))
+            origin.y = max(screen.minY + 4, min(origin.y, screen.maxY - size.height - 4))
         }
-        p.setFrameOrigin(origin)
-        if let id = p.identifier?.rawValue, !unmeasured.contains(id) { anchor[id] = NSPoint(x: origin.x, y: origin.y + p.frame.height) }
+        if let id = p.identifier?.rawValue, !unmeasured.contains(id) { anchor[id] = NSPoint(x: origin.x, y: origin.y + size.height) }
+        if given != nil { p.setFrame(NSRect(origin: origin, size: size), display: true) } else { p.setFrameOrigin(origin) }
     }
 
     private static func guessHost() -> NSWindow? {

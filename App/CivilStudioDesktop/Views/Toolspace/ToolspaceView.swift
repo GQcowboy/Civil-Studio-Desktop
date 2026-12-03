@@ -62,7 +62,8 @@ struct ToolspaceView: View {
     }
 
     private var prospector: some View {
-        List(selection: Binding(get: { viewState.selection }, set: { viewState.selection = $0 })) {
+        // Rows select as files do in the Finder: a click takes one, ⌘ adds or drops one, shift takes the run.
+        List(selection: Binding(get: { viewState.listSelection }, set: { viewState.listSelection = $0 })) {
             Section(p.name) {
                 DisclosureGroup {
                     if p.points.isEmpty { Text("No points").foregroundStyle(.secondary).font(.caption) }
@@ -367,9 +368,21 @@ struct ToolspaceView: View {
         }
         .listStyle(.sidebar)
         .contextMenu(forSelectionType: Selection.self) { items in
-            if let sel = items.first {
-                Button("Zoom to") { viewState.selection = sel; commands.zoomExtents() }
-                Button("Delete", role: .destructive) { commands.delete(sel) }
+            // The rows the menu is for: the selected ones when the click was on one of them, else that row.
+            let points = items.filter { if case .point = $0 { return true } else { return false } }
+            if !points.isEmpty, points.count == items.count {
+                Button(points.count == 1 ? "Create Point Group from this Point…" : "Create Point Group from \(points.count) Points…") {
+                    viewState.listSelection = items; commands.present(.createPointGroup)
+                }
+                Menu(points.count == 1 ? "Add to Point Group" : "Add \(points.count) Points to Point Group") {
+                    ForEach(commands.pointGroupsToAddTo) { g in Button(g.name) { viewState.listSelection = items; commands.addSelectedPoints(toGroup: g.id) } }
+                    if commands.pointGroupsToAddTo.isEmpty { Text("No point groups yet") }
+                }
+                Divider()
+            }
+            if !items.isEmpty {
+                Button("Zoom to") { viewState.listSelection = items; commands.zoomExtents() }
+                Button(items.count == 1 ? "Delete" : "Delete \(items.count) Objects", role: .destructive) { commands.delete(Array(items)) }
             }
         }
     }

@@ -360,6 +360,12 @@ final class CommandEngine: ObservableObject {
     @Published var snapFlat: Bool = CommandEngine.keepsSettings && UserDefaults.standard.bool(forKey: "osnapZ") {
         didSet { if CommandEngine.keepsSettings, snapFlat != oldValue { UserDefaults.standard.set(snapFlat, forKey: "osnapZ") } }
     }
+    /// AutoCAD's SELECTIONCYCLING. On: a click on a spot where several objects lie lists them beside the
+    /// pointer, the one taken first, to pick another from (Tab steps through them). Kept from one session
+    /// to the next; a headless run starts with it on and saves nothing.
+    @Published var selectionCycling: Bool = !(CommandEngine.keepsSettings && UserDefaults.standard.bool(forKey: "selectionCyclingOff")) {
+        didSet { if CommandEngine.keepsSettings, selectionCycling != oldValue { UserDefaults.standard.set(!selectionCycling, forKey: "selectionCyclingOff") } }
+    }
     private static let keepsSettings: Bool = {
         let env = ProcessInfo.processInfo.environment
         return env["CIVILSTUDIO_SNAPSHOT"] == nil && env["CIVILSTUDIO_AGENT"] != "1"
@@ -447,7 +453,7 @@ final class CommandEngine: ObservableObject {
         StakeoutCommand.self, StakeoutReportCommand.self, TrenchTemplateCommand.self, TrenchMaterialsCommand.self,
         HardscapeCommand.self, HardscapeReportCommand.self, FormworkCommand.self, HardscapeSurfacesCommand.self,
         LayerCommand.self, LayerCLICommand.self, LayOnCommand.self, LayThwCommand.self, LayUnisoCommand.self, LayMcurCommand.self, LayOffCommand.self, LayIsoCommand.self, LayFrzCommand.self, LayLckCommand.self, LayUlkCommand.self, LayCurCommand.self, LayMchCommand.self, LayDelCommand.self,
-        ZoomCommand.self, PanCommand.self, OsnapZCommand.self, CropBoxDisplayCommand.self, PointCloudCropsCommand.self, RegenCommand.self, UndoCommand.self, RedoCommand.self, SelectCommand.self, PropertiesCommand.self, OsnapCommand.self, OrthoCommand.self, PerspectiveCommand.self, HelpCommand.self, QuickElevationEditCommand.self, ElevationsFromSurfaceCommand.self, RaiseLowerCommand.self, SetGradeCommand.self, FeatureLineFromObjectsCommand.self, ParcelFromObjectsCommand.self, AlignmentFromObjectsCommand.self,
+        ZoomCommand.self, PanCommand.self, OsnapZCommand.self, SelectionCyclingCommand.self, AddPointsToGroupCommand.self, CropBoxDisplayCommand.self, PointCloudCropsCommand.self, RegenCommand.self, UndoCommand.self, RedoCommand.self, SelectCommand.self, PropertiesCommand.self, OsnapCommand.self, OrthoCommand.self, PerspectiveCommand.self, HelpCommand.self, QuickElevationEditCommand.self, ElevationsFromSurfaceCommand.self, RaiseLowerCommand.self, SetGradeCommand.self, FeatureLineFromObjectsCommand.self, ParcelFromObjectsCommand.self, AlignmentFromObjectsCommand.self,
         CatalogLibraryCommand.self, CatalogLibraryCLICommand.self, CatalogExportCLICommand.self,
         PipeRunCommand.self, PlaceStructureCommand.self, InsertNodeCommand.self, PipeRunFromObjectsCommand.self, PipeCatalogCommand.self, StructureCatalogCommand.self, TakeoffCommand.self,
         CogoInverseCommand.self, PointByBearingCommand.self, PointsFromEntitiesCommand.self, ApplyDescriptionKeysCommand.self, DescriptionKeysCommand.self, CreateSurfaceCommand.self,

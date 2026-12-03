@@ -175,7 +175,20 @@ final class PlanNSView: NSView {
         let t1 = CFAbsoluteTimeGetCurrent()
         for _ in 0..<n { cacheDisplay(in: bounds, to: rep) }
         let over = (CFAbsoluteTimeGetCurrent() - t1) / Double(n) * 1000
-        let parts = clock.totals.map { String(format: "%@ %.2f", $0.0, $0.1 / Double(n) * 1000) }.joined(separator: ", ")
+        // A pan and a zoom, a step at a time as a gesture gives them: what each frame of it costs.
+        movedFrames = 0; freshFrames = 0
+        let home = (center, scale)
+        let t2 = CFAbsoluteTimeGetCurrent()
+        for i in 0..<(n * 2) {
+            if i < n { center = Point2D(x: center.x + 6 / Double(scale), y: center.y + 3 / Double(scale)) } else { zoom(by: 1.04, at: CGPoint(x: bounds.midX * 0.8, y: bounds.midY)) }
+            viewMoved()
+            cacheDisplay(in: bounds, to: rep)
+        }
+        let gesture = (CFAbsoluteTimeGetCurrent() - t2) / Double(n * 2) * 1000
+        let how = "\(movedFrames) from the kept picture, \(freshFrames) drawn afresh"
+        (center, scale) = home
+        contentDirty = true
+        let parts = clock.totals.map { String(format: "%@ %.2f", $0.0, $0.1 / Double(n) * 1000) }.joined(separator: ", ") + String(format: "; a pan or zoom step %.2f ms (%@)", gesture, how)
         let counts = clock.counts.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")
         return String(format: "%.2f ms a full redraw, %.2f ms with the drawing unchanged, at %d x %d pixels (%@)%@", full, over, rep.pixelsWide, rep.pixelsHigh, parts, counts.isEmpty ? "" : "; " + counts)
     }
@@ -252,6 +265,10 @@ final class PlanNSView: NSView {
     func zoomExtents() {
         guard let doc = document else { return }
         var b: Bounds2D? = doc.viewState.selection.flatMap { selectionBounds($0, in: doc) }
+        // Several selected: round all of them.
+        if b == nil, doc.viewState.selectedRefs.count > 1 {
+            for r in doc.viewState.selectedRefs { b = Bounds2D.union(b, selectionBounds(r.selection, in: doc)) }
+        }
         if b == nil || (b!.width < 1e-6 && b!.height < 1e-6) { b = doc.xrefs.bounds }
         guard let bb = b else { return }
         pushPrevious()
@@ -304,6 +321,14 @@ final class PlanNSView: NSView {
     private var contentImage: CGImage?
     private var contentKey: ContentKey?
     private var contentDirty = true
+    /// How long the last full drawing of the bitmap took, and when it ended.
+    private var renderCost: CFTimeInterval = 0
+    private var renderedAt: CFTimeInterval = 0
+    /// Set when a pan or zoom has stopped for a moment: the next frame draws the drawing afresh.
+    private var settleNow = false
+    private var settleItem: DispatchWorkItem?
+    /// Frames drawn from the kept bitmap moved or scaled, and frames drawn afresh, since the last benchmark began.
+    private(set) var movedFrames = 0, freshFrames = 0
     /// Above zero while the mouse is only moving over the drawing: redraws asked for then keep the drawing's bitmap.
     private var cursorOnlyDepth = 0
 
@@ -324,6 +349,9 @@ final class PlanNSView: NSView {
     private func cursorOnly(_ body: () -> Void) { cursorOnlyDepth += 1; body(); cursorOnlyDepth -= 1 }
 
     /// The drawing, what is shown or the theme changed: the drawing is drawn again, whatever the mouse is doing.
+    /// The view was panned or zoomed: what is drawn has not changed, only where it shows.
+    private func viewMoved() { pickChoices = nil; super.needsDisplay = true }
+
     private func contentChanged() {
         if Thread.isMainThread { contentDirty = true; super.needsDisplay = true }
         else { DispatchQueue.main.async { [weak self] in self?.contentDirty = true; self?.needsDisplay = true } }
@@ -336,11 +364,39 @@ final class PlanNSView: NSView {
         guard plot == nil else { drawContent(ctx, doc, target: nil); return }
         let raster = window?.backingScaleFactor ?? 2
         let key = ContentKey(scale: scale, center: center, width: Int((bounds.width * raster).rounded()), height: Int((bounds.height * raster).rounded()), raster: raster)
-        if contentDirty || contentImage == nil || contentKey != key { renderContent(doc, key) }
+        var moved: CGRect?
+        if contentDirty || contentImage == nil { renderContent(doc, key) }
+        else if let kept = contentKey, kept != key {
+            // The view was panned or zoomed and the drawing is as it was. A drawing that takes a while to draw
+            // is not drawn again for every step of the gesture: the picture there is is moved and scaled to
+            // where it now belongs, at once, and the drawing is drawn afresh when the gesture pauses (or, when
+            // that takes only a few frames, every so often on the way). A light drawing is drawn afresh every time.
+            let now = CACurrentMediaTime()
+            let sameFrame = kept.width == key.width && kept.height == key.height && kept.raster == key.raster
+            let onTheWay = renderCost < 0.06 && now - renderedAt > max(0.2, renderCost * 6)
+            if sameFrame, renderCost > 0.012, !settleNow, !onTheWay {
+                let ratio = key.scale / kept.scale
+                let corner = toView(Point2D(x: kept.center.x - Double(bounds.midX / kept.scale), y: kept.center.y - Double(bounds.midY / kept.scale)))
+                moved = CGRect(x: corner.x, y: corner.y, width: bounds.width * ratio, height: bounds.height * ratio)
+                settleItem?.cancel()
+                let item = DispatchWorkItem { [weak self] in self?.settleNow = true; self?.viewMoved() }
+                settleItem = item
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.09, execute: item)
+            } else { renderContent(doc, key) }
+        }
         if let image = contentImage {
             ctx.saveGState()
-            ctx.setBlendMode(.copy); ctx.interpolationQuality = .none
-            ctx.draw(image, in: bounds)
+            if let rect = moved {
+                movedFrames += 1
+                // Copied, not blended or smoothed: this frame is on screen for a sixtieth of a second, and the
+                // sharp one follows when the gesture pauses.
+                if !rect.contains(bounds) { ctx.setFillColor(theme.background.cgColor); ctx.fill(bounds) }
+                ctx.setBlendMode(.copy); ctx.interpolationQuality = .none
+                ctx.draw(image, in: rect)
+            } else {
+                ctx.setBlendMode(.copy); ctx.interpolationQuality = .none
+                ctx.draw(image, in: bounds)
+            }
             ctx.restoreGState()
             passClock?.start()
         } else {
@@ -351,6 +407,8 @@ final class PlanNSView: NSView {
 
     /// Draws the drawing into the kept bitmap, at the screen's resolution and in its colour space.
     private func renderContent(_ doc: ProjectDocument, _ key: ContentKey) {
+        let began = CACurrentMediaTime()
+        defer { renderedAt = CACurrentMediaTime(); renderCost = renderedAt - began; settleNow = false; settleItem?.cancel(); settleItem = nil; freshFrames += 1 }
         contentImage = nil                       // nothing else holds the pixels while they are redrawn
         contentKey = nil
         guard key.width > 0, key.height > 0, key.width * key.height <= 80_000_000 else { contentBitmap = nil; return }
@@ -388,8 +446,9 @@ final class PlanNSView: NSView {
         let clock = passClock; clock?.start()
 
         if plot?.showMap ?? true { drawBackgroundMap(ctx, project) }
+        clock?.lap("map")
         if plot == nil { drawGrid(ctx) }
-        clock?.lap("background")
+        clock?.lap("grid")
         // Underlays (PDF sheets, point clouds, references) in draw order: lower
         // values first, so DRAWORDER Front/Back works across the three kinds.
         let hidden = doc.hiddenRefs       // hidden for now (Hide, Isolate) and switched off in the Prospector
@@ -397,7 +456,7 @@ final class PlanNSView: NSView {
         for o in orders {
             drawPdfUnderlays(ctx, doc, order: o, hidden: hidden)
             drawPointClouds(ctx, doc, order: o, hidden: hidden)
-            drawXrefs(ctx, doc, order: o, hidden: hidden)
+            drawXrefs(ctx, doc, order: o, hidden: hidden, target: target)
         }
         clock?.lap("underlays")
 
@@ -425,8 +484,8 @@ final class PlanNSView: NSView {
             drawSurfaceBoundary(ctx, s)
         }
         clock?.lap("surfaces")
-        drawEntities(ctx, project, hidden: Set(hidden.compactMap(\.drawingID)))
-        clock?.lap("linework")
+        drawEntities(ctx, project, hidden: Set(hidden.compactMap(\.drawingID)), target: target)
+        clock?.lap("text and marks")
         // Hidden civil objects (HIDEOBJECTS) are dropped from what the passes see.
         let sites: [Site] = project.sites.map { site in
             guard !hidden.isEmpty else { return site }
@@ -484,6 +543,7 @@ final class PlanNSView: NSView {
         drawSelectionWindow(ctx)
         drawRegionPolygon(ctx)
         drawSnapMarker(ctx)
+        drawPickChoices(ctx, doc)
         drawBlockEditorBanner(ctx, doc)
         drawDynamicInput(ctx, doc)
         if let sta = vs.hoveredStation, let qp = vs.quickProfile, let (p, d) = qp.path.point(at: sta) {
@@ -715,7 +775,7 @@ final class PlanNSView: NSView {
     }
 
     /// External references under the host content: faded, clipped, read-only.
-    private func drawXrefs(_ ctx: CGContext, _ doc: ProjectDocument, order: Int, hidden: Set<EntityRef>) {
+    private func drawXrefs(_ ctx: CGContext, _ doc: ProjectDocument, order: Int, hidden: Set<EntityRef>, target: PixelTarget? = nil) {
         let host = doc.project
         guard host.xrefs.contains(where: { $0.drawOrder == order }) else { return }
         let vs = doc.viewState
@@ -734,17 +794,19 @@ final class PlanNSView: NSView {
             }
             ctx.saveGState()
             ctx.setAlpha(1 - fade)
+            var clipped: (path: CGPath, evenOdd: Bool)?
             if let clip = r.hostClip {
                 let path = CGMutablePath()
                 path.addLines(between: clip.map(toView)); path.closeSubpath()
                 if x.clip?.inverted == true { path.addRect(bounds.insetBy(dx: -2, dy: -2)); ctx.addPath(path); ctx.clip(using: .evenOdd) } else { ctx.addPath(path); ctx.clip() }
+                clipped = (path, x.clip?.inverted == true)
             }
             for (pi, p) in r.allProjects.enumerated() {
                 for s in p.surfaces where !p.isHidden(s.id) {
                     if vs.showTinEdges { drawTin(ctx, s, selected: false) }
                     if vs.showContours { drawContours(ctx, doc.cache.contours(for: s), selected: false) }
                 }
-                drawEntities(ctx, p)
+                drawEntities(ctx, p, target: target, alpha: 1 - fade, clip: clipped)
                 if vs.showParcels { for site in p.sites { drawParcels(ctx, site, selection: nil) } }
                 if vs.showFeatureLines { for var site in p.sites { site.gradingGroups = []; drawFeatureLinesAndGrading(ctx, site, doc: doc, selection: nil) } }
                 if vs.showPoints, !p.points.isEmpty {
@@ -769,20 +831,63 @@ final class PlanNSView: NSView {
         }
     }
 
-    private func drawEntities(_ ctx: CGContext, _ project: Project, hidden: Set<UUID> = []) {
+    /// A run of linework ready to stroke: everything a band needs, so bands can work side by side.
+    private struct StrokeJob { let path: CGPath; let bounds: Bounds2D; let color: CGColor; let dash: [CGFloat] }
+
+    /// Strokes the runs that reach into `window` (drawing coordinates) through `transform`, in order.
+    private static func stroke(_ jobs: [StrokeJob], in g: CGContext, window: Bounds2D, transform: CGAffineTransform, pixel: Double) {
+        g.setLineWidth(1.1)
+        var dash: [CGFloat]?
+        var last: CGColor?
+        for j in jobs {
+            let b = j.bounds
+            if b.maxX < window.minX || b.minX > window.maxX || b.maxY < window.minY || b.minY > window.maxY { continue }
+            if last !== j.color { g.setStrokeColor(j.color); last = j.color }
+            // A whole run smaller than a pixel is a dot.
+            if b.width < pixel * 0.75, b.height < pixel * 0.75 {
+                if dash != [] { g.setLineDash(phase: 0, lengths: []); dash = [] }
+                let v = CGPoint(x: b.center.x, y: b.center.y).applying(transform)
+                g.move(to: CGPoint(x: v.x - 0.5, y: v.y)); g.addLine(to: CGPoint(x: v.x + 0.5, y: v.y)); g.strokePath()
+                continue
+            }
+            if dash != j.dash { g.setLineDash(phase: 0, lengths: j.dash); dash = j.dash }
+            g.saveGState()
+            g.concatenate(transform)
+            g.addPath(j.path)
+            g.restoreGState()            // the path stays; the line width is the view's again
+            g.strokePath()
+        }
+        g.setLineDash(phase: 0, lengths: [])
+    }
+
+    /// `target`: the bitmap the drawing is being drawn into, when it is (not on paper). Heavy linework is then
+    /// stroked in bands, one a processor core, each band a context of its own: `alpha` and `clip` (in view
+    /// coordinates) are what `ctx` has been given that the bands must be given too, as for a reference, which
+    /// is faded and may be clipped.
+    private func drawEntities(_ ctx: CGContext, _ project: Project, hidden: Set<UUID> = [], target: PixelTarget? = nil, alpha: CGFloat = 1, clip: (path: CGPath, evenOdd: Bool)? = nil) {
         let visible = visibleWorld.expanded(by: 10 / Double(scale))
         let selected = Set(document?.viewState.selectedRefs.compactMap(\.drawingID) ?? [])
-        let table = project.layerTable
         let cache = document?.cache
-        func drawOne(_ e: DrawingEntity, selectedOverride: Bool? = nil) {
-            guard let layer = table[e.layer.lowercased()], layer.isVisible else { return }
-            var color = theme.aci(project.effectiveColor(of: e))
-            if layer.isLocked { color = color.withAlphaComponent(0.5) }
-            let isSelected = selectedOverride ?? selected.contains(e.id)
-            ctx.setStrokeColor(color.cgColor)
-            ctx.setFillColor(color.cgColor)
+        let table = cache?.layers(of: project).table ?? project.layerTable
+        func outside(_ b: Bounds2D) -> Bool { b.maxX < visible.minX || b.minX > visible.maxX || b.maxY < visible.minY || b.minY > visible.maxY }
+
+        // Colours by index, made once a frame (a drawing has a handful; its linework has hundreds of thousands of pieces).
+        var colors: [Int: (plain: CGColor, faded: CGColor)] = [:]
+        func color(_ aci: Int, locked: Bool) -> CGColor {
+            if let hit = colors[aci] { return locked ? hit.faded : hit.plain }
+            let c = theme.aci(aci)
+            let made = (c.cgColor, c.withAlphaComponent(0.5).cgColor)
+            colors[aci] = made
+            return locked ? made.1 : made.0
+        }
+
+        /// One entity the long way: text, points, construction lines, and whatever is selected (drawn heavier).
+        func drawOne(_ e: DrawingEntity, aci: Int, linetype: String, locked: Bool, isSelected: Bool) {
+            let c = color(aci, locked: locked)
+            ctx.setStrokeColor(c)
+            ctx.setFillColor(c)
             ctx.setLineWidth(isSelected ? 2 : 1.1)
-            applyLinetype(ctx, project.effectiveLinetype(of: e))
+            applyLinetype(ctx, linetype)
             switch e.geometry {
             case .point(let p):
                 let v = toView(p)
@@ -791,10 +896,10 @@ final class PlanNSView: NSView {
                 ctx.strokePath()
                 ctx.fillEllipse(in: CGRect(x: v.x - 1.5, y: v.y - 1.5, width: 3, height: 3))
             case .text(let p, let h, let rot, let value):
-                drawTextEntity(ctx, p, h, rot, value, color)
+                drawTextEntity(ctx, p, h, rot, value, NSColor(cgColor: c) ?? theme.foreground)
             case .attributeDefinition(let a):
                 // Definitions show their tag, dimmed, until BLOCK collects them.
-                drawTextEntity(ctx, a.insertion, a.height, a.rotation, a.tag, color.withAlphaComponent(0.7))
+                drawTextEntity(ctx, a.insertion, a.height, a.rotation, a.tag, (NSColor(cgColor: c) ?? theme.foreground).withAlphaComponent(0.7))
             case .insert(_, let pl, _):
                 guard let cache else { return }
                 let pieces = cache.resolved(e, project: project)
@@ -804,16 +909,117 @@ final class PlanNSView: NSView {
                     ctx.stroke(CGRect(x: v.x - 4, y: v.y - 4, width: 8, height: 8))
                     return
                 }
-                for piece in pieces { drawOne(piece, selectedOverride: isSelected) }
+                for piece in pieces {
+                    guard let l = table[piece.layer.lowercased()], l.isVisible else { continue }
+                    drawOne(piece, aci: project.effectiveColor(of: piece), linetype: project.effectiveLinetype(of: piece), locked: l.isLocked, isSelected: isSelected)
+                }
             default:
                 addEntityPath(ctx, e)
                 ctx.strokePath()
             }
         }
-        for e in project.entities {
-            guard let layer = table[e.layer.lowercased()], layer.isVisible, !hidden.contains(e.id) else { continue }
-            if case .xline = e.geometry {} else if let b = cache?.bounds(of: e, project: project) ?? e.bounds, b.maxX < visible.minX || b.minX > visible.maxX || b.maxY < visible.minY || b.minY > visible.maxY { continue }
-            drawOne(e)
+
+        guard let cache else {
+            // No cache (never the case on screen): every entity the long way.
+            for e in project.entities {
+                guard let layer = table[e.layer.lowercased()], layer.isVisible, !hidden.contains(e.id) else { continue }
+                drawOne(e, aci: project.effectiveColor(of: e), linetype: project.effectiveLinetype(of: e), locked: layer.isLocked, isSelected: selected.contains(e.id))
+            }
+            ctx.setLineDash(phase: 0, lengths: [])
+            return
+        }
+
+        // Linework is kept as paths in the drawing's own coordinates, a run of one colour and linetype each,
+        // made once (`DerivedCache.display`). A frame strokes the runs that are in view through the view's
+        // transform: nothing is rebuilt for a pan or a zoom.
+        let toViewTransform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: bounds.midX - CGFloat(center.x) * scale, ty: bounds.midY - CGFloat(center.y) * scale)
+        let pixel = 1 / Double(scale)
+        var jobs: [StrokeJob] = []
+        var segments = 0
+        var dashes: [String: [CGFloat]] = [:]
+        func dash(_ linetype: String) -> [CGFloat] {
+            if let d = dashes[linetype] { return d }
+            var d: [CGFloat] = []
+            if let pat = Layer.dashPattern(linetype) {
+                let px = pat.map { CGFloat($0) * scale }
+                if px.reduce(0, +) >= 4 { d = px.map { max($0, 0.5) } }
+            }
+            dashes[linetype] = d
+            return d
+        }
+        func stroke(_ c: StrokeChunk) {
+            guard !outside(c.bounds) else { return }
+            // On paper every vertex is drawn; on screen, no more of them than the pixels can show.
+            jobs.append(StrokeJob(path: plot == nil ? c.path(pixel: pixel) : c.path, bounds: c.bounds, color: color(c.aci, locked: c.locked), dash: dash(c.linetype)))
+            segments += c.segments
+        }
+        // Text, points and construction lines go over the linework, one at a time.
+        var later: [StyledEntity] = []
+        var boxes: [(at: Point2D, color: CGColor)] = []
+        let model = cache.display(ofModel: project, hidden: hidden)
+        for item in model.items {
+            switch item {
+            case .chunk(let c):
+                stroke(c)
+            case .insert(let e):
+                if let b = cache.bounds(of: e, project: project), outside(b) { continue }
+                let d = cache.display(ofInsert: e, project: project)
+                // Missing block: a small box at the insertion point.
+                if let at = d.missingAt, let l = table[e.layer.lowercased()] { boxes.append((at, color(project.effectiveColor(of: e), locked: l.isLocked))) }
+                for c in d.chunks { stroke(c) }
+                later.append(contentsOf: d.others)
+            }
+        }
+        if target != nil { passClock?.lap("linework list") }
+        var banded = false
+        if let t = target, plot == nil, segments > 20_000, t.height >= 256 {
+            // Each band is its own context onto its own rows of the bitmap, so the bands never touch the same
+            // memory; a run that crosses bands is stroked in each, clipped to it, and the pixels come out the same.
+            let count = max(2, min(ProcessInfo.processInfo.activeProcessorCount - 2, 16, t.height / 64))
+            let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            var bands: [(g: CGContext, window: Bounds2D)] = []
+            for k in 0..<count {
+                let a = t.height * k / count, b = t.height * (k + 1) / count          // rows, from the top
+                guard let g = CGContext(data: t.pixels + a * t.width, width: t.width, height: b - a, bitsPerComponent: 8, bytesPerRow: t.width * 4, space: t.space, bitmapInfo: info) else { break }
+                g.translateBy(x: 0, y: -CGFloat(t.height - b))
+                g.scaleBy(x: t.scale, y: t.scale)
+                g.setAlpha(alpha)
+                if let clip { g.addPath(clip.path); g.clip(using: clip.evenOdd ? .evenOdd : .winding) }
+                let low = (Double(t.height - b) / Double(t.scale) - 3 - Double(toViewTransform.ty)) / Double(scale)
+                let high = (Double(t.height - a) / Double(t.scale) + 3 - Double(toViewTransform.ty)) / Double(scale)
+                bands.append((g, Bounds2D(minX: visible.minX, minY: low, maxX: visible.maxX, maxY: high)))
+            }
+            if bands.count == count {
+                let all = jobs
+                DispatchQueue.concurrentPerform(iterations: count) { k in
+                    Self.stroke(all, in: bands[k].g, window: bands[k].window, transform: toViewTransform, pixel: pixel)
+                }
+                banded = true
+                passClock?.counts["linework bands"] = count
+            }
+        }
+        if !banded { Self.stroke(jobs, in: ctx, window: visible, transform: toViewTransform, pixel: pixel) }
+        if target != nil { passClock?.lap("linework stroke") }
+        if let c = passClock { c.counts["linework segments"] = max(c.counts["linework segments"] ?? 0, segments) }
+        if let c = passClock { c.counts["linework runs"] = max(c.counts["linework runs"] ?? 0, jobs.count) }
+        for box in boxes {
+            ctx.setStrokeColor(box.color); ctx.setLineWidth(1.1)
+            let v = toView(box.at)
+            ctx.stroke(CGRect(x: v.x - 4, y: v.y - 4, width: 8, height: 8))
+        }
+        func other(_ o: StyledEntity) {
+            if case .xline = o.entity.geometry {} else if case .ray = o.entity.geometry {} else if let b = o.bounds, outside(b) { return }
+            drawOne(o.entity, aci: o.aci, linetype: o.linetype, locked: o.locked, isSelected: false)
+        }
+        for o in later { other(o) }
+        for o in model.others { other(o) }
+        // What is selected, again and heavier, over the rest.
+        if !selected.isEmpty {
+            for e in project.entities where selected.contains(e.id) && !hidden.contains(e.id) {
+                guard let layer = table[e.layer.lowercased()], layer.isVisible else { continue }
+                if let b = cache.bounds(of: e, project: project), outside(b) { if case .xline = e.geometry {} else if case .ray = e.geometry {} else { continue } }
+                drawOne(e, aci: project.effectiveColor(of: e), linetype: project.effectiveLinetype(of: e), locked: layer.isLocked, isSelected: true)
+            }
         }
         ctx.setLineDash(phase: 0, lengths: [])
     }
@@ -2062,7 +2268,7 @@ final class PlanNSView: NSView {
         } else {
             let k: CGFloat = precise ? 1 : 10
             center = Point2D(x: center.x - event.scrollingDeltaX * k / scale, y: center.y + event.scrollingDeltaY * k / scale)
-            needsDisplay = true
+            viewMoved()
         }
     }
 
@@ -2075,7 +2281,7 @@ final class PlanNSView: NSView {
         scale = min(max(scale * factor, 1e-4), 1e5)
         let after = toWorld(anchor)
         center = Point2D(x: center.x + (before.x - after.x), y: center.y + (before.y - after.y))
-        needsDisplay = true
+        viewMoved()
     }
 
     private var pickTolerance: Double { 8 / Double(scale) }
@@ -2087,6 +2293,145 @@ final class PlanNSView: NSView {
         return eng.constrain(w)
     }
 
+    // MARK: Choosing among the objects under a click
+
+    /// The objects that lay under the last click, when there was more than one: listed beside the pointer,
+    /// the one the click took first. Picking a row, or Tab, has the click take that one instead. It asks
+    /// for nothing: the click has already selected, and the list goes when the mouse leaves it.
+    struct PickChoices {
+        enum Mode { case replace, toggle, command(remove: Bool) }
+        var refs: [EntityRef]
+        var labels: [String]
+        var more: Int
+        var current = 0
+        var hover: Int?
+        var anchor: CGPoint
+        var world: Point2D
+        var mode: Mode
+        /// What was selected before the click, so another choice starts from there.
+        var before: [EntityRef]
+        /// The drawing as it was at the click: once it has changed (an undo, an erase) the list is stale.
+        var generation = 0
+    }
+    private var offeredChoices: PickChoices?
+    private(set) var pickChoices: PickChoices? {
+        get { offeredChoices.flatMap { $0.generation == document?.projectGeneration ? $0 : nil } }
+        set { offeredChoices = newValue }
+    }
+    private static let pickRowHeight: CGFloat = 21, pickHeaderHeight: CGFloat = 19
+    private static let pickFont = NSFont.systemFont(ofSize: 11.5), pickHeaderFont = NSFont.systemFont(ofSize: 10)
+
+    private func offerChoices(_ found: [EntityRef], taken: Int = 0, at v: CGPoint, world w: Point2D, mode: PickChoices.Mode, before: [EntityRef]) {
+        guard let doc = document, engine?.selectionCycling == true, found.count > 1 else { pickChoices = nil; return }
+        let shown = Array(found.prefix(max(8, taken + 1)))
+        pickChoices = PickChoices(refs: shown, labels: shown.map { CommandSupport.shortLabel($0, doc) }, more: found.count - shown.count, current: taken, anchor: v, world: w, mode: mode, before: before, generation: doc.projectGeneration)
+        needsDisplay = true
+    }
+
+    /// A plain click with no command running takes `found[taken]`: alone, or with shift added to the
+    /// selection or taken out of it. Where more lay under the click, they are offered beside the pointer.
+    private func clickObjects(_ found: [EntityRef], taken: Int = 0, at v: CGPoint, world w: Point2D, shift: Bool) {
+        guard let doc = document, found.indices.contains(taken) else { return }
+        let hit = found[taken], before = doc.viewState.selectedRefs
+        if shift {
+            if doc.viewState.selectedRefs.contains(hit) { doc.viewState.selectedRefs.removeAll { $0 == hit } } else { doc.viewState.selectedRefs.append(hit) }
+        } else {
+            doc.viewState.selectedRefs = [hit]
+        }
+        doc.viewState.log(CommandSupport.describe(hit, doc))
+        offerChoices(found, taken: taken, at: v, world: w, mode: shift ? .toggle : .replace, before: before)
+    }
+
+    /// The list's box and its rows, in view coordinates: beside the pointer, to the right and below, or on
+    /// the other side where the view ends.
+    private func pickChoiceLayout(_ c: PickChoices) -> (box: CGRect, rows: [CGRect]) {
+        let widest = c.labels.map { NSAttributedString(string: $0, attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold)]).size().width }.max() ?? 0
+        let width = min(max(widest + 44, 206), 340)
+        let height = Self.pickHeaderHeight + CGFloat(c.refs.count) * Self.pickRowHeight + (c.more > 0 ? 16 : 0) + 6
+        var x = c.anchor.x + 18, top = c.anchor.y - 12
+        if x + width > bounds.maxX - 4 { x = c.anchor.x - 18 - width }
+        if top - height < bounds.minY + 4 { top = min(bounds.maxY - 4, c.anchor.y + 12 + height) }
+        x = max(bounds.minX + 4, x)
+        let box = CGRect(x: x, y: top - height, width: width, height: height)
+        let rows = c.refs.indices.map { i in CGRect(x: x + 3, y: top - Self.pickHeaderHeight - CGFloat(i + 1) * Self.pickRowHeight, width: width - 6, height: Self.pickRowHeight) }
+        return (box, rows)
+    }
+
+    /// Has the click that offered the list take row `i` instead.
+    private func takeChoice(_ i: Int, close: Bool) {
+        guard var c = pickChoices, c.refs.indices.contains(i), let doc = document, let eng = engine else { return }
+        let ref = c.refs[i]
+        switch c.mode {
+        case .replace:
+            doc.viewState.selectedRefs = [ref]
+        case .toggle:
+            var refs = c.before
+            if refs.contains(ref) { refs.removeAll { $0 == ref } } else { refs.append(ref) }
+            doc.viewState.selectedRefs = refs
+        case .command(let remove):
+            eng.pendingSelection = c.before
+            eng.clickObject(ref, at: c.world, shift: remove)
+        }
+        if case .command = c.mode {} else { doc.viewState.log(CommandSupport.describe(ref, doc)) }
+        c.current = i
+        pickChoices = close ? nil : c
+        needsDisplay = true
+    }
+
+    private func drawPickChoices(_ ctx: CGContext, _ doc: ProjectDocument) {
+        guard let c = pickChoices else { return }
+        // The row under the mouse shows which object it is.
+        if let h = c.hover, c.refs.indices.contains(h), let g = CommandSupport.ghost(c.refs[h], doc) {
+            ctx.setStrokeColor(NSColor.systemOrange.cgColor); ctx.setLineWidth(3); ctx.setLineDash(phase: 0, lengths: [])
+            switch g.geometry {
+            case .point(let p):
+                let v = toView(p); ctx.strokeEllipse(in: CGRect(x: v.x - 8, y: v.y - 8, width: 16, height: 16))
+            case .text:
+                if let b = g.bounds { let o = toView(Point2D(x: b.minX, y: b.minY)); ctx.stroke(CGRect(x: o.x, y: o.y, width: CGFloat(b.width) * scale, height: CGFloat(b.height) * scale)) }
+            default:
+                addEntityPath(ctx, g); ctx.strokePath()
+            }
+        }
+        let (box, rows) = pickChoiceLayout(c)
+        let path = CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil)
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 8, color: NSColor.black.withAlphaComponent(0.28).cgColor)
+        ctx.setFillColor(NSColor.windowBackgroundColor.withAlphaComponent(0.97).cgColor)
+        ctx.addPath(path); ctx.fillPath()
+        ctx.restoreGState()
+        ctx.setStrokeColor(NSColor.separatorColor.cgColor); ctx.setLineWidth(1); ctx.setLineDash(phase: 0, lengths: [])
+        ctx.addPath(path); ctx.strokePath()
+        let header = "\(c.refs.count + c.more) objects here  ·  Tab for the next"
+        NSAttributedString(string: header, attributes: [.font: Self.pickHeaderFont, .foregroundColor: NSColor.secondaryLabelColor]).draw(at: CGPoint(x: box.minX + 10, y: box.maxY - Self.pickHeaderHeight + 2))
+        for (i, r) in rows.enumerated() {
+            let hovered = c.hover == i
+            if hovered {
+                ctx.setFillColor(NSColor.controlAccentColor.cgColor)
+                ctx.addPath(CGPath(roundedRect: r, cornerWidth: 4, cornerHeight: 4, transform: nil)); ctx.fillPath()
+            }
+            let color: NSColor = hovered ? .white : .labelColor
+            if i == c.current { NSAttributedString(string: "✓", attributes: [.font: Self.pickFont, .foregroundColor: color]).draw(at: CGPoint(x: r.minX + 7, y: r.minY + 3)) }
+            let label = NSMutableAttributedString(string: c.labels[i], attributes: [.font: i == c.current ? NSFont.systemFont(ofSize: 11.5, weight: .semibold) : Self.pickFont, .foregroundColor: color])
+            let style = NSMutableParagraphStyle(); style.lineBreakMode = .byTruncatingTail
+            label.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: label.length))
+            label.draw(in: CGRect(x: r.minX + 24, y: r.minY + 2, width: r.width - 30, height: r.height - 3))
+        }
+        if c.more > 0 {
+            NSAttributedString(string: "and \(c.more) more: zoom in to pick among them", attributes: [.font: Self.pickHeaderFont, .foregroundColor: NSColor.secondaryLabelColor]).draw(at: CGPoint(x: box.minX + 10, y: box.minY + 5))
+        }
+    }
+
+    /// For scripts: the list as it stands, row `i` taken as a click on it would, or only pointed at.
+    var pickChoiceSummary: String {
+        guard let c = pickChoices else { return "no list" }
+        let (box, _) = pickChoiceLayout(c)
+        return "list of \(c.refs.count + c.more) at \(Int(box.minX)),\(Int(box.minY)) \(Int(box.width))×\(Int(box.height)): " + c.labels.enumerated().map { ($0.offset == c.current ? "✓ " : "") + $0.element }.joined(separator: " | ")
+    }
+    func scriptedChoose(_ i: Int, hoverOnly: Bool) {
+        guard pickChoices != nil else { return }
+        if hoverOnly { pickChoices?.hover = i; needsDisplay = true } else { takeChoice(i, close: true) }
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let v = convert(event.locationInWindow, from: nil)
@@ -2094,6 +2439,13 @@ final class PlanNSView: NSView {
         let w = toWorld(v)
         let shift = event.modifierFlags.contains(.shift)
         eng.shiftDown = shift
+        if let c = pickChoices {
+            // A click on a row takes that object; anywhere else puts the list away and is a click like any other.
+            let (box, rows) = pickChoiceLayout(c)
+            if let i = rows.firstIndex(where: { $0.contains(v) }) { takeChoice(i, close: true); return }
+            pickChoices = nil; needsDisplay = true
+            if box.contains(v) { return }
+        }
         if event.modifierFlags.contains(.option) { panStart = v; panStartCenter = center; return }
         switch doc.viewState.tool {
         case .alignmentLayout(let id):
@@ -2122,8 +2474,12 @@ final class PlanNSView: NSView {
                 case .pick:
                     eng.clickObject(CommandSupport.hit(at: w, tolerance: pickTolerance, doc), at: w, shift: shift)
                 case .selection:
-                    if let hit = CommandSupport.hit(at: w, tolerance: pickTolerance, doc) { eng.clickObject(hit, at: w, shift: shift) }
-                    else { selectionDragStart = v; selectionDragCurrent = v }
+                    let found = CommandSupport.hits(at: w, tolerance: pickTolerance, doc)
+                    if let hit = found.first {
+                        let before = eng.pendingSelection
+                        eng.clickObject(hit, at: w, shift: shift)
+                        offerChoices(found, at: v, world: w, mode: .command(remove: shift), before: before)
+                    } else { selectionDragStart = v; selectionDragCurrent = v }
                 case .region(let polygon):
                     if polygon {
                         if event.clickCount == 2 { finishRegionPolygon(shift: shift) } else { regionPoints.append(inputPoint(for: w)) }
@@ -2162,15 +2518,11 @@ final class PlanNSView: NSView {
             if let g = grip(at: v, doc) { hotGrip = g; hotKind = g.kind; gripCurrent = g.point; return }
             // The outline of a crop box that is not being edited: its grips come out.
             if !shift, let box = cropOutline(at: v, doc) { doc.commands.pickCropBox(box); needsDisplay = true; return }
-            if let hit = CommandSupport.hit(at: w, tolerance: pickTolerance, doc) {
-                if shift {
-                    if doc.viewState.selectedRefs.contains(hit) { doc.viewState.selectedRefs.removeAll { $0 == hit } } else { doc.viewState.selectedRefs.append(hit) }
-                } else {
-                    doc.viewState.selectedRefs = [hit]
-                }
-                doc.viewState.log(CommandSupport.describe(hit, doc))
-                return
-            }
+            // The object the click means: a point or a structure before a line passing over it. Where there
+            // is more than one, the others are offered beside the pointer.
+            // Shift or ⌘ adds the object to the selection, or takes it out when it is in it already.
+            let found = CommandSupport.hits(at: w, tolerance: pickTolerance, doc)
+            if !found.isEmpty { clickObjects(found, at: v, world: w, shift: shift || event.modifierFlags.contains(.command)); return }
             selectionDragStart = v; selectionDragCurrent = v
         }
     }
@@ -2278,6 +2630,16 @@ final class PlanNSView: NSView {
                 menu.addItem(withTitle: "Stakeout…", action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = "STAKEOUT"
                 menu.addItem(.separator())
             }
+            if let cmd = commands, case let n = cmd.selectedPointNumbers.count, n > 0 {
+                // Survey points in the selection: a point group of them, or into one there is.
+                menu.addItem(withTitle: n == 1 ? "Create Point Group from this Point…" : "Create Point Group from \(n) Points…", action: #selector(menuCreatePointGroup), keyEquivalent: "")
+                let sub = NSMenu()
+                for g in cmd.pointGroupsToAddTo { let it = sub.addItem(withTitle: g.name, action: #selector(menuAddToPointGroup(_:)), keyEquivalent: ""); it.representedObject = g.id.uuidString; it.target = self }
+                if sub.items.isEmpty { sub.addItem(withTitle: "No point groups yet", action: nil, keyEquivalent: "") }
+                let item = NSMenuItem(title: n == 1 ? "Add to Point Group" : "Add \(n) Points to Point Group", action: nil, keyEquivalent: "")
+                menu.addItem(item); menu.setSubmenu(sub, for: item)
+                menu.addItem(.separator())
+            }
             menu.addItem(withTitle: "Deselect All", action: #selector(menuDeselect), keyEquivalent: "")
         } else {
             for n in ["LINE", "PLINE", "CIRCLE", "ARC", "RECTANG", "TEXT"] { menu.addItem(withTitle: n.capitalized, action: #selector(menuRun(_:)), keyEquivalent: "").representedObject = n }
@@ -2322,6 +2684,17 @@ final class PlanNSView: NSView {
         needsDisplay = true
     }
     @objc private func menuCreateSurface() { commands?.present(.createSurface) }
+    @objc private func menuCreatePointGroup() { commands?.present(.createPointGroup) }
+    @objc private func menuAddToPointGroup(_ sender: NSMenuItem) {
+        guard let cmd = commands, let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
+        cmd.addSelectedPoints(toGroup: id)
+    }
+    /// For scripts: the titles of the right-click menu's entries about point groups, as they would read now.
+    var pointGroupMenuSummary: String {
+        guard let cmd = commands else { return "" }
+        let n = cmd.selectedPointNumbers.count
+        return n == 0 ? "no point group entries" : "Create Point Group from \(n == 1 ? "this Point" : "\(n) Points")… | Add \(n == 1 ? "" : "\(n) Points ")to Point Group ▸ " + cmd.pointGroupsToAddTo.map(\.name).joined(separator: ", ")
+    }
     @objc private func menuAddToSurface(_ sender: NSMenuItem) {
         guard let cmd = commands, let raw = sender.representedObject as? String, let id = UUID(uuidString: raw) else { return }
         cmd.addToSurface(id, items: cmd.definitionFromSelection())
@@ -2349,7 +2722,7 @@ final class PlanNSView: NSView {
         let v = convert(event.locationInWindow, from: nil)
         if let start = panStart {
             center = Point2D(x: panStartCenter.x - (v.x - start.x) / scale, y: panStartCenter.y - (v.y - start.y) / scale)
-            needsDisplay = true
+            viewMoved()
             return
         }
         if selectionDragStart != nil { selectionDragCurrent = v; needsDisplay = true; return }
@@ -2379,6 +2752,26 @@ final class PlanNSView: NSView {
             hotGrip = nil
             var mode = g; mode.kind = hotKind
             if let cur = gripCurrent, cur.distance(to: g.point) > 1e-9 || mode.isImmediate { commitGrip(mode, to: cur, elevation: eng.snapFlat ? nil : currentSnap?.elevation) }
+            else {
+                // A grip clicked and let go where it was moves nothing: the click is for the object it would
+                // have taken had the grip not been there, when that one is not selected yet (the survey point
+                // a selected line ends on).
+                let v = convert(event.locationInWindow, from: nil), w = toWorld(v)
+                let found = CommandSupport.hits(at: w, tolerance: pickTolerance, doc)
+                let toggles = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
+                if event.clickCount != 1 {
+                } else if toggles {
+                    // Shift or ⌘ on a selected object's grip (a survey point is all grip): out of the selection
+                    // it goes, or in comes the unselected object lying there.
+                    if !found.isEmpty { clickObjects(found, at: v, world: w, shift: true) }
+                    else { doc.viewState.selectedRefs.removeAll { $0 == g.ref } }
+                } else if let first = found.first, !doc.viewState.selectedRefs.contains(first) {
+                    clickObjects(found, at: v, world: w, shift: false)
+                } else if let i = found.firstIndex(where: { doc.viewState.selectedRefs.contains($0) }) {
+                    // It is the selected one already: the others under it are offered again.
+                    offerChoices(found, taken: i, at: v, world: w, mode: .replace, before: doc.viewState.selectedRefs)
+                }
+            }
             gripCurrent = nil
             currentSnap = nil
             needsDisplay = true
@@ -2440,6 +2833,16 @@ final class PlanNSView: NSView {
     override func mouseMoved(with event: NSEvent) { cursorOnly { trackMouse(event) } }
 
     private func trackMouse(_ event: NSEvent) {
+        if let c = pickChoices {
+            // Over the list: the row under the mouse, and its object lit in the drawing. Well away from it
+            // and from where the click was: the list goes.
+            let at = convert(event.locationInWindow, from: nil)
+            let (box, rows) = pickChoiceLayout(c)
+            let row = rows.firstIndex { $0.contains(at) }
+            if row != c.hover { pickChoices?.hover = row; needsDisplay = true }
+            if !box.insetBy(dx: -70, dy: -70).contains(at), hypot(at.x - c.anchor.x, at.y - c.anchor.y) > 70 { pickChoices = nil; needsDisplay = true }
+            if box.contains(at) { return }
+        }
         if let doc = document {
             let v0 = convert(event.locationInWindow, from: nil)
             if gripSticky, hotGrip != nil {
@@ -2520,6 +2923,13 @@ final class PlanNSView: NSView {
                 // Delete / Backspace: delete the selected points and keep selecting.
                 eng.inputText = "X"; eng.submit(); return
             }
+        }
+        if let c = pickChoices {
+            // Tab steps to the next object under the click; Escape puts the list away and nothing else;
+            // any other key puts it away and does what it does.
+            if event.keyCode == 48 { takeChoice((c.current + (event.modifierFlags.contains(.shift) ? c.refs.count - 1 : 1)) % c.refs.count, close: false); return }
+            pickChoices = nil; needsDisplay = true
+            if event.keyCode == 53 { return }
         }
         switch event.keyCode {
         case 36, 76:  // Return / Enter
@@ -2719,7 +3129,7 @@ final class PlanNSView: NSView {
         ctx.restoreGState()
     }
 
-    func scriptedClick(at w: Point2D, count: Int = 1) {
+    func scriptedClick(at w: Point2D, count: Int = 1, shift: Bool = false, command: Bool = false) {
         guard let window else { return }
         let at = convert(toView(w), to: nil)
         // The mouse gets there before it clicks: a command waiting for a point finds the snap under it.
@@ -2731,7 +3141,7 @@ final class PlanNSView: NSView {
         }
         for n in 1...max(count, 1) {
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                guard let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: type == .leftMouseDown ? 1 : 0) else { continue }
+                guard let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: shift ? [.shift] : command ? [.command] : [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: type == .leftMouseDown ? 1 : 0) else { continue }
                 if type == .leftMouseDown { mouseDown(with: e) } else { mouseUp(with: e) }
             }
         }

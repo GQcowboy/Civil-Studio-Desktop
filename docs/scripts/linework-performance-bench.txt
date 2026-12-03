@@ -1,0 +1,21 @@
+# Drawing speed with heavy linework: a drawing made by make-benchmark-linework.py and import-dxf
+# (about 630,000 line and arc pieces, nearly all inside 432 block references).
+# Run it on the optimised build; each @bench line reports a full redraw pass by pass, the redraw with
+# the drawing unchanged (a mouse move) and a pan or zoom step.
+@zoom
+@wait
+@wait
+@bench 10
+@benchmove 20
+ZOOM
+W
+5000,5000
+5700,5440
+@wait
+@bench 10
+ZOOM
+W
+5120,5080
+5200,5130
+@wait
+@bench 10

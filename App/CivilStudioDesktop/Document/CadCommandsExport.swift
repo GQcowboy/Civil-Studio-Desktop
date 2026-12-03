@@ -281,6 +281,34 @@ final class PointGroupCLICommand: CadCommand {
     }
 }
 
+/// ADDPOINTSTOGROUP: the selected survey points into a point group, by number.
+final class AddPointsToGroupCommand: CadCommand {
+    static let names = ["ADDPOINTSTOGROUP", "POINTSTOGROUP"]
+    static let title = "Add Points to a Point Group"
+    static let help = "Puts the selected survey points in the named point group (made if there is none), beside whatever its description pattern finds"
+    required init() {}
+
+    func begin(_ ctx: CommandContext) -> CommandStep {
+        guard !ctx.document.commands.selectedPointNumbers.isEmpty else { ctx.error("Select the survey points first, in the drawing or in the Prospector."); return .done }
+        return .prompt(Prompt(message: "Name of the point group", kind: .text))
+    }
+
+    func receive(_ input: CommandInput, _ ctx: CommandContext) -> CommandStep {
+        guard case .text(let text) = input, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return .done }
+        let name = text.trimmingCharacters(in: .whitespaces)
+        let cmd = ctx.document.commands
+        if let g = ctx.project.pointGroups.first(where: { $0.name.lowercased() == name.lowercased() }) {
+            guard !g.includeAll else { ctx.error("\(g.name) holds every point already."); return .done }
+            cmd.addSelectedPoints(toGroup: g.id)
+        } else {
+            let numbers = cmd.selectedPointNumbers
+            ctx.document.mutate("Create Point Group") { $0.pointGroups.append(PointGroup(name: name, explicitPointNumbers: Set(numbers))) }
+            ctx.log("Point group \(name): made with the \(numbers.count) selected point\(numbers.count == 1 ? "" : "s").")
+        }
+        return .done
+    }
+}
+
 /// POINTGROUPONLY: leaves only one point group's points showing (the Prospector's Show Only These Points).
 final class PointGroupOnlyCommand: CadCommand {
     static let names = ["POINTGROUPONLY", "GROUPONLY"]

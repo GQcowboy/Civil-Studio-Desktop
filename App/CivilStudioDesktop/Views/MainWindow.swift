@@ -181,6 +181,10 @@ struct StatusBar: View {
                 Text("SNAP Z").fontWeight(engine.snapFlat ? .regular : .bold).foregroundStyle(engine.snapFlat ? Color.secondary : Color.accentColor)
             }.buttonStyle(.borderless)
                 .help("On: an object snap takes the elevation of what it lands on, and MOVE, COPY, ALIGN and grips go up or down to it (OSNAPZ 0). Off: snaps are flat, as if everything were at elevation 0, and they stay in plan (OSNAPZ 1).")
+            Button { engine.selectionCycling.toggle() } label: {
+                Text("SC").fontWeight(engine.selectionCycling ? .bold : .regular).foregroundStyle(engine.selectionCycling ? Color.accentColor : Color.secondary)
+            }.buttonStyle(.borderless)
+                .help("Selection cycling: a click where several objects lie (a point under a line) lists them beside the pointer, to pick another from; Tab steps through them (SELECTIONCYCLING).")
             Toggle(isOn: $engine.dynamicInput) { Text("DYN") }.toggleStyle(.button).buttonStyle(.borderless).help("Dynamic input (F12)")
             Toggle(isOn: $engine.showCommandLine) { Image(systemName: "terminal") }.toggleStyle(.button).buttonStyle(.borderless).help("Command line")
             if !viewState.hiddenRefs.isEmpty {

@@ -682,6 +682,26 @@ names a format, then the path)
 `CIVILSTUDIO_SNAPSHOT_POINTS=file` for the import dialog and
 `CIVILSTUDIO_SNAPSHOT_POINTFORMAT=custom` to open the custom settings).
 
+A point file is read whatever it was saved as: UTF-8 with or without a
+byte order mark, UTF-16 (a spreadsheet's "Unicode text"), Windows-1252 or
+Mac Roman from older data collectors, with either kind of line ending. A
+file in a cloud folder (iCloud Drive, Google Drive) is fetched first. What
+the dialog previews is what is imported: the file is read once. A file that
+cannot be read, is empty, or gives no points in the chosen format says so
+in the dialog, and a failed import is reported on the command line too.
+
+The Import Points dialog opens in the middle of the drawing's window and
+wholly on the screen. It used not to: its table gives the window no size
+to be measured by, so the dialog stayed where its empty window had been
+put, its top left corner at the middle of the drawing, and with a small
+window, or one to the side of the screen, its Import button was off the
+screen. Dialogs like it are now placed by the size their window takes, a
+dialog that has not been measured within a second is shown at a plain
+size, and asking again for a dialog that is open but on no screen brings
+it back over the drawing (`docs/scripts/import-points-dialog-demo.txt`:
+`@importpoints path` stands in for picking the file in the file panel, and
+`@dialogs` reports where the dialog is).
+
 ## Coordinate systems and background maps
 
 Toolspace ▸ Settings ▸ Coordinate System ties the drawing to a catalog system:
@@ -2306,10 +2326,151 @@ view and times each move with everything it sets off.
 to time: its marker loop runs without the optimiser and is over a hundred
 times slower.
 
-Not done: panning and zooming still redraw the drawing on every step
-(15 ms at 20,000 points, so smooth, but contours and linework are the
-next cost); the 3D view's rebuild after an edit was not timed; snapping
+Not done: the 3D view's rebuild after an edit was not timed; snapping
 still tests every point on each mouse move while a command runs.
+
+## Drawing speed with heavy linework
+
+A drawing imported from DWG is mostly block references: a few hundred
+objects in model space, hundreds of thousands of lines and arcs inside the
+blocks they point to. Zooming and panning one was slow (300 ms a redraw on
+a real site plan of 17,000 pieces; 1.2 s on the benchmark drawing below),
+and so was just moving the mouse over it. Measured before changing
+anything, the causes were these, in the order they were found:
+
+1. **The block table was hashed for every block reference, every frame.**
+   The cache of resolved references checked it was current by hashing every
+   entity of every block. It now compares the arrays themselves, which
+   Swift answers at once when they share storage, as they do until edited.
+2. **Linework was rebuilt for every frame.** It is now kept as runs: paths
+   in the drawing's own coordinates, one colour and linetype each, made
+   once per change and stroked through the view's transform.
+3. **Core Graphics works out how the pieces of one path overlap**, which
+   costs little for a few pieces and a great deal for thousands that cross
+   each other, as a block's lines do once it is zoomed out to a few pixels:
+   half a million short lines took 5.7 s in paths of 1,300 and a quarter of
+   a second in paths of 8 to 32. A run is therefore a couple of dozen
+   pieces (an entity is never split), and each colour fills its own runs,
+   so a block whose lines alternate between layers is not one run a line.
+4. **Dense polylines and small arcs cost four to five times more a piece
+   zoomed out than spread out.** A run whose vertices fall within a pixel
+   of each other is stroked from a thinned copy (vertices closer than half
+   a point left out, small curves as their chords, every stretch keeping
+   its ends), made the first time that zoom needs it. A run smaller than a
+   pixel is a dot. On paper every vertex is drawn.
+5. **One core did the stroking.** Past 20,000 pieces the runs are stroked
+   in up to sixteen bands at once, each band a context onto its own rows
+   of the view's bitmap, so no two touch the same memory; a run crossing
+   bands is stroked in each and clipped to it. References get the same,
+   with their fade and clip.
+6. **Every mouse move worked out the drawing's extents**, resolving every
+   block reference to do it (45 ms on the benchmark drawing, far more with
+   a heavy drawing attached as a reference). They are now kept until the
+   drawing or a reference changes.
+
+Panning and zooming no longer redraw a heavy drawing on every step: when a
+full redraw takes more than 12 ms, the picture already drawn is moved and
+scaled to where it belongs (2.5 ms) and the drawing is redrawn sharp when
+the gesture pauses, or every so often on the way when that takes under
+60 ms. A light drawing is still drawn afresh on every step.
+
+Measured on an Apple M5 Max (18 cores), plan view 1098 × 571 points at 2×,
+the optimised build, on a drawing of 628,620 pieces in 432 block references
+(`docs/scripts/make-benchmark-linework.py`, then `civilstudio import-dxf`):
+
+| | Before | After |
+|---|---|---|
+| Full redraw, whole drawing in view | 1,197 ms | 77 ms |
+| Full redraw, a tenth of it in view (59,500 pieces) | | 16.5 ms |
+| Full redraw, zoomed into one block | | 4.6 ms |
+| A pan or zoom step, whole drawing in view | 1,197 ms (a full redraw) | 2.6 ms |
+| A mouse move | 45 ms | 0.2 ms |
+
+The real site plan went from 300 ms a redraw to 28 ms, 16 ms of that the
+background map's tiles, and 2.5 ms a pan or zoom step.
+
+`docs/scripts/linework-performance-bench.txt` is the script behind the
+table (`docs/screenshots/linework-speed.png` is its middle zoom); `@bench` now also reports a pan or zoom step, and how many runs,
+pieces and bands a redraw had. What is drawn changed in one way: inside a
+block, lines are drawn run by run (by colour, roughly in the block's
+order) and text after the lines, where they used to be drawn strictly in
+the block's order.
+
+Not done: drawing lines with Metal or a rasteriser of our own, which is
+the step after this one if drawings reach millions of pieces (Core
+Graphics is still what strokes them); the background map is drawn again
+with every full redraw; hatches have no level of detail.
+
+## Selecting: a point under lines, the list beside the pointer, point groups from a selection
+
+**A point under a line.** A click takes the object nearest to it, and a
+line that ends on a survey point is exactly as near as the point: the
+line used to win every time, so a point with linework drawn to it could
+not be picked. Now a survey point, a drawing point or a structure within
+three quarters of the pick reach (6 of its 8 points on screen) comes
+before any line over it, and an external reference, a PDF or a point
+cloud comes after everything drawn on it (`PickRanking` in CivilCore).
+Prompts that ask for one object by name (`Select a line`, `Select the
+breakline`) are unchanged: they still take the nearest.
+
+**The list.** Where more than one object lies under a click, the click
+takes the first and the others are listed beside the pointer, the one
+taken ticked (AutoCAD's selection cycling):
+
+![Four objects under one click, listed beside the pointer](docs/screenshots/selection-cycling.png)
+
+- pointing at a row lights that object in the drawing, and a click on
+  the row takes it instead;
+- **Tab** steps to the next one (Shift+Tab the one before) and leaves
+  the list up;
+- Escape, a click anywhere else, a pan or zoom, any other key, or moving
+  the mouse away puts the list away; the selection stays as it is;
+- lines and arcs show their length and circles their radius, since two
+  lines on one layer otherwise read alike;
+- inside a command's `Select objects:` the list works the same way on
+  what the command is gathering.
+
+It never asks for anything: the click has already selected. `SC` in the
+status bar turns it off and on, as does `SELECTIONCYCLING` (0 or 2); it
+is kept from one session to the next.
+
+**Shift and ⌘.** Either adds the object to the selection, and takes it
+out again when it is in it already. This now works on a survey point
+too: a selected point is all grip, and the click used to be taken for a
+grip drag that went nowhere. For the same reason a plain click on the
+end grip of a selected line, let go where it was, takes the point under
+the grip; and a click on an object that is selected already brings the
+list back.
+
+**The Prospector.** Rows select as files do in the Finder: a click takes
+one, ⌘ adds or drops one, Shift takes the run between. Points, lines and
+other drawing objects selected there are the drawing's selection set
+(they light up in the plan view, and MOVE, ERASE and the rest act on
+them); surfaces, point groups and the like can be selected along with
+them for the menu. Right-click on several rows: **Zoom to** goes round
+all of them and **Delete N Objects** is one undo step.
+
+**Point groups from a selection.** With survey points selected, in the
+Prospector or in the drawing, right-click offers **Create Point Group
+from N Points…** (the dialog, with the points ticked in) and **Add N
+Points to Point Group ▸** with the groups there are. Points go in by
+number, beside whatever the group's description pattern finds; those in
+it already are counted and left alone. `ADDPOINTSTOGROUP` does the same
+from the command line and makes the group if there is none.
+
+Checked headless through the plan view's own mouse and key handling
+(`@clickplan x,y[,shift|cmd]`, `@presskey tab`, `@choose n[,hover]`) and
+through the Prospector's selection binding (`@listselect`); the
+Prospector's own Shift and ⌘ clicks and its right-click menu are
+SwiftUI's list and were not clicked by a script.
+
+Not done: the list in the 3D view (a click there still takes what the
+ray meets first); Shift+click on a grip to stretch several grips at
+once, which is what AutoCAD does with it; taking points out of a group
+from the menu (the group's dialog does it); the Prospector lists the
+first 500 points only, as before.
+
+Script: `docs/scripts/selection-cycling-demo.txt`.
 
 ## Showing and hiding objects
 
